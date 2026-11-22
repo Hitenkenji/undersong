@@ -24,6 +24,12 @@ public struct LyricsTracker: Sendable {
         public var lineProgress: Double
         /// Index of the word being sung.
         public var wordIndex: Int
+
+        public init(lineIndex: Int, lineProgress: Double, wordIndex: Int) {
+            self.lineIndex = lineIndex
+            self.lineProgress = lineProgress
+            self.wordIndex = wordIndex
+        }
     }
 
     public private(set) var lyrics: Lyrics
