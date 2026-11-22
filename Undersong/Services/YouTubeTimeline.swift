@@ -1,13 +1,61 @@
 import Foundation
 import UndersongCore
 
-/// Finds a mashup video's song list on YouTube: its chapters, or the timestamps in its
-/// description. Reads the public watch page, so it needs no API key or backend.
+/// Finds a mashup video's song list on YouTube: the timestamps in its description
+/// (which YouTube's chapters are made from).
+///
+/// Goes through Undersong's backend, which uses the official YouTube Data API (`/v1/video`).
+/// Debug builds without a backend fall back to reading the public watch page, for testing
+/// on a device only: YouTube's terms don't allow that in a shipped app.
 enum YouTubeTimeline {
     /// For a title (from song recognition or the screen), or a shared link.
     static func find(title: String, artist: String, url: URL? = nil) async -> (videoID: String, timeline: MashupTimeline)? {
+        let linkID = url.flatMap(videoID(from:))
+        if CloudConfig.baseURL != nil {
+            let query = artist.isEmpty || artist.lowercased() == "unknown" ? title : "\(title) \(artist)"
+            guard let video = await viaBackend(id: linkID, query: query) else { return nil }
+            guard let timeline = MashupTimeline.parse(video.description) else {
+                print("[Undersong] mashup timeline: video \(video.id) lists no timed songs")
+                return nil
+            }
+            print("[Undersong] mashup timeline from video \(video.id) (API): \(timeline.entries.count) songs")
+            return (video.id, timeline)
+        }
+        #if DEBUG
+        return await scrape(title: title, artist: artist, linkID: linkID)
+        #else
+        return nil
+        #endif
+    }
+
+    struct Video: Decodable {
+        var id: String
+        var title: String
+        var description: String
+        var duration: Double?
+    }
+
+    static func viaBackend(id: String?, query: String) async -> Video? {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/video"), resolvingAgainstBaseURL: false) else { return nil }
+        components.queryItems = [id.map { URLQueryItem(name: "id", value: $0) } ?? URLQueryItem(name: "q", value: query)]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            print("[Undersong] mashup timeline: backend \(status) \(String(data: data, encoding: .utf8)?.prefix(120) ?? "")")
+            return nil
+        }
+        return try? JSONDecoder().decode(Video.self, from: data)
+    }
+
+    #if DEBUG
+    /// Development only (see the type's comment).
+    private static func scrape(title: String, artist: String, linkID: String?) async -> (videoID: String, timeline: MashupTimeline)? {
         var ids: [String] = []
-        if let url, let id = videoID(from: url) { ids.append(id) }
+        if let linkID { ids.append(linkID) }
         if ids.isEmpty {
             let query = artist.isEmpty || artist.lowercased() == "unknown" ? title : "\(title) \(artist)"
             ids = await search(query)
@@ -15,13 +63,14 @@ enum YouTubeTimeline {
         // The top results are usually the video itself and re-uploads with the same list.
         for id in ids.prefix(4) {
             if let timeline = await timeline(videoID: id) {
-                print("[Undersong] mashup timeline from video \(id): \(timeline.entries.count) songs")
+                print("[Undersong] mashup timeline from video \(id) (DEBUG page read): \(timeline.entries.count) songs")
                 return (id, timeline)
             }
         }
         print("[Undersong] mashup timeline: none found for \"\(title)\" (\(ids.count) videos checked)")
         return nil
     }
+    #endif
 
     static func videoID(from url: URL) -> String? {
         let host = url.host?.lowercased() ?? ""
@@ -33,6 +82,7 @@ enum YouTubeTimeline {
         return nil
     }
 
+    #if DEBUG
     static func search(_ query: String) async -> [String] {
         var components = URLComponents(string: "https://www.youtube.com/results")
         components?.queryItems = [URLQueryItem(name: "search_query", value: query)]
@@ -59,8 +109,11 @@ enum YouTubeTimeline {
         return MashupTimeline.fromChapters(chapters)
     }
 
+    #endif
+
     // MARK: - Plumbing
 
+    #if DEBUG
     private static func fetch(_ url: URL) async -> String? {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
@@ -72,6 +125,7 @@ enum YouTubeTimeline {
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return String(data: data, encoding: .utf8)
     }
+    #endif
 
     private static func decodeJSONString(_ escaped: String) -> String? {
         guard let data = "\"\(escaped)\"".data(using: .utf8) else { return nil }
@@ -90,5 +144,15 @@ enum YouTubeTimeline {
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
             (ns.substring(with: $0.range(at: 1)), ns.substring(with: $0.range(at: 2)))
         }
+    }
+}
+
+/// Where Undersong's backend is (Info.plist, set at build time).
+enum CloudConfig {
+    static var baseURL: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "UndersongAPIBase") as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    }
+    static var token: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "UndersongAPIToken") as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

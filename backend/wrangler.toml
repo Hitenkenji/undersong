@@ -22,3 +22,9 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 # [[kv_namespaces]]
 # binding = "TRANSLATIONS"
 # id = "<id>"
+
+# Mashup song lists (GET /v1/video) use the official YouTube Data API v3. Create a free
+# API key in the Google Cloud console (enable "YouTube Data API v3"), then:
+#   npx wrangler secret put YOUTUBE_API_KEY
+# Free quota is 10,000 units/day: a title search costs 101, a shared link 1. Results are
+# cached in the TRANSLATIONS KV namespace for 30 days when it's bound.

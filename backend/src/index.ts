@@ -25,6 +25,8 @@ export interface Env {
   /** Shared secret the app sends as X-Undersong-Token, so the URL alone can't spend credits. */
   APP_TOKEN?: string;
   TRANSLATIONS?: KVNamespace;
+  /** YouTube Data API v3 key (free, Google Cloud console), for mashup song lists. */
+  YOUTUBE_API_KEY?: string;
 }
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -117,7 +119,9 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json({ ok: true });
-    if (url.pathname !== "/v1/translate" || request.method !== "POST") return json({ error: "Not found" }, 404);
+    const isTranslate = url.pathname === "/v1/translate" && request.method === "POST";
+    const isVideo = url.pathname === "/v1/video" && request.method === "GET";
+    if (!isTranslate && !isVideo) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -125,6 +129,7 @@ export default {
     if (env.APP_TOKEN && request.headers.get("X-Undersong-Token") !== env.APP_TOKEN) {
       return json({ error: "Unauthorized" }, 401);
     }
+    if (isVideo) return videoInfo(url, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -290,4 +295,71 @@ function extractJSON(text: string): string {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
+
+// MARK: - Mashup song lists (YouTube Data API v3)
+
+const VIDEO_CACHE_TTL = 60 * 60 * 24 * 30;
+
+/**
+ * GET /v1/video?q=<title>  or  ?id=<videoId>
+ * Returns the video's title and description (where uploaders list a mashup's songs with
+ * timestamps; YouTube's chapters come from those same timestamps). Uses the official API:
+ * search.list (100 quota units) only when no id is given, then videos.list (1 unit).
+ * Results are cached in KV, so popular mashups cost nothing after the first lookup.
+ */
+async function videoInfo(url: URL, env: Env): Promise<Response> {
+  if (!env.YOUTUBE_API_KEY) return json({ error: "YouTube lookups aren't configured" }, 503);
+  let id = (url.searchParams.get("id") || "").trim();
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 200);
+  if (id && !/^[A-Za-z0-9_-]{11}$/.test(id)) return json({ error: "Bad video id" }, 400);
+  if (!id && q.length < 3) return json({ error: "Give q or id" }, 400);
+
+  const searchKey = "yq1:" + q.toLowerCase();
+  if (!id && env.TRANSLATIONS) id = (await env.TRANSLATIONS.get(searchKey)) || "";
+
+  const api = async (path: string, params: Record<string, string>) => {
+    const u = new URL("https://www.googleapis.com/youtube/v3/" + path);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    u.searchParams.set("key", env.YOUTUBE_API_KEY!);
+    const r = await fetch(u.toString());
+    if (!r.ok) throw new HttpError(r.status === 403 ? 429 : 502, `YouTube API ${r.status}`);
+    return (await r.json()) as any;
+  };
+
+  try {
+    let candidates: string[] = id ? [id] : [];
+    if (!id) {
+      const found = await api("search", { part: "id", type: "video", maxResults: "3", q });
+      candidates = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
+      if (candidates.length === 0) return json({ error: "No video found" }, 404);
+    }
+    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv1:" + candidates[0]) : null;
+    if (cached) return json(JSON.parse(cached));
+
+    const details = await api("videos", { part: "snippet,contentDetails", id: candidates.join(",") });
+    const videos = (details.items || []).map((v: any) => ({
+      id: v.id as string,
+      title: (v.snippet?.title || "") as string,
+      description: (v.snippet?.description || "") as string,
+      duration: isoSeconds(v.contentDetails?.duration || ""),
+    }));
+    // Prefer the first result whose description has at least two timestamps.
+    const timed = (d: string) => (d.match(/\b\d{1,2}:\d{2}\b/g) || []).length >= 2;
+    const best = videos.find((v: any) => timed(v.description)) || videos[0];
+    if (!best) return json({ error: "No video found" }, 404);
+    if (env.TRANSLATIONS) {
+      await env.TRANSLATIONS.put("yv1:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
+      if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
+    }
+    return json(best);
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 502;
+    return json({ error: e instanceof Error ? e.message : "YouTube lookup failed" }, status);
+  }
+}
+
+function isoSeconds(iso: string): number {
+  const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0;
 }
