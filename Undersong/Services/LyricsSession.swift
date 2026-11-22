@@ -543,6 +543,17 @@ final class LyricsSession {
         Task { await useTitle(title) }
     }
 
+    /// A list of song names the user typed for a mashup.
+    func useSongList(_ text: String) async {
+        let names = text.components(separatedBy: CharacterSet(charactersIn: ",\n;"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 }
+        guard !names.isEmpty else { return }
+        print("[Undersong] mashup list: \(names)")
+        mashupMode = names.count > 1
+        await useTitle(names.count > 1 ? "Mashup | " + names.joined(separator: " x ") : names[0])
+    }
+
     /// Finds lyrics from a video or song title. Mashup titles preload every song they
     /// name, so the lyrics switch as soon as the singing moves to the next one.
     func useTitle(_ raw: String) async {
@@ -555,6 +566,7 @@ final class LyricsSession {
         defer { isResolvingTitle = false }
 
         if parsed.isMashup {
+            mashupMode = true
             var first = true
             for candidate in parsed.candidates.prefix(12) {
                 guard let found = await lyricsFinder.find(candidate) else { continue }
