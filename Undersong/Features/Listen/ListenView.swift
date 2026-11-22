@@ -18,9 +18,10 @@ struct ListenView: View {
                 ScrollView {
                     VStack(spacing: 22) {
                         if session.isActive || session.lyrics != nil {
+                            if !session.isScreenReading { ScreenReadingCard() }
                             LyricsCardView()
                             controls
-                            ScreenReadingCard()
+                            if session.isScreenReading { ScreenReadingCard() }
                             floatingPreview
                         } else {
                             idle

@@ -12,8 +12,6 @@ struct ScreenReadingCard: View {
                 Circle().fill(session.isScreenReading ? AnyShapeStyle(Color.red.opacity(0.85)) : AnyShapeStyle(Theme.accent.opacity(0.25)))
                     .frame(width: 40, height: 40)
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
-                // The system picker is the only way to start a broadcast; it sits on top, invisible.
-                BroadcastPicker().frame(width: 40, height: 40).opacity(0.02)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.isScreenReading ? "Reading the screen" : "Using the YouTube app?")
@@ -27,15 +25,24 @@ struct ScreenReadingCard: View {
         }
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // The system picker is the only way to start a broadcast: it covers the whole
+        // card, invisible, so a tap anywhere opens it.
+        .overlay { BroadcastPicker().opacity(0.02) }
     }
 }
 
 private struct BroadcastPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
         picker.preferredExtension = "com.undersong.app.broadcast"
         picker.showsMicrophoneButton = false
         return picker
     }
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
+        // Stretch the picker's own button over the whole card.
+        for case let button as UIButton in uiView.subviews {
+            button.frame = uiView.bounds
+            button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+    }
 }
