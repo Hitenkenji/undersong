@@ -137,7 +137,7 @@ struct PiPCardView: View {
         if micPause == .onCall { return "Paused for your call" }
         if micPause == .busy { return "Waiting for the microphone…" }
         return switch phase {
-        case .listening: "Listening…"
+        case .listening: title.hasSuffix("?") ? "Checking the song…" : title.contains("finding") ? "Finding the song…" : "Listening…"
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Translating what it hears…"
         default: "♪"

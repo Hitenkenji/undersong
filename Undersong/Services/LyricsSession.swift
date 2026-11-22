@@ -396,6 +396,24 @@ final class LyricsSession {
     /// Seconds each line is held back from its published time.
     static let displayDelay: TimeInterval = 0.35
 
+    /// The group of an earlier match that is the same song under another spelling, or
+    /// this one's own.
+    private func matchingGroup(for identity: SongIdentity) -> String {
+        let own = Self.songGroup(identity)
+        if recentMatches.contains(where: { $0.group == own }) { return own }
+        return recentMatches.first { Self.sameSong($0.group, own) }?.group ?? own
+    }
+
+    /// "hamko" and "humkohumisechuralo": romanised Hindi spells vowels freely, and covers
+    /// often shorten the title. Same consonants, one starting the other.
+    static func sameSong(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        func skeleton(_ s: String) -> String { String(s.filter { !"aeiouy ".contains($0) }) }
+        let (x, y) = (skeleton(a), skeleton(b))
+        let (short, long) = x.count <= y.count ? (x, y) : (y, x)
+        return short.count >= 3 && long.hasPrefix(short)
+    }
+
     static func songGroup(_ identity: SongIdentity) -> String {
         let base = identity.title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
         return TextNormalizer.normalize(LRCLIBClient.cleanTitle(base)).replacingOccurrences(of: " ", with: "")
@@ -440,7 +458,7 @@ final class LyricsSession {
             syncNote = "Mashup detected: naming each song as it plays"
             return
         }
-        let group = Self.songGroup(identity)
+        let group = matchingGroup(for: identity)
         if viaMic {
             recentMatches.append((group, identity, songTime - now, now))
             recentMatches.removeAll { $0.clock < now - 90 }
@@ -479,12 +497,25 @@ final class LyricsSession {
                 let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
                 tentativeSong = recentMatches.last { $0.group == leader }?.identity
             }
-            guard chain >= needed, !currentStillHeard else {
+            // Mashups and remixes cut a song up, so its matches don't stay in step. The same
+            // song heard again and again, far more than anything else, is real anyway.
+            let hits = recentMatches.filter { $0.group == group }.count
+            let rivalHits = Dictionary(grouping: recentMatches.filter { $0.group != group }, by: \.group).values.map(\.count).max() ?? 0
+            let repeated = hits >= 3 && hits >= rivalHits * 2
+            guard chain >= needed || repeated, !currentStillHeard else {
                 print("[Undersong] match \(identity.title) at \(Int(songTime))s: \(chain)/\(needed) in step\(currentStillHeard ? ", current song still heard" : "")")
                 return
             }
+            // Covers and spellings of one song ("Ham Ko", "Humko Humise Chura Lo"): look up
+            // the fullest title heard.
+            let fullest = recentMatches.filter { $0.group == group }.map(\.identity).max { $0.title.count < $1.title.count }
             recentMatches.removeAll { $0.group != group }
             tentativeSong = nil
+            if let fullest, fullest.title.count > identity.title.count + 3 {
+                print("[Undersong] confirmed \(group) as \(fullest.title)\(repeated && chain < needed ? " (heard \(hits) times)" : "")")
+                await identified(fullest, songTime: rawSongTime, speed: speed, artwork: artwork, at: clock, viaMic: false)
+                return
+            }
         }
         // A mashup coming back to a song it already played: switch straight back.
         if let known = songLyrics[key] {
