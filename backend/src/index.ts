@@ -440,23 +440,25 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 600) : "";
   if (text.split(/\s+/).length < 4) return json({ error: "Need a few sung words" }, 400);
   const language = typeof body?.language === "string" ? body.language.slice(0, 20) : "";
-  const cacheKey = "id2:" + text.toLowerCase().replace(/\s+/g, " ");
+  const cacheKey = "id3:" + text.toLowerCase().replace(/\s+/g, " ");
   if (env.TRANSLATIONS) {
     const hit = await env.TRANSLATIONS.get(cacheKey);
     if (hit) return json(JSON.parse(hit));
   }
   try {
     // Two free models in parallel: each knows songs the other misses. Plus Genius search.
-    const [first, second, fromGenius] = await Promise.all([
-      askModel(env.AI_MODEL || DEFAULT_AI_MODEL, text, language, env),
-      askModel(SECOND_IDENTIFY_MODEL, text, language, env),
+    const [first, second, third, fromGenius] = await Promise.all([
+      askModel(env.AI_MODEL || DEFAULT_AI_MODEL, text, language, env, "ai"),
+      askModel(SECOND_IDENTIFY_MODEL, text, language, env, "ai2"),
+      askModel(THIRD_IDENTIFY_MODEL, text, language, env, "ai3"),
       geniusSearch(text, env),
     ]);
     const seen = new Set<string>();
-    const songs = [...first.slice(0, 1), ...second.slice(0, 1), ...first, ...second, ...fromGenius].filter((s) => {
+    const tops = [first, second, third].map((l) => l.slice(0, 1)).flat();
+    const songs = [...tops, ...first, ...second, ...third, ...fromGenius].filter((s) => {
       const k = s.title.toLowerCase().replace(/[^a-z0-9]/g, "");
       return k && !seen.has(k) && (seen.add(k), true);
-    }).slice(0, 6);
+    }).slice(0, 8);
     const out = { songs };
     if (env.TRANSLATIONS && songs.length) await env.TRANSLATIONS.put(cacheKey, JSON.stringify(out), { expirationTtl: CACHE_TTL });
     return json(out);
@@ -467,10 +469,11 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
 }
 
 const SECOND_IDENTIFY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+const THIRD_IDENTIFY_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 
 type Suggestion = { title: string; artist: string; film: string; source: string };
 
-async function askModel(model: string, text: string, language: string, env: Env): Promise<Suggestion[]> {
+async function askModel(model: string, text: string, language: string, env: Env, source: string, structured = true): Promise<Suggestion[]> {
   try {
     const result = (await env.AI!.run(model as any, {
       messages: [
@@ -480,29 +483,34 @@ async function askModel(model: string, text: string, language: string, env: Env)
             "You identify songs from a few lines of their lyrics, as heard by speech recognition (so words may be misheard or spelled loosely). " +
             "Reply with up to 3 real songs whose lyrics most likely contain these lines, best guess first: the song's usual short title (as it is commonly written in English letters, without the film or singers in it), the main singers, and the film or album. " +
             "Often a phrase from the lines is itself the song's title or its hook. Give your best guesses even when unsure: every guess is checked against the real lyrics, so a wrong guess costs nothing, but an empty list loses the song. " +
-            "Leave the list empty only when the text isn't song lyrics at all.",
+            "Leave the list empty only when the text isn't song lyrics at all." +
+            (structured ? "" : ' Reply with JSON only: {"songs":[{"title":"…","artist":"…","film":"…"}]}'),
         },
         { role: "user", content: `Language: ${language || "unknown"}\nHeard lines: ${text}` },
       ],
-      response_format: { type: "json_schema", json_schema: IDENTIFY_SCHEMA },
+      ...(structured ? { response_format: { type: "json_schema", json_schema: IDENTIFY_SCHEMA } } : {}),
       max_tokens: 300,
-      temperature: 0.3,
+      temperature: 0,
     } as any)) as { response?: unknown };
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
-    return ((parsed as { songs?: unknown[] })?.songs ?? [])
+    const list = (parsed as { songs?: unknown[] })?.songs;
+    if (!Array.isArray(list)) throw new Error(`no song list in ${String(typeof raw === "string" ? raw : JSON.stringify(raw)).slice(0, 120)}`);
+    if (structured && list.length === 0) console.log(`identify: ${model} returned no songs`);
+    return list
       .filter((s: any) => s && typeof s.title === "string" && s.title.trim())
       .slice(0, 3)
       .map((s: any) => ({
         title: shortTitle(String(s.title)),
         artist: String(s.artist || "").trim(),
         film: String(s.film || "").trim(),
-        source: model === SECOND_IDENTIFY_MODEL ? "ai2" : "ai",
+        source,
       }))
       .filter((s: Suggestion) => s.title.length >= 2 && s.title.length <= 60);
   } catch (e) {
-    console.log(`identify: ${model} failed: ${e instanceof Error ? e.message : e}`);
-    return [];
+    console.log(`identify: ${model}${structured ? "" : " (plain)"} failed: ${e instanceof Error ? e.message : e}`);
+    // Some models reject or ignore the JSON schema: ask once more for plain JSON.
+    return structured ? askModel(model, text, language, env, source, false) : [];
   }
 }
 
