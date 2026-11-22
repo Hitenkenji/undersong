@@ -14,7 +14,12 @@ import UserNotifications
 @Observable
 final class SubscriptionStore {
     private(set) var products: [Product] = []
-    private(set) var entitlement: Entitlement = .free
+    private(set) var entitlement: Entitlement = Self.unlockedForTesting ? .pro(plan: .yearly, renewsAt: nil) : .free
+    #if DEBUG
+    static let unlockedForTesting = true
+    #else
+    static let unlockedForTesting = false
+    #endif
     private(set) var isEligibleForTrial = true
     private(set) var isLoading = false
     var lastError: String?
@@ -92,6 +97,11 @@ final class SubscriptionStore {
                 best = .pro(plan: plan, renewsAt: t.expirationDate)
             }
         }
+        #if DEBUG
+        // Testing builds installed from Xcode: everything unlocked, no daily limit.
+        // Remove before the App Store build (Release builds never take this path).
+        if Self.unlockedForTesting { best = .pro(plan: .yearly, renewsAt: nil) }
+        #endif
         entitlement = best
         SharedStore.isPro = best.isPro
     }
