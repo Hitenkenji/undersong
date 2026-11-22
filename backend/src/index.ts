@@ -475,7 +475,10 @@ type Suggestion = { title: string; artist: string; film: string; source: string 
 
 /** Gives up on a slow model after `ms`, so one model can't hold up the answer. */
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out`)), ms))]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms); });
+  p.catch(() => {}); // a late failure after the timeout isn't anyone's error
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function askModel(model: string, text: string, language: string, env: Env, source: string, structured = true): Promise<Suggestion[]> {

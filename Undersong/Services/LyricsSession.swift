@@ -369,6 +369,8 @@ final class LyricsSession {
             Task { @MainActor in
                 guard let self else { return }
                 self.cloudWords += words
+                self.cloudClips.append((words.map(\.text).joined(separator: " "), words.first?.time ?? SessionClock.now))
+                self.cloudClips.removeAll { $0.time < SessionClock.now - 60 }
                 self.cloudWords.removeAll { $0.time < SessionClock.now - 30 }
                 await self.identifyByWords(force: true)
             }
@@ -977,6 +979,43 @@ final class LyricsSession {
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
     }
 
+    /// Whisper's recent clips (text, start), for guessing titles from the words.
+    private var cloudClips: [(text: String, time: TimeInterval)] = []
+    private var triedTitleGuesses: [String: TimeInterval] = [:]
+
+    /// Likely titles from the singing: phrases sung more than once (the hook) and each
+    /// clip's opening words. Filler ("la la", "hmm") and guesses tried lately are skipped.
+    private func titleGuesses(language: SongLanguage?) -> [String] {
+        let now = SessionClock.now
+        let filler: Set<String> = ["la", "na", "ha", "haa", "aa", "oh", "o", "hmm", "hm", "mm", "ooh", "yeah", "hey", "ho", "re", "ra", "da", "ta", "tu", "ru"]
+        func roman(_ t: String) -> [String] {
+            TextNormalizer.tokens(Transliterator.romanize(t, language: language, style: .casual).text).filter { $0.count >= 2 || $0 == "o" }
+        }
+        func usable(_ words: [String]) -> Bool {
+            words.count >= 2 && Set(words).count >= 2 && words.contains { !filler.contains($0) }
+        }
+        let clips = cloudClips.filter { $0.time >= now - 40 }.map { roman($0.text) }
+        var guesses: [String] = []
+        // The hook: three words that come back.
+        let all = clips.flatMap { $0 }
+        var counts: [String: Int] = [:]
+        if all.count >= 3 {
+            for i in 0...(all.count - 3) {
+                let gram = Array(all[i..<(i + 3)])
+                if usable(gram) { counts[gram.joined(separator: " "), default: 0] += 1 }
+            }
+        }
+        guesses += counts.filter { $0.value >= 2 }.sorted { $0.value > $1.value }.prefix(2).map(\.key)
+        // Opening words of the latest clips.
+        for words in clips.suffix(2).reversed() {
+            let opening = Array(words.drop { filler.contains($0) }.prefix(3))
+            if usable(opening) { guesses.append(opening.joined(separator: " ")) }
+        }
+        triedTitleGuesses = triedTitleGuesses.filter { now - $0.value < 120 }
+        var seen = Set<String>()
+        return guesses.filter { triedTitleGuesses[$0] == nil && seen.insert($0).inserted }.prefix(3).map { $0 }
+    }
+
     private func identifyByWords(force: Bool = false) async {
         let now = SessionClock.now
         guard !isIdentifyingByWords, force || now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
@@ -1004,6 +1043,18 @@ final class LyricsSession {
             // Ask which songs have these lines, then check each against its real lyrics.
             let suggestions = await SongSuggester.suggest(text: roman, language: language?.rawValue)
             found = await check(suggestions, heard: heard, heardRoman: heardRoman)
+        }
+        if found == nil {
+            // Film songs are usually named after their hook or opening words ("Are Re Are",
+            // "Koi Ladki Hai"): try those as titles.
+            for guess in titleGuesses(language: language) {
+                triedTitleGuesses[guess] = now
+                if let hit = await lyricsFinder.check(title: guess, heard: [heardRoman, heard]) {
+                    print("[Undersong] title guessed from the words: \"\(guess)\" → \(hit.identity.title) / \(hit.identity.artist), \(Int(hit.confidence * 100))%")
+                    found = hit
+                    break
+                }
+            }
         }
         if found == nil {
             // Short runs of words find a song better than a long, partly misheard stretch.
