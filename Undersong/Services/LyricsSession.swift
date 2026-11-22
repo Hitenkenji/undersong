@@ -322,7 +322,7 @@ final class LyricsSession {
             transcriber.append(buffer)
         }
         audio.onLevel = { [weak self] level in
-            Task { @MainActor in self?.level = level }
+            Task { @MainActor in self?.heardLevel(level) }
         }
         audio.onInterruption = { [weak self] began in
             Task { @MainActor in
@@ -354,11 +354,40 @@ final class LyricsSession {
     /// Recent recognition results, for voting (see `identified`).
     private var recentMatches: [(group: String, identity: SongIdentity, offset: TimeInterval, clock: TimeInterval)] = []
     private var lastCurrentMatchAt: TimeInterval = 0
+    /// When the music last went quiet (between videos or songs), and since when it's quiet.
+    private var songBoundaryAt: TimeInterval = -.infinity
+    private var quietSince: TimeInterval?
+
+    /// A second or more of near-silence usually means one video ended and another is
+    /// starting: the next song is then accepted on the first two matching guesses.
+    private func heardLevel(_ value: Float) {
+        level = value
+        let now = SessionClock.now
+        if value < 0.03 {
+            if quietSince == nil { quietSince = now }
+            if let since = quietSince, now - since > 1.2, songBoundaryAt < since {
+                songBoundaryAt = since
+                print("[Undersong] music paused: ready for a new song")
+            }
+        } else {
+            quietSince = nil
+        }
+    }
+
+    /// The song on screen has played past its last line.
+    private var songFinished: Bool {
+        guard phase == .following, let lyrics, let last = lyrics.lines.last(where: { !$0.text.isEmpty })?.start,
+              let t = medley.activeTracker?.lyricTime(atClock: SessionClock.now) else { return false }
+        return t > last + 15
+    }
     /// The likeliest song while recognition confirms it, shown as "Koi Ladki Hai?".
     private(set) var tentativeSong: SongIdentity?
 
     /// One song under all its names: "Koi Ladki Hai" and "Koi Ladki Hai (From "Dil To
     /// Pagal Hai")" are the same, whatever the ISRC or artist credit says.
+    /// Seconds each line is held back from its published time.
+    static let displayDelay: TimeInterval = 0.35
+
     static func songGroup(_ identity: SongIdentity) -> String {
         TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title)).replacingOccurrences(of: " ", with: "")
     }
@@ -385,7 +414,7 @@ final class LyricsSession {
         let now = SessionClock.now
         // Where the song is *now*: it kept playing since the match, and the sound took the
         // mic's input latency to reach us.
-        let songTime = rawSongTime + (now - clock) + (viaMic ? audio.inputLatency : 0)
+        let songTime = rawSongTime + (now - clock)
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
         let group = Self.songGroup(identity)
@@ -407,10 +436,15 @@ final class LyricsSession {
         if viaMic {
             // Two matches that line up start a song; replacing one that's playing takes
             // three, and none while the current song itself was heard in the last 25 s.
-            var needed = song == nil ? 2 : 3
+            // After a pause in the music, or once the song has ended, a new song is
+            // expected: accept it as quickly as a first song.
+            let newSongLikely = now - songBoundaryAt < 40 && lastCurrentMatchAt < songBoundaryAt || songFinished
+            var needed = song == nil || newSongLikely ? 2 : 3
             if conflictsWithTitle(identity) { needed += 1 }
+            // Count only matches since the pause, so the old song's guesses don't linger.
+            if newSongLikely { recentMatches.removeAll { $0.clock < songBoundaryAt && $0.group != group } }
             let chain = playbackChain(group)
-            let currentStillHeard = song != nil && now - lastCurrentMatchAt < 25
+            let currentStillHeard = song != nil && !newSongLikely && now - lastCurrentMatchAt < 25
             if song == nil {
                 let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
                 tentativeSong = recentMatches.last { $0.group == leader }?.identity
@@ -555,6 +589,7 @@ final class LyricsSession {
     private var lastScreenAt: Double = 0
     private var screenWords: [HeardWord] = []
     private var triedScreenTitles: Set<String> = []
+    private var lastScreenTitle: String?
     /// True while the user has screen reading (Screen Recording › Undersong) running.
     private(set) var isScreenReading = false
     /// The mic hasn't settled on a song for a while, or keeps hearing different ones:
@@ -591,8 +626,14 @@ final class LyricsSession {
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
 
         if let title = reading.title { print("[Undersong] screen title: \(title)") }
-        if let title = reading.title, phase != .following, !isResolvingTitle, triedScreenTitles.insert(title).inserted {
-            Task { await useTitle(title) }
+        if let title = reading.title {
+            // A new title on screen means a new video: expect a new song right away.
+            let changed = lastScreenTitle != nil && lastScreenTitle != title
+            lastScreenTitle = title
+            if changed { songBoundaryAt = SessionClock.now; print("[Undersong] new video on screen") }
+            if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
+                Task { await useTitle(title) }
+            }
         }
         let clock = SessionClock.now - age
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
@@ -856,7 +897,9 @@ final class LyricsSession {
 
         if phase == .following {
             let lead = settings.slowMode ? 1.5 : 0
-            position = medley.position(atClock: now + lead + syncNudge)
+            // Published line times usually mark the very start of the first syllable (or a
+            // little before it): show each line a moment later so it lands on the singing.
+            position = medley.position(atClock: now + lead + syncNudge - Self.displayDelay)
         }
 
         if isMusicBreak, lastLineIndex != -1 {
