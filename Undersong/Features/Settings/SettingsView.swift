@@ -99,6 +99,12 @@ struct SettingsView: View {
                     Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. Undersong's servers never store lyrics. When off, Undersong translates what it hears.")
                 }
 
+                Section {
+                    Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
+                } footer: {
+                    Text("For mashups and songs Undersong can't name: while it's finding the song, short clips of the music go to Undersong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")
+                }
+
                 Section("Undersong Pro") {
                     LabeledContent("Plan", value: planLabel)
                     if store.entitlement.isPro {

@@ -18,6 +18,9 @@ final class UserSettings {
     var showKaraoke: Bool { didSet { store.set(showKaraoke, forKey: "showKaraoke") } }
     /// Opt-in per the free lyrics strategy: fetch synced lyrics from LRCLIB on this device.
     var useCommunityLyrics: Bool { didSet { store.set(useCommunityLyrics, forKey: SharedStore.Key.communityLyrics) } }
+    /// Send short clips to Undersong's backend so Whisper can hear the sung words
+    /// (mashups, unknown songs). Off by default: otherwise audio never leaves the phone.
+    var recogniseSingingOnline: Bool { didSet { store.set(recogniseSingingOnline, forKey: "recogniseSingingOnline") } }
     var cardStyle: CardStyle { didSet { store.set(cardStyle.rawValue, forKey: "cardStyle") } }
     var textScale: Double { didSet { store.set(textScale, forKey: "textScale") } }
     var slowMode: Bool { didSet { store.set(slowMode, forKey: "slowMode") } }
@@ -57,6 +60,7 @@ final class UserSettings {
         showTranslation = d.object(forKey: "showTranslation") as? Bool ?? true
         showKaraoke = d.object(forKey: "showKaraoke") as? Bool ?? true
         useCommunityLyrics = d.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true
+        recogniseSingingOnline = d.bool(forKey: "recogniseSingingOnline")
         cardStyle = d.string(forKey: "cardStyle").flatMap(CardStyle.init(rawValue:)) ?? .glass
         textScale = d.object(forKey: "textScale") as? Double ?? 1
         slowMode = d.bool(forKey: "slowMode")

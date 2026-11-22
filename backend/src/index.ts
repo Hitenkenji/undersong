@@ -121,7 +121,8 @@ export default {
     if (url.pathname === "/health") return json({ ok: true });
     const isTranslate = url.pathname === "/v1/translate" && request.method === "POST";
     const isVideo = url.pathname === "/v1/video" && request.method === "GET";
-    if (!isTranslate && !isVideo) return json({ error: "Not found" }, 404);
+    const isTranscribe = url.pathname === "/v1/transcribe" && request.method === "POST";
+    if (!isTranslate && !isVideo && !isTranscribe) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -130,6 +131,7 @@ export default {
       return json({ error: "Unauthorized" }, 401);
     }
     if (isVideo) return videoInfo(url, env);
+    if (isTranscribe) return transcribe(request, url, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -346,8 +348,20 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
     }));
     // Prefer the first result whose description has at least two timestamps.
     const timed = (d: string) => (d.match(/\b\d{1,2}:\d{2}\b/g) || []).length >= 2;
-    const best = videos.find((v: any) => timed(v.description)) || videos[0];
+    let best = videos.find((v: any) => timed(v.description)) || videos[0];
     if (!best) return json({ error: "No video found" }, 404);
+    // Many mashups list their songs in a pinned or top comment instead (1 unit).
+    if (!timed(best.description)) {
+      try {
+        const threads = await api("commentThreads", { part: "snippet", videoId: best.id, order: "relevance", maxResults: "5", textFormat: "plainText" });
+        const listed = (threads.items || [])
+          .map((t: any) => (t.snippet?.topLevelComment?.snippet?.textDisplay || "") as string)
+          .find((text: string) => timed(text));
+        if (listed) best = { ...best, description: best.description + "\n\n" + listed };
+      } catch {
+        // Comments turned off: the description is all there is.
+      }
+    }
     if (env.TRANSLATIONS) {
       await env.TRANSLATIONS.put("yv1:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
       if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
@@ -362,4 +376,33 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
 function isoSeconds(iso: string): number {
   const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0;
+}
+
+// MARK: - Sung words (Whisper on Workers AI)
+
+const WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
+const MAX_CLIP_BYTES = 600_000; // ~15 s of 16 kHz mono 16-bit WAV
+
+/**
+ * POST /v1/transcribe?language=hi   body: a short WAV clip (audio/wav)
+ * Returns { text, language } for the singing in the clip. Only used when the listener
+ * turned on "Recognise singing online"; the audio is transcribed and never stored.
+ */
+async function transcribe(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!env.AI) return json({ error: "Workers AI isn't bound" }, 503);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length < 1000) return json({ error: "Clip too short" }, 400);
+  if (bytes.length > MAX_CLIP_BYTES) return json({ error: "Clip too long" }, 413);
+  const language = (url.searchParams.get("language") || "").slice(0, 5);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  try {
+    const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe", vad_filter: true };
+    if (/^[a-z]{2}$/.test(language)) input.language = language;
+    const out = (await env.AI.run(WHISPER_MODEL as any, input as any)) as any;
+    return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Transcription failed";
+    return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
+  }
 }

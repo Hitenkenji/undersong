@@ -321,9 +321,18 @@ final class LyricsSession {
     // MARK: - Pipeline
 
     private func wireAudio() {
-        audio.addConsumer { [recognizer, transcriber] buffer, time in
+        audio.addConsumer { [recognizer, transcriber, singing] buffer, time in
             recognizer.append(buffer, at: time)
             transcriber.append(buffer)
+            singing.append(buffer)
+        }
+        singing.onWords = { [weak self] words in
+            Task { @MainActor in
+                guard let self else { return }
+                self.cloudWords += words
+                self.cloudWords.removeAll { $0.time < SessionClock.now - 30 }
+                await self.identifyByWords(force: true)
+            }
         }
         audio.onLevel = { [weak self] level in
             Task { @MainActor in self?.heardLevel(level) }
@@ -872,10 +881,23 @@ final class LyricsSession {
     private var lastWordsSkipLog: TimeInterval = 0
 
     /// Names the song from its sung words (see `LyricsFinder.identify(byWords:)`).
-    private func identifyByWords() async {
+    /// Words Whisper heard in clips sent online (see `CloudSinging`).
+    private var cloudWords: [HeardWord] = []
+    private let singing = CloudSinging()
+
+    /// Whether to send clips now: allowed, a backend exists, and a song needs naming.
+    private func updateSinging(at now: TimeInterval) {
+        let needsNaming = mashupMode || phase == .transcribing || (phase == .listening && now - listeningSince > 8)
+        singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && micPause == nil && isActive && needsNaming
+        let language = songLanguage ?? settings.listeningLanguages.first
+        singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
+    }
+
+    private func identifyByWords(force: Bool = false) async {
         let now = SessionClock.now
-        guard !isIdentifyingByWords, now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
-        let heard = transcriber.window(seconds: 12)
+        guard !isIdentifyingByWords, force || now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
+        let cloud = cloudWords.filter { $0.time >= now - 20 }
+        let heard = cloud.isEmpty ? transcriber.window(seconds: 12) : (cloud + transcriber.window(seconds: 12)).sorted { $0.time < $1.time }
         let text = heard.map(\.text).joined(separator: " ")
         guard Self.isMeaningful(text), TextNormalizer.tokens(text).count >= 5 else {
             if now - lastWordsSkipLog > 15 {
@@ -1166,6 +1188,7 @@ final class LyricsSession {
             checkTitleHint()
             readScreen()
             followTimeline(at: now)
+            updateSinging(at: now)
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
@@ -1237,7 +1260,8 @@ final class LyricsSession {
     /// songs are heard with the Hindi speech model, so its Devanagari becomes Urdu letters.
     private func heardWindow() -> [HeardWord] {
         let cutoff = SessionClock.now - 10
-        let words = (transcriber.window(seconds: 10) + screenWords.filter { $0.time >= cutoff }).sorted { $0.time < $1.time }
+        let words = (transcriber.window(seconds: 10) + screenWords.filter { $0.time >= cutoff } + cloudWords.filter { $0.time >= cutoff })
+            .sorted { $0.time < $1.time }
         let target = originalScript
         guard let first = words.first(where: { !$0.text.isEmpty }) else { return words }
         let heardScript = Script.detect(in: first.text)
@@ -1256,6 +1280,7 @@ final class LyricsSession {
 
     private func reset() {
         mashupMode = false
+        cloudWords = []
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil

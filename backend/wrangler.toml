@@ -28,3 +28,6 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 #   npx wrangler secret put YOUTUBE_API_KEY
 # Free quota is 10,000 units/day: a title search costs 101, a shared link 1. Results are
 # cached in the TRANSLATIONS KV namespace for 30 days when it's bound.
+
+# Sung words (POST /v1/transcribe) use Whisper on Workers AI through the same [ai] binding:
+# no extra setup. It is used only when the listener turns on "Recognise singing online".

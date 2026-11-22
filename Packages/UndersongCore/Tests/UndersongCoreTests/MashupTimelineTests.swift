@@ -72,6 +72,20 @@ final class MashupTimelineTests: XCTestCase {
         XCTAssertEqual(t.entries.map { $0.candidates.first?.title }, ["Kesariya", "Tum Hi Ho", "Raataan Lambiyan"])
     }
 
+    func testUntimedSongList() {
+        let text = """
+        90s love mashup 💕 by SAM
+        Songs used:
+        1. Tujhe Dekha To
+        2. Pyar Aaya – Kumar Sanu
+        3) Kuch Kuch Hota Hai
+        Follow on Instagram https://instagram.com/x
+        """
+        XCTAssertEqual(MashupTimeline.songList(in: text), ["Tujhe Dekha To", "Pyar Aaya – Kumar Sanu", "Kuch Kuch Hota Hai"])
+        XCTAssertEqual(MashupTimeline.songList(in: "Songs: Tum Hi Ho, Kesariya, Raataan Lambiyan"), ["Tum Hi Ho", "Kesariya", "Raataan Lambiyan"])
+        XCTAssertEqual(MashupTimeline.songList(in: "Like and subscribe"), [])
+    }
+
     func testNeedsTwoSongs() {
         XCTAssertNil(MashupTimeline.parse("Uploaded 3:45 ago"))
         XCTAssertNil(MashupTimeline.parse("No times here"))

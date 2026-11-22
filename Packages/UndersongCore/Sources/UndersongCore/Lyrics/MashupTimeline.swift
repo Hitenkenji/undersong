@@ -83,6 +83,27 @@ public struct MashupTimeline: Equatable, Sendable {
         return entries.count >= 2 ? MashupTimeline(entries: entries) : nil
     }
 
+    /// Songs listed without times ("1. Tujhe Dekha To", "• Pyar Aaya – Kumar Sanu",
+    /// "Songs: A, B, C"). Needs three or more. Used when a mashup's description names its
+    /// songs but not when each starts.
+    public static func songList(in text: String) -> [String] {
+        var songs: [String] = []
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        for line in lines {
+            guard line.range(of: #"^(?:\d{1,2}[.)]|[•·*▶►➤→✓✔♪♫🎵🎶-])\s*\S"#, options: .regularExpression) != nil else { continue }
+            let title = cleanTitle(line)
+            if title.count >= 3, title.count <= 70, !isNoise(title), title.range(of: "http") == nil { songs.append(title) }
+        }
+        if songs.count < 3, let line = lines.first(where: { $0.lowercased().hasPrefix("songs") || $0.lowercased().hasPrefix("tracklist") }),
+           let colon = line.firstIndex(of: ":") {
+            songs = line[line.index(after: colon)...].components(separatedBy: CharacterSet(charactersIn: ",|/"))
+                .map(cleanTitle).filter { $0.count >= 3 && !isNoise($0) }
+        }
+        var seen = Set<String>()
+        songs = songs.filter { seen.insert(TextNormalizer.normalize($0)).inserted }
+        return songs.count >= 3 ? songs : []
+    }
+
     // MARK: - Pieces
 
     struct Stamp { var range: Range<String.Index>; var seconds: TimeInterval }

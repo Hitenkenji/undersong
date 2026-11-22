@@ -1,0 +1,123 @@
+import AVFoundation
+import UndersongCore
+
+/// "Recognise singing online": sends short clips of the music to Undersong's backend,
+/// where Whisper writes down the sung words (`POST /v1/transcribe`). Apple's speech
+/// recognition is made for talking and can't follow singing over music; Whisper can,
+/// and the words then name the song (a mashup's parts, or songs Shazam doesn't know).
+///
+/// Off unless the listener turns it on in Settings. Clips are sent only while Undersong
+/// is trying to name a song, and the backend doesn't keep them.
+final class CloudSinging: @unchecked Sendable {
+    /// Heard words, stamped on the session clock across the clip they came from.
+    var onWords: (@Sendable ([HeardWord]) -> Void)?
+    /// Set by the session: true while a song needs naming and the listener allowed it.
+    var isWanted = false
+    var language: String?
+
+    static let sampleRate = 16_000.0
+    private let clipSeconds = 8.0
+    private let lock = NSLock()
+    private var samples: [Int16] = []
+    private var samplesEndClock: TimeInterval = 0
+    private var lastSent: TimeInterval = 0
+    private var inFlight = false
+    private var converter: AVAudioConverter?
+    private var failures = 0
+    private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: CloudSinging.sampleRate, channels: 1, interleaved: true)!
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        guard isWanted else {
+            lock.withLock { samples.removeAll(keepingCapacity: true) }
+            return
+        }
+        if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
+        guard let converter else { return }
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let data = out.int16ChannelData else { return }
+        let now = SessionClock.now
+        let clip: [Int16]? = lock.withLock {
+            samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+            let keep = Int(clipSeconds * Self.sampleRate)
+            if samples.count > keep * 2 { samples.removeFirst(samples.count - keep * 2) }
+            samplesEndClock = now
+            let wait = failures > 0 ? min(60, 8 * pow(2, Double(failures))) : clipSeconds
+            guard !inFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
+            inFlight = true
+            lastSent = now
+            return Array(samples.suffix(keep))
+        }
+        if let clip { send(clip, endingAt: now) }
+    }
+
+    private func send(_ clip: [Int16], endingAt end: TimeInterval) {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else {
+            lock.withLock { inFlight = false }
+            return
+        }
+        if let language { components.queryItems = [URLQueryItem(name: "language", value: language)] }
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = Self.wav(clip)
+        let start = end - Double(clip.count) / Self.sampleRate
+        Task { [weak self] in
+            defer { self?.lock.withLock { self?.inFlight = false } }
+            guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+                self?.noteFailure("network")
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")")
+                return
+            }
+            self?.lock.withLock { self?.failures = 0 }
+            let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            print("[Undersong] singing online (\(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            let words = OnDeviceSpeechWords.spread(text, from: start, to: end)
+            if !words.isEmpty { self?.onWords?(words) }
+        }
+    }
+
+    private func noteFailure(_ why: String) {
+        let n: Int = lock.withLock { failures += 1; return failures }
+        if n <= 3 || n % 10 == 0 { print("[Undersong] singing online failed (\(n)): \(why)") }
+    }
+
+    /// 16-bit mono PCM WAV.
+    static func wav(_ samples: [Int16]) -> Data {
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        let bytes = UInt32(samples.count * 2)
+        d.append("RIFF".data(using: .ascii)!); u32(36 + bytes)
+        d.append("WAVEfmt ".data(using: .ascii)!); u32(16); u16(1); u16(1)
+        u32(UInt32(sampleRate)); u32(UInt32(sampleRate) * 2); u16(2); u16(16)
+        d.append("data".data(using: .ascii)!); u32(bytes)
+        samples.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: $0.count * 2)) }
+        return d
+    }
+}
+
+/// Spreads a transcript's words evenly over the audio it came from.
+enum OnDeviceSpeechWords {
+    static func spread(_ text: String, from start: TimeInterval, to end: TimeInterval) -> [HeardWord] {
+        let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !parts.isEmpty else { return [] }
+        let step = max(0, end - start) / Double(parts.count)
+        return parts.enumerated().map { HeardWord(text: $1, time: start + step * Double($0)) }
+    }
+}
