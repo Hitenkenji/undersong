@@ -14,7 +14,7 @@ import UserNotifications
 @Observable
 final class SubscriptionStore {
     private(set) var products: [Product] = []
-    private(set) var entitlement: Entitlement = Self.unlockedForTesting ? .pro(plan: .yearly, renewsAt: nil) : .free
+    private(set) var entitlement: Entitlement = SubscriptionStore.unlockedForTesting ? .pro(plan: .yearly, renewsAt: nil) : .free
     #if DEBUG
     static let unlockedForTesting = true
     #else
