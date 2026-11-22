@@ -149,6 +149,7 @@ final class LyricsSession {
     private let lyricsFinder: LyricsFinder = {
         var finder = LyricsFinder()
         finder.onAttempt = { source, hit in print("[Undersong] lyrics source \(source): \(hit ? "hit" : "miss")") }
+        finder.onSearch = { query, top in print("[Undersong] words query \"\(query)\" → \(top.isEmpty ? "nothing" : top.joined(separator: "; "))") }
         return finder
     }()
     private let calls = CallMonitor()
@@ -534,6 +535,13 @@ final class LyricsSession {
                 return
             }
             guard chain >= needed || repeated, !currentStillHeard else {
+                // Recognition isn't sure yet, but the singing can settle it sooner: start
+                // checking this song's lyrics against the words right away.
+                if noRealSong, needsVerification(group), !looksForeign(identity), pendingVerification == nil {
+                    pendingVerification = (group, identity, songTime - now, speed, artwork, now, true)
+                    print("[Undersong] verifying \(identity.title) early (\(chain)/\(needed) matches)")
+                    Task { await self.verifyPending() }
+                }
                 print("[Undersong] match \(identity.title) at \(Int(songTime))s: \(chain)/\(needed) in step\(currentStillHeard ? ", current song still heard" : "")")
                 return
             }
@@ -552,7 +560,7 @@ final class LyricsSession {
         // words (when singing is heard online): recognition sometimes names the wrong one.
         if needsVerification(group) {
             if pendingVerification?.group != group {
-                pendingVerification = (group, identity, songTime - now, speed, artwork, now)
+                pendingVerification = (group, identity, songTime - now, speed, artwork, now, false)
                 tentativeSong = looksForeign(identity) ? nil : identity
                 print("[Undersong] verifying \(identity.title) against the singing")
                 Task { await self.verifyPending() }
@@ -1157,7 +1165,8 @@ final class LyricsSession {
     // MARK: - Checking a recognised song against the singing
 
     private var lastVerifyCheck: TimeInterval = 0
-    private var pendingVerification: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval)?
+    /// `early`: started before recognition was sure, so only the words can accept it.
+    private var pendingVerification: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval, early: Bool)?
     private var verifiedGroups: Set<String> = []
 
     private func needsVerification(_ group: String) -> Bool {
@@ -1173,7 +1182,7 @@ final class LyricsSession {
         guard pendingVerification?.group == p.group else { return }
         guard let lyrics = candidateLyrics[p.group] ?? nil else {
             // No lyrics to check against: nothing to show either; let the normal path decide.
-            accept(p, why: "no lyrics to check")
+            if p.early { pendingVerification = nil } else { accept(p, why: "no lyrics to check") }
             return
         }
         let heard = cloudWords.filter { $0.time >= p.since - 10 }
@@ -1184,6 +1193,9 @@ final class LyricsSession {
         let words = heard.reduce(0) { $0 + TextNormalizer.tokens($1.text).count }
         if let match, match.matchedWords >= 3, match.confidence >= 0.4 {
             accept(p, why: "\(match.matchedWords) sung words match (\(Int(match.confidence * 100))%)")
+        } else if p.early {
+            // Recognition wasn't sure: never accept or reject on silence; give up after 30 s.
+            if now - p.since > 30 { pendingVerification = nil }
         } else if words >= 10, (match?.confidence ?? 0) < 0.25 {
             print("[Undersong] \(p.identity.title) rejected: the singing doesn't match its lyrics (\(words) words heard)")
             rejectedGroups[p.group] = now
@@ -1195,7 +1207,7 @@ final class LyricsSession {
         }
     }
 
-    private func accept(_ p: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval), why: String) {
+    private func accept(_ p: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval, early: Bool), why: String) {
         print("[Undersong] verified \(p.identity.title): \(why)")
         verifiedGroups.insert(p.group)
         pendingVerification = nil

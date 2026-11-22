@@ -67,11 +67,15 @@ public struct LyricsFinder: Sendable {
     /// lyrics, so the sung words find candidates, and the aligner checks each one really
     /// matches what was heard, in order. `queries` are the heard words in the scripts
     /// worth trying (as heard, and in English letters).
+    /// Called with each words query and its top results, for logging.
+    public var onSearch: (@Sendable (String, [String]) -> Void)?
+
     public func identify(byWords heard: [HeardWord], queries: [String]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
         var best: (SongIdentity, Lyrics, Double)?
         var seen = Set<Int>()
         for query in queries where query.split(separator: " ").count >= 4 {
             guard let records = try? await lrclib.search([URLQueryItem(name: "q", value: String(query.prefix(120)))]) else { continue }
+            onSearch?(query, records.prefix(3).map { "\($0.trackName ?? "?") / \($0.artistName ?? "?")" })
             for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true {
                 guard let lyrics = try? LRCLIBClient.lyrics(from: record),
                       let match = LyricAligner(lyrics: lyrics).align(heard),
