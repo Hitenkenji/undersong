@@ -20,6 +20,14 @@ struct LyricsCardView: View {
                     .foregroundStyle(Theme.ink)
                     .help(session.mashupTitles.joined(separator: " · "))
             }
+            if let status = session.statusLine, session.currentLine != nil || session.isMusicBreak {
+                Text(status)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.softInk)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.4), value: status)
+            }
             if let pause = session.shownPause {
                 Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends, or start screen reading to keep going with your iPhone's sound."
                                        : "Another app is using the microphone. Undersong will start listening when it's free.",
@@ -69,8 +77,8 @@ struct LyricsCardView: View {
                         .environment(\.layoutDirection, session.script.isRightToLeft ? .rightToLeft : .leftToRight)
                 }
             } else if session.isMusicBreak {
-                MusicBreakView(countdown: session.breakCountdown, next: session.nextLine, script: session.script,
-                               size: 17 * settings.textScale)
+                MusicBreakView(countdown: session.breakCountdown, length: session.breakLength, next: session.nextLine,
+                               script: session.script, size: 17 * settings.textScale)
                     .transition(.opacity)
             } else {
                 placeholder
@@ -175,7 +183,11 @@ struct LyricsCardView: View {
 
     private var placeholder: some View {
         VStack(spacing: 8) {
-            Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
+            if session.phase == .following {
+                FindingPlaceView(size: 17 * settings.textScale)
+            } else {
+                Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
+            }
             if session.phase == .transcribing {
                 if settings.useCommunityLyrics {
                     Text("No lyrics found, so Undersong is translating what it hears.")
@@ -197,6 +209,7 @@ struct LyricsCardView: View {
     }
 
     private var placeholderText: String {
+        if let status = session.statusLine { return status }
         if session.shownPause != nil, session.phase == .listening {
             return "Paused for now"
         }
@@ -226,43 +239,6 @@ struct SourceBadge: View {
         case .audio: "From audio"
         case .user: "Your lyrics"
         }
-    }
-}
-
-/// Shown during intros and instrumental breaks: a music note with dots counting down
-/// to the next line, and that line faintly underneath.
-struct MusicBreakView: View {
-    let countdown: TimeInterval?
-    let next: LyricLine?
-    let script: Script
-    var size: CGFloat = 17
-    var color: Color = Theme.softInk
-
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "music.note").font(.system(size: size * 1.4, weight: .semibold))
-                ForEach(0..<3, id: \.self) { i in
-                    Circle().frame(width: size * 0.4, height: size * 0.4).opacity(dotLit(i) ? 0.9 : 0.25)
-                }
-            }
-            .foregroundStyle(color)
-            if let next, !next.text.isEmpty, (countdown ?? 0) < 8 {
-                Text(next.text)
-                    .font(Theme.lyricFont(script, size: size))
-                    .foregroundStyle(color.opacity(0.55))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-        }
-        .frame(minHeight: size * 4)
-        .accessibilityLabel("Music, no singing right now")
-    }
-
-    /// The last three seconds before the next line light one dot each.
-    private func dotLit(_ i: Int) -> Bool {
-        guard let countdown else { return false }
-        return countdown <= Double(3 - i)
     }
 }
 

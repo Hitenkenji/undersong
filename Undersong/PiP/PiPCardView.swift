@@ -17,6 +17,9 @@ struct PiPCardView: View {
     /// Tiny "which source" label, e.g. "Synced · Apple".
     let sourceChip: String?
     let breakCountdown: TimeInterval?
+    var breakLength: TimeInterval?
+    /// What Undersong is doing right now, in a few words (see `LyricsSession.statusLine`).
+    var status: String?
     let mashupPart: (index: Int, count: Int)?
     let settings: UserSettings
 
@@ -66,7 +69,10 @@ struct PiPCardView: View {
                         .lineLimit(2).minimumScaleFactor(0.6)
                 }
             } else if isBreak {
-                MusicBreakView(countdown: breakCountdown, next: next, script: script, size: 15 * scale, color: textColor.opacity(0.8))
+                MusicBreakView(countdown: breakCountdown, length: breakLength, next: next, script: script, size: 15 * scale,
+                               color: textColor.opacity(0.8), at: Date())
+            } else if phase == .following, status == nil {
+                FindingPlaceView(size: 14 * scale, color: secondary, at: Date())
             } else {
                 Text(placeholder).font(.system(size: 16, weight: .medium, design: .rounded))
                     .foregroundStyle(secondary)
@@ -104,13 +110,11 @@ struct PiPCardView: View {
                         .foregroundStyle(Theme.saffron.opacity(0.95)).lineLimit(1).minimumScaleFactor(0.45)
                 }
             } else if isBreak {
-                HStack(spacing: 8) {
-                    Text("♪").font(.system(size: 16 * scale, weight: .bold))
+                HStack(spacing: 10) {
+                    BreakDots(fill: breakFill, size: 10 * scale)
                     if let next, !next.text.isEmpty, (breakCountdown ?? 0) < 8 {
                         Text(next.text).font(Theme.lyricFont(script, size: 13 * scale)).lineLimit(1).minimumScaleFactor(0.5)
-                            .opacity(0.6)
-                    } else {
-                        Text("· · ·").font(.system(size: 16 * scale, weight: .bold))
+                            .opacity(0.45)
                     }
                 }
                 .foregroundStyle(textColor.opacity(0.8))
@@ -133,7 +137,14 @@ struct PiPCardView: View {
             .foregroundStyle(secondary)
     }
 
+    private var breakFill: Double {
+        guard let breakCountdown else { return 0 }
+        let total = max(1, breakLength ?? max(breakCountdown, 6))
+        return min(1, max(0, 1 - breakCountdown / total))
+    }
+
     private var placeholder: String {
+        if let status { return status }
         if micPause == .onCall { return "Paused for your call" }
         if micPause == .busy { return "Waiting for the microphone…" }
         return switch phase {
@@ -167,6 +178,25 @@ struct PiPCardView: View {
             Theme.midnight
         case .light:
             Theme.cream
+        }
+    }
+}
+
+/// The break dots for the floating window's thin strip.
+struct BreakDots: View {
+    let fill: Double
+    var size: CGFloat = 10
+
+    var body: some View {
+        let t = Date().timeIntervalSinceReferenceDate
+        HStack(spacing: size * 0.6) {
+            ForEach(0..<3, id: \.self) { i in
+                let f = min(1, max(0, fill * 3 - Double(i)))
+                Circle()
+                    .fill(Theme.saffron.opacity(0.22 + 0.78 * f))
+                    .frame(width: size, height: size)
+                    .scaleEffect(f >= 1 ? 1.08 : 1 + 0.14 * sin((t / 1.4 + Double(i) * 0.22) * 2 * .pi))
+            }
         }
     }
 }

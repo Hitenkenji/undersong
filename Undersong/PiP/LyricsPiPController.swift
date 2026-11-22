@@ -75,6 +75,9 @@ final class LyricsPiPController: NSObject {
             "\(String(describing: session.shownPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
             "\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)",
             "\(session.isMusicBreak)", session.sourceChip ?? "", "\(Int(session.breakCountdown ?? -1))", session.nextLine?.text ?? "",
+            session.statusLine ?? "",
+            // The break dots and the "finding your place" wave move: redraw them ~6 times a second.
+            "\(session.isMusicBreak || (session.phase == .following && session.currentLine == nil) ? Int(now * 6) : 0)",
         ].joined(separator: "|")
         // Repaint at least every second so the layer never starves (PiP shows a spinner).
         guard key != lastFrameKey || now - lastRender > 1 else { return }
@@ -93,6 +96,8 @@ final class LyricsPiPController: NSObject {
                                isBreak: session.isMusicBreak,
                                sourceChip: session.sourceChip,
                                breakCountdown: session.breakCountdown,
+                               breakLength: session.breakLength,
+                               status: session.statusLine,
                                mashupPart: session.mashupPart,
                                settings: settings)
             .frame(width: size.width, height: size.height)

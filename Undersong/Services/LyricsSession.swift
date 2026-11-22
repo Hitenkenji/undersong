@@ -91,6 +91,40 @@ final class LyricsSession {
     var isMusicBreak: Bool { phase == .following && position?.isBreak == true }
     /// Seconds until singing starts again, during a break.
     var breakCountdown: TimeInterval? { isMusicBreak ? position?.upcomingIn : nil }
+    /// How long the current break is (from when it was first seen), so its dots fill across it.
+    var breakLength: TimeInterval? {
+        guard isMusicBreak, let b = currentBreak, b.next == position?.upcomingLineIndex else { return nil }
+        return b.length
+    }
+    private var currentBreak: (next: Int?, length: TimeInterval)?
+
+    /// What Undersong is doing, in a few plain words, until the lyrics are flowing.
+    var statusLine: String? {
+        guard isActive else { return nil }
+        if adShowing { return "Ad playing: waiting for the song" }
+        if micPause == .onCall, !hearsPhoneSound {
+            return song != nil ? "On a call: following the song without the mic" : "Paused for your call"
+        }
+        if micPause == .busy, !hearsPhoneSound { return "Waiting for the microphone…" }
+        let source = hearsPhoneSound ? "Hearing your iPhone's sound" : "Listening with the mic"
+        switch phase {
+        case .listening:
+            if let p = pendingVerification { return "Found \(p.identity.title)? Checking the words…" }
+            if let tentativeSong { return "Found \(tentativeSong.title)? Checking the words…" }
+            if mashupMode { return "Mashup: naming each song as it plays…" }
+            if SessionClock.now - listeningSince > 20 { return "Can't name this one yet: listening for the words…" }
+            return "\(source): recognising the song…"
+        case .loadingLyrics:
+            return "Loading the lyrics…"
+        case .following:
+            if pendingVerification != nil { return "Checking it's the right song…" }
+            return nil   // the lyrics (or the "finding your place" wave) say enough
+        case .transcribing:
+            return "No lyrics found: translating what it hears"
+        default:
+            return nil
+        }
+    }
 
     /// The user's earlier/later adjustment for the song on screen.
     var syncNudge: TimeInterval { song.map { settings.syncNudge(for: $0.stableKey) } ?? 0 }
@@ -1716,6 +1750,13 @@ final class LyricsSession {
             // Published line times usually mark the very start of the first syllable (or a
             // little before it): show each line a moment later so it lands on the singing.
             position = medley.position(atClock: now + lead + syncNudge - Self.displayDelay)
+            if let p = position, p.isBreak {
+                if currentBreak == nil || currentBreak?.next != p.upcomingLineIndex {
+                    currentBreak = (p.upcomingLineIndex, max(1, p.upcomingIn ?? 6))
+                }
+            } else {
+                currentBreak = nil
+            }
         }
 
         if isMusicBreak, lastLineIndex != -1 {
