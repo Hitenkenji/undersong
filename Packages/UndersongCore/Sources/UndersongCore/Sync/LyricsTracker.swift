@@ -58,6 +58,18 @@ public struct LyricsTracker: Sendable {
         self.aligner = LyricAligner(lyrics: lyrics)
     }
 
+    /// How well a window of heard words matches these lyrics, without changing state.
+    /// Used by `MedleyTracker` to decide which song of a mashup is playing.
+    public func score(_ heard: [HeardWord]) -> AlignmentResult? {
+        aligner.align(heard, near: lastAlignment?.lineIndex)
+    }
+
+    /// Forget a mismatch verdict, e.g. when a mashup comes back to this song.
+    public mutating func clearMismatch() {
+        lowConfidenceStreak = 0
+        if status == .mismatch { status = .searching }
+    }
+
     /// Copies translations and transliterations into the tracked lyrics without
     /// disturbing sync. Line text must be unchanged.
     public mutating func updateAnnotations(from annotated: Lyrics) {

@@ -21,7 +21,8 @@ enum SongLexicon {
         return out
     }
 
-    static let urdu: [String: String] = build([
+    /// Raw spellings, kept for the Hindi ↔ Urdu script switch.
+    static let urduPairs: KeyValuePairs<String, String> = [
         "دل": "dil", "محبت": "mohabbat", "عشق": "ishq", "پیار": "pyaar", "زندگی": "zindagi",
         "یار": "yaar", "جان": "jaan", "دنیا": "duniya", "میں": "main", "تم": "tum", "تو": "tu",
         "ہم": "hum", "ہے": "hai", "ہیں": "hain", "ہوں": "hoon", "ہو": "ho", "کا": "ka", "کی": "ki",
@@ -48,7 +49,9 @@ enum SongLexicon {
         "لیے": "liye", "کیوں": "kyun", "کیسے": "kaise", "جیسے": "jaise", "ویسے": "waise",
         "دلدار": "dildaar", "سانس": "saans", "روح": "rooh", "خاموش": "khamosh", "نام": "naam",
         "پیا": "piya", "ماں": "maan", "یارا": "yaara", "دلا": "dila", "عشقا": "ishqa",
-    ], .urdu)
+    ]
+
+    static let urdu: [String: String] = build(urduPairs, .urdu)
 
     static let persian: [String: String] = build([
         "دل": "del", "عشق": "eshgh", "من": "man", "تو": "to", "ما": "maa", "شما": "shomaa",

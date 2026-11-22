@@ -86,6 +86,16 @@ public struct UsagePolicy: Sendable {
         return today.count >= freeSongsPerDay ? .limitReached(resetsAt: reset) : .allowed(willCount: true)
     }
 
+    /// Songs that take over less than this long after the previous one started are treated
+    /// as parts of a mashup or medley, so a whole mashup costs one free song.
+    public var medleyWindow: TimeInterval = 90
+
+    /// True when switching to a new song now is part of a mashup rather than a new track.
+    public func isMedleySwitch(previousSongStartedAt: TimeInterval?, now: TimeInterval) -> Bool {
+        guard let previousSongStartedAt else { return false }
+        return now - previousSongStartedAt < medleyWindow
+    }
+
     /// Whether a song shown for `shownFor` seconds should now be recorded as used.
     public func shouldCount(shownFor: TimeInterval) -> Bool { shownFor >= countAfter }
 
