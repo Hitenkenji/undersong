@@ -19,6 +19,12 @@ final class AppAudioFeed: @unchecked Sendable {
 
     /// True while the phone is playing something audible through screen reading.
     var isFlowing: Bool { lock.withLock { flowing } }
+    /// Set while an ad plays: its sound isn't the song, so nothing is passed on.
+    var isPaused: Bool {
+        get { lock.withLock { paused } }
+        set { lock.withLock { paused = newValue } }
+    }
+    private var paused = false
     /// How old the sound is when it reaches recognition: ReplayKit's delivery plus the wait
     /// for the next read.
     var latency: TimeInterval { lock.withLock { delay } }
@@ -65,7 +71,7 @@ final class AppAudioFeed: @unchecked Sendable {
         let level = (sum / Float(max(1, samples.count))).squareRoot()
         if level > 0.003 { lastSound = now }
         setFlowing(now - lastSound < 3)
-        guard isFlowing else { return }
+        guard isFlowing, !isPaused else { return }
         var start = 0
         while start < samples.count {
             let n = min(4096, samples.count - start)

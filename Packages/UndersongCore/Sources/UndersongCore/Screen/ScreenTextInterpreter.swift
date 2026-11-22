@@ -22,6 +22,9 @@ public struct ScreenTextInterpreter: Sendable {
         /// New text where video captions sit: centred, inside the player. Safe to show
         /// as lyrics when nothing better exists.
         public var captions: [String] = []
+        /// An ad is showing ("Ad · 0:15", "Skip ad", "Sponsored"): its title, text and
+        /// sound aren't the song's.
+        public var isAd = false
     }
 
     private var previousTexts: Set<String> = []
@@ -33,6 +36,16 @@ public struct ScreenTextInterpreter: Sendable {
     static let uiWords = try! NSRegularExpression(
         pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
         options: [.caseInsensitive])
+
+    static let adMarkers = try! NSRegularExpression(
+        pattern: #"^(ad|ads|sponsored|skip|skip ad|skip ads|visit advertiser|visit site|ad\s*\d+\s*of\s*\d+)$|^(ad|sponsored)\s*[·•:|]|^ad\s+\d{1,2}:\d{2}$|^skip\s*(ad|ads)?\s*[›>▶]"#,
+        options: [.caseInsensitive])
+
+    /// YouTube's ad labels: "Ad", "Ad · 0:15", "Ad 1 of 2", "Sponsored", "Skip ad".
+    public static func isAdMarker(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return adMarkers.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
 
     static func isUI(_ text: String) -> Bool {
         uiWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
@@ -56,6 +69,12 @@ public struct ScreenTextInterpreter: Sendable {
             return ownKeys.contains(key) || ownKeys.contains { !$0.isEmpty && ($0.contains(key) && key.count >= 8 || key.contains($0) && $0.count >= 8) }
         }
         let usable = items.filter { !isOwn($0.text) }
+
+        // During an ad nothing on screen is about the song: forget the title guess too.
+        if usable.contains(where: { Self.isAdMarker($0.text) }) {
+            lastTitleGuess = nil
+            return Reading(title: nil, newLines: [], captions: [], isAd: true)
+        }
 
         // Title: the largest multi-word text in the middle band (below the player in
         // portrait), merged with the line under it when the title wraps.

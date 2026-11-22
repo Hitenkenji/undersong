@@ -359,7 +359,7 @@ final class LyricsSession {
             singing.append(buffer)
         }
         // The phone's own sound, from screen reading, replaces the mic while it plays.
-        audio.isSuppressed = { [appAudio] in appAudio.isFlowing }
+        audio.isSuppressed = { [appAudio] in appAudio.isFlowing || appAudio.isPaused }
         appAudio.onBuffer = { [weak self, recognizer, transcriber, singing] buffer, time in
             recognizer.append(buffer, at: time)
             transcriber.append(buffer)
@@ -537,6 +537,10 @@ final class LyricsSession {
     }
 
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
+        if viaMic, adShowing || SessionClock.now - adSeenAt < 6 {
+            print("[Undersong] ignoring \(identity.title): an ad is (or just was) playing")
+            return
+        }
         let key = identity.stableKey
         let now = SessionClock.now
         // Where the song is *now*: it kept playing since the match, and the sound took a
@@ -812,6 +816,18 @@ final class LyricsSession {
     private var lastScreenAt: Double = 0
     private var screenWords: [HeardWord] = []
     private var triedScreenTitles: Set<String> = []
+    /// When screen reading last saw an ad's labels. While one shows, its sound and text
+    /// are ignored, and the song carries on when it ends.
+    private var adSeenAt: TimeInterval = -1000
+    private(set) var adShowing = false
+
+    private func updateAdState() {
+        let showing = isScreenReading && SessionClock.now - adSeenAt < 4
+        guard showing != adShowing else { return }
+        adShowing = showing
+        appAudio.isPaused = showing
+        if !showing { print("[Undersong] ad over: listening again") }
+    }
     private var lastScreenTitle: String?
     /// True while the user has screen reading (Screen Recording › Undersong) running.
     private(set) var isScreenReading = false
@@ -847,6 +863,12 @@ final class LyricsSession {
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
             + [song?.title].compactMap { $0 }
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
+        if reading.isAd {
+            if !adShowing { print("[Undersong] ad on screen: not listening until it ends") }
+            adSeenAt = SessionClock.now
+            updateAdState()
+            return
+        }
 
         if let title = reading.title { print("[Undersong] screen title: \(title)") }
         if let title = reading.title {
@@ -1554,6 +1576,7 @@ final class LyricsSession {
 
         // While the mic is taken (a call), keep the lyrics on their timing, follow Apple
         // Music if it's playing, and quietly check every few seconds for the mic.
+        updateAdState()
         let phoneSound = appAudio.isFlowing
         if phoneSound != hearsPhoneSound {
             hearsPhoneSound = phoneSound

@@ -30,6 +30,25 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(reader.read(youtube + [caption]).newLines, [])
     }
 
+    func testAdsAreIgnored() {
+        var reader = ScreenTextInterpreter()
+        let ad: [Item] = [
+            Item(text: "Get 50% off your first order today", x: 0.04, y: 0.36, w: 0.9, h: 0.03),
+            Item(text: "Ad · 0:15", x: 0.04, y: 0.3, w: 0.2, h: 0.015),
+            Item(text: "Skip ad", x: 0.75, y: 0.3, w: 0.2, h: 0.02),
+        ]
+        XCTAssertTrue(reader.read(ad).isAd)
+        let r = reader.read(ad)
+        XCTAssertTrue(r.isAd)
+        XCTAssertNil(r.title)
+        XCTAssertEqual(r.newLines, [])
+        XCTAssertFalse(reader.read(youtube).isAd)
+        XCTAssertTrue(ScreenTextInterpreter.isAdMarker("Sponsored"))
+        XCTAssertTrue(ScreenTextInterpreter.isAdMarker("Ad 1 of 2"))
+        XCTAssertFalse(ScreenTextInterpreter.isAdMarker("Adhoore Khwab"))
+        XCTAssertFalse(ScreenTextInterpreter.isAdMarker("Advertisement song lyrics video"))
+    }
+
     func testCommentsAreNotCaptions() {
         var reader = ScreenTextInterpreter()
         _ = reader.read(youtube)
