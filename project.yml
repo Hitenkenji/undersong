@@ -155,8 +155,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.share
-        # Lets "Open Undersong" hand over to the app from the share sheet.
-        APPLICATION_EXTENSION_API_ONLY: NO
 
   UndersongBroadcast:
     type: app-extension

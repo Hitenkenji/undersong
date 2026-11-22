@@ -54,10 +54,14 @@ final class ShareViewController: UIViewController {
 
     private func openApp() {
         guard let url = URL(string: "undersong://lyrics") else { return finish() }
+        // Extensions can't call UIApplication.open directly; reach it through the
+        // responder chain and the Objective-C runtime instead.
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
-            if let app = current as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
+            if current.responds(to: selector), let method = current.method(for: selector) {
+                typealias OpenURL = @convention(c) (AnyObject, Selector, URL, [String: Any], ((Bool) -> Void)?) -> Void
+                unsafeBitCast(method, to: OpenURL.self)(current, selector, url, [:], nil)
                 break
             }
             responder = current.next
