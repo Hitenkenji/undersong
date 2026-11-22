@@ -12,12 +12,15 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         /// > 1 means the audio is sped up (a "sped up" TikTok edit), < 1 slowed.
         var speed: Double
         var artworkURL: URL?
+        /// When the end of the matched sound was heard (session clock), for windowed
+        /// matches; nil means "just now" (the streaming matcher).
+        var heardAt: TimeInterval?
     }
 
     private var session = SHSession()
     /// The mic and the phone's own sound (screen reading) come in different formats, and
     /// from different threads: one stream at a time, restarted when the format changes.
-    private let appendLock = NSLock()
+    private let appendLock = NSRecursiveLock()
     private var lastFormat: AVAudioFormat?
     /// Where the last buffer ended, to notice gaps: a matcher fed a broken timeline makes
     /// signatures of impossible lengths ("signature duration is outside the valid range").
@@ -36,9 +39,54 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     private var generator: SHSignatureGenerator?
     private var generatorStart: TimeInterval = 0
 
+    // MARK: Windows (the phone's own sound)
+
+    /// The phone's sound comes in bursts with an uneven timeline, which the streaming
+    /// matcher turns into signatures of invalid length (error 201). For it, keep the last
+    /// 8 seconds and match them directly: first after 3.5 s of sound, then every 2.5 s
+    /// until a match, then every 10 s to keep the timing.
+    private var ring: [Float] = []
+    private var ringFormat: AVAudioFormat?
+    private var lastWindowMatch: TimeInterval = 0
+    private var lastWindowFound: TimeInterval = -.infinity
+    private var windowEnds: [ObjectIdentifier: TimeInterval] = [:]
+
+    func appendWindowed(_ buffer: AVAudioPCMBuffer) {
+        appendLock.lock()
+        defer { appendLock.unlock() }
+        // The streaming matcher starts fresh when the mic comes back.
+        lastFormat = nil
+        expectedSampleTime = nil
+        guard let channel = buffer.floatChannelData?[0] else { return }
+        let rate = buffer.format.sampleRate
+        if ringFormat != buffer.format { ring = []; ringFormat = buffer.format }
+        ring.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        let keep = Int(rate * 8)
+        if ring.count > keep { ring.removeFirst(ring.count - keep) }
+        let now = SessionClock.now
+        let hop = now - lastWindowFound < 60 ? 10.0 : 2.5
+        guard Double(ring.count) / rate >= 3.5, now - lastWindowMatch >= hop,
+              let format = ringFormat,
+              let window = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(ring.count)),
+              let out = window.floatChannelData?[0] else { return }
+        lastWindowMatch = now
+        window.frameLength = AVAudioFrameCount(ring.count)
+        ring.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: ring.count) }
+        let generator = SHSignatureGenerator()
+        do { try generator.append(window, at: nil) } catch {
+            print("[Undersong] Shazam: couldn't use this sound (\(error))")
+            return
+        }
+        let signature = generator.signature()
+        windowEnds[ObjectIdentifier(signature)] = now
+        if windowEnds.count > 20 { windowEnds.removeAll() }
+        session.match(signature)
+    }
+
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         appendLock.lock()
         defer { appendLock.unlock() }
+        ring = []
         let rate = buffer.format.sampleRate
         var restart = false
         if let lastFormat, lastFormat != buffer.format {
@@ -77,15 +125,29 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
                                     isrc: item.isrc,
                                     appleMusicID: item.appleMusicID)
         let skew = Double(item.frequencySkew)
+        appendLock.lock()
+        let windowEnd = windowEnds.removeValue(forKey: ObjectIdentifier(match.querySignature))
+        if windowEnd != nil { lastWindowFound = SessionClock.now }
+        appendLock.unlock()
+        // A windowed match: the signature starts at matchOffset in the song and lasts its
+        // duration, so the song was there when its last sound was heard.
+        let songTime = windowEnd != nil ? item.matchOffset + match.querySignature.duration : item.predictedCurrentMatchOffset
+        if windowEnd != nil {
+            print("[Undersong] Shazam window: offset \(String(format: "%.2f", item.matchOffset)) + \(String(format: "%.1f", match.querySignature.duration)) s; predicted \(String(format: "%.2f", item.predictedCurrentMatchOffset))")
+        }
         onMatch?(Match(identity: identity,
-                       songTime: item.predictedCurrentMatchOffset,
+                       songTime: songTime,
                        speed: 1 + skew,
-                       artworkURL: item.artworkURL))
+                       artworkURL: item.artworkURL,
+                       heardAt: windowEnd))
     }
 
     func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: (any Error)?) {
         // An error (not just "no match") means the matcher couldn't use the sound at all.
         if let error { print("[Undersong] Shazam error: \(error) (signature \(String(format: "%.1f", signature.duration)) s)") }
+        appendLock.lock()
+        windowEnds.removeValue(forKey: ObjectIdentifier(signature))
+        appendLock.unlock()
         onNoMatch?()
     }
 }

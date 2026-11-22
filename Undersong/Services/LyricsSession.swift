@@ -462,7 +462,7 @@ final class LyricsSession {
         // The phone's own sound, from screen reading, replaces the mic while it plays.
         audio.isSuppressed = { [appAudio] in appAudio.isFeeding || appAudio.isPaused }
         appAudio.onBuffer = { [weak self, recognizer, transcriber, singing] buffer, time in
-            recognizer.append(buffer, at: time)
+            recognizer.appendWindowed(buffer)
             transcriber.append(buffer)
             singing.append(buffer)
             let level = AudioListener.level(of: buffer)
@@ -497,8 +497,8 @@ final class LyricsSession {
         }
         recognizer.onMatch = { [weak self] match in
             // Note the time now, on the audio thread: the hop to the main actor adds delay.
-            let clock = SessionClock.now
-            print("[Undersong] Shazam match: \(match.identity.title) at \(String(format: "%.2f", match.songTime))s")
+            let clock = match.heardAt ?? SessionClock.now
+            print("[Undersong] Shazam match: \(match.identity.title) at \(String(format: "%.2f", match.songTime))s\(match.heardAt != nil ? " (window)" : "")")
             Task { @MainActor in
                 self?.matchHeard(at: clock)
                 await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL, at: clock)
@@ -1013,7 +1013,8 @@ final class LyricsSession {
     /// Undersong's own words, which show up when its window is in the screen recording.
     static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
                              "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
-                             "Paused for your call", "Waiting for the microphone…", "Undersong"]
+                             "Paused for your call", "Waiting for the microphone…", "Undersong",
+                             "Lyrics matched", "Checking…", "Not confirmed"]
 
     /// Video titles of songs are long or punctuated ("Are Re Are Song | Dil To Pagal Hai",
     /// "Tum Hi Ho (Lyrics)"); a two-word banner ("price drop") isn't one.
@@ -1064,7 +1065,8 @@ final class LyricsSession {
         let age = Date().timeIntervalSince1970 - at
         guard age < 5 else { return }
         let items = (body["items"] as? [[String: Any]] ?? []).compactMap { item -> ScreenTextInterpreter.Item? in
-            guard let t = item["t"] as? String else { return nil }
+            // The status bar (the phone's clock, "10:33") isn't the video's.
+            guard let t = item["t"] as? String, (item["y"] as? Double ?? 0) > 0.035 else { return nil }
             return .init(text: t, x: item["x"] as? Double ?? 0, y: item["y"] as? Double ?? 0,
                          w: item["w"] as? Double ?? 0, h: item["h"] as? Double ?? 0)
         }
@@ -1072,7 +1074,7 @@ final class LyricsSession {
         // Undersong itself on screen (its own app, not a video): nothing to read.
         guard UIApplication.shared.applicationState != .active else { return }
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
-            + [song?.title, song?.artist, syncNote, waitingTitle].compactMap { $0 } + Self.ownPhrases
+            + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
         if reading.isAd {
             // Twice in a row (a label flashing past isn't an ad), and not while song

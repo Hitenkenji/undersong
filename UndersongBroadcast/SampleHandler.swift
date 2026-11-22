@@ -1,4 +1,5 @@
 import AudioToolbox
+import CoreImage
 import CoreMedia
 import ReplayKit
 import Vision
@@ -19,6 +20,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let audioOut = AppAudioPipe.Writer()
     private var counts = [0, 0, 0]   // video, app sound, mic
     private var lastStatus: CFTimeInterval = 0
+    /// The progress bar's last reading, for the status line ("bar 0.412 at 0.281").
+    private var barNote = "bar not looked for"
+    #if DEBUG
+    private var lastDebugFrame: CFTimeInterval = 0
+    private lazy var debugContext = CIContext(options: [.useSoftwareRenderer: false])
+    #endif
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         SharedStore.defaults.set(true, forKey: SharedStore.Key.screenReading)
@@ -53,7 +60,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                let a = CMAudioFormatDescriptionGetStreamBasicDescription(d)?.pointee {
                 format = "\(Int(a.mSampleRate)) Hz \(a.mChannelsPerFrame) ch \(a.mBitsPerChannel) bit flags \(a.mFormatFlags)"
             }
-            SharedStore.defaults.set("at \(Date()): video \(counts[0]), app sound \(counts[1]), mic \(counts[2]); last \(sampleBufferType.rawValue) \(format)",
+            SharedStore.defaults.set("at \(Date()): video \(counts[0]), app sound \(counts[1]), mic \(counts[2]); last \(sampleBufferType.rawValue) \(format); \(barNote)",
                                      forKey: AppAudioPipe.Key.status)
         }
         if sampleBufferType == .audioApp {
@@ -76,6 +83,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 // YouTube's thin red progress bar stays on screen while the video plays,
                 // when its time label is hidden: how far along it is gives the position.
                 let bar = orientation == .up ? Self.progressBar(in: pixels) : nil
+                let fmt = CVPixelBufferGetPixelFormatType(pixels)
+                self?.barNote = bar.map { String(format: "bar %.3f at %.3f", $0.fraction, $0.y) }
+                    ?? "no bar (orientation \(orientation.rawValue), format \(fmt), \(CVPixelBufferGetWidth(pixels))x\(CVPixelBufferGetHeight(pixels)))"
+                #if DEBUG
+                self?.saveDebugFrame(pixels, at: CACurrentMediaTime())
+                #endif
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
                 // Romanised Hindi/Urdu isn't a dictionary language: don't "correct" it.
@@ -151,6 +164,25 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         return (out, asbd.mSampleRate)
     }
+
+    #if DEBUG
+    /// Development only: every 15 s, the top 40% of the screen (where the video sits),
+    /// small, in the App Group, to see what the progress bar looks like. Never sent anywhere.
+    private func saveDebugFrame(_ pixels: CVPixelBuffer, at now: CFTimeInterval) {
+        guard now - lastDebugFrame > 15,
+              let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+                .appendingPathComponent("debug-frame.jpg") else { return }
+        lastDebugFrame = now
+        let image = CIImage(cvPixelBuffer: pixels)
+        let extent = image.extent
+        let top = image.cropped(to: CGRect(x: 0, y: extent.height * 0.6, width: extent.width, height: extent.height * 0.4))
+        let scale = 600 / max(1, extent.width)
+        let small = top.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let data = debugContext.jpegRepresentation(of: small, colorSpace: space, options: [:]) else { return }
+        try? data.write(to: url)
+    }
+    #endif
 
     /// Finds a thin red line that starts at the screen's left edge (YouTube's progress bar
     /// across the bottom of the video) and returns how far across it reaches, and the

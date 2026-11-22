@@ -63,6 +63,18 @@ public struct ScreenTextInterpreter: Sendable {
         pattern: #"^(ad|ads|sponsored|skip|skip ad|skip ads|visit advertiser|visit site|ad\s*\d+\s*of\s*\d+)$|^(ad|sponsored)\s*[·•:|]|^ad\s+\d{1,2}:\d{2}$|^skip\s*(ad|ads)?\s*[›>▶]"#,
         options: [.caseInsensitive])
 
+    static let playingAdMarkers = try! NSRegularExpression(
+        pattern: #"^skip\b|visit (advertiser|site)|^(ad|ads|sponsored)\b.*(\d:\d{2}|\d+\s*of\s*\d+)"#,
+        options: [.caseInsensitive])
+
+    /// Labels only an ad that's playing in the video shows: "Skip ad", "Ad · 0:15",
+    /// "Sponsored · 1 of 2", "Visit advertiser". A bare "Ad" or "Sponsored" also marks
+    /// banners and promoted videos around a song that's playing.
+    public static func isPlayingAdMarker(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return playingAdMarkers.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+
     /// YouTube's ad labels: "Ad", "Ad · 0:15", "Ad 1 of 2", "Sponsored", "Skip ad".
     public static func isAdMarker(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,8 +107,8 @@ public struct ScreenTextInterpreter: Sendable {
         // During an ad nothing on screen is about the song: forget the title guess too.
         // Only labels on the video itself count: "Sponsored" cards and promoted videos
         // below the player show while the song plays.
-        let inPlayer: (Item) -> Bool = { landscape || $0.y + $0.h < 0.42 }
-        if usable.contains(where: { Self.isAdMarker($0.text) && inPlayer($0) }) {
+        let inPlayer: (Item) -> Bool = { landscape || $0.y + $0.h < 0.36 }
+        if usable.contains(where: { Self.isAdMarker($0.text) && Self.isPlayingAdMarker($0.text) && inPlayer($0) }) {
             lastTitleGuess = nil
             return Reading(title: nil, newLines: [], captions: [], isAd: true)
         }
