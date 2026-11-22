@@ -109,7 +109,8 @@ final class LyricsSession {
         let source = hearsPhoneSound ? "Hearing your iPhone's sound" : "Listening with the mic"
         switch phase {
         case .listening:
-            if let p = pendingVerification { return "Found \(p.identity.title)? Checking the words…" }
+            // An early check rests on one match, which is often wrong: don't name it yet.
+            if let p = pendingVerification { return p.early ? "\(source): checking a possible match…" : "Found \(p.identity.title)? Checking the words…" }
             if let tentativeSong { return "Found \(tentativeSong.title)? Checking the words…" }
             if mashupMode { return "Mashup: naming each song as it plays…" }
             if SessionClock.now - listeningSince > 20 { return "Can't name this one yet: listening for the words…" }
@@ -682,11 +683,11 @@ final class LyricsSession {
                 // track while a Hindi song plays): say "Checking the song…" instead.
                 let plausible = recentMatches.filter { !looksForeign($0.identity) }
                 let leader = Set(plausible.map(\.group)).max { playbackChain($0) < playbackChain($1) }
-                // Only a song heard at least twice.
+                // Only a song heard twice in step with the clock: matches that jump around the
+                // song ("Barz" at 12 s, then 17 s, then 5 s) are recognition guessing.
                 var guess: SongIdentity?
-                if let leader {
-                    let hits = plausible.filter { $0.group == leader }
-                    if playbackChain(leader) >= 2 || hits.count >= 2 { guess = hits.last?.identity }
+                if let leader, playbackChain(leader) >= 2 {
+                    guess = plausible.last { $0.group == leader }?.identity
                 }
                 tentativeSong = guess
             }
@@ -1600,8 +1601,12 @@ final class LyricsSession {
         if !later.isEmpty, song?.stableKey == key { await translate(lines: later) }
     }
 
-    private func translate(lines indices: [Int]) async {
-        guard let lyrics, let song, !indices.isEmpty else { return }
+    private func translate(lines requested: [Int]) async {
+        guard let lyrics, let song else { return }
+        // The lyrics may have been swapped for another copy (with fewer lines) since these
+        // line numbers were picked.
+        let indices = requested.filter { lyrics.lines.indices.contains($0) }
+        guard !indices.isEmpty else { return }
         let target = settings.targetLanguage
         if lyrics.language == target { return }
         let key = song.stableKey
