@@ -19,8 +19,9 @@ struct ListenView: View {
                 ScrollView {
                     VStack(spacing: 22) {
                         if session.isActive || session.lyrics != nil {
-                            // Screen reading is optional: offered only when the mic is unsure.
-                            if !session.isScreenReading, session.needsHelpIdentifying { ScreenReadingCard(prompt: true) }
+                            // Screen reading is optional: offered when the mic is unsure or can't be used
+                            // (a call), since it hears the phone's own sound.
+                            if !session.isScreenReading, session.needsHelpIdentifying || session.micPause != nil { ScreenReadingCard(prompt: true) }
                             LyricsCardView()
                             controls
                             if session.isScreenReading { ScreenReadingCard() }
