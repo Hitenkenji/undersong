@@ -16,8 +16,12 @@ public struct ScreenTextInterpreter: Sendable {
     public struct Reading: Equatable, Sendable {
         /// The video title, once it has been seen on two readings in a row.
         public var title: String?
-        /// Text that just appeared (captions, or new transcript lines).
+        /// Text that just appeared anywhere (used only to line lyrics up; random text
+        /// simply doesn't match).
         public var newLines: [String]
+        /// New text where video captions sit: centred, inside the player. Safe to show
+        /// as lyrics when nothing better exists.
+        public var captions: [String] = []
     }
 
     private var previousTexts: Set<String> = []
@@ -37,7 +41,15 @@ public struct ScreenTextInterpreter: Sendable {
 
     /// Feed one reading. `ignoring` is text Undersong itself is showing (its floating
     /// window can appear in the screen recording), compared after normalising.
-    public mutating func read(_ items: [Item], ignoring own: [String] = []) -> Reading {
+    /// Captions are centred in the lower part of the video: the top third of the screen
+    /// in portrait (player above the title), the bottom of the screen in landscape.
+    static func isCaptionPlace(_ item: Item, landscape: Bool) -> Bool {
+        let centre = item.x + item.w / 2
+        guard abs(centre - 0.5) < 0.18 else { return false }
+        return landscape ? (item.y > 0.6 && item.y < 0.97) : (item.y > 0.04 && item.y < 0.34)
+    }
+
+    public mutating func read(_ items: [Item], ignoring own: [String] = [], landscape: Bool = false) -> Reading {
         let ownKeys = Set(own.map(TextNormalizer.normalize).filter { !$0.isEmpty })
         let isOwn: (String) -> Bool = { text in
             let key = TextNormalizer.normalize(text)
@@ -73,7 +85,9 @@ public struct ScreenTextInterpreter: Sendable {
         }
         olderTexts = previousTexts
         previousTexts = Set(texts)
-        return Reading(title: confirmedTitle, newLines: fresh)
+        let freshSet = Set(fresh)
+        let captions = usable.filter { freshSet.contains($0.text) && Self.isCaptionPlace($0, landscape: landscape) }.map(\.text)
+        return Reading(title: confirmedTitle, newLines: fresh, captions: captions)
     }
 
     static let englishWords: Set<String> = [

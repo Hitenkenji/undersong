@@ -518,13 +518,20 @@ final class LyricsSession {
         // Our own floating window shows up in the recording: don't read it back.
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
             + [song?.title].compactMap { $0 }
-        let reading = screenReader.read(items, ignoring: own)
+        let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
 
+        if let title = reading.title { print("[Undersong] screen title: \(title)") }
         if let title = reading.title, phase != .following, !isResolvingTitle, triedScreenTitles.insert(title).inserted {
             Task { await useTitle(title) }
         }
         let clock = SessionClock.now - age
-        for line in reading.newLines {
+        // Anything new can help line lyrics up (unrelated text just doesn't match), but
+        // only real captions, in the caption spot of the video, are ever shown.
+        for line in reading.newLines where !reading.captions.contains(line) {
+            screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
+        }
+        if !reading.captions.isEmpty { print("[Undersong] screen captions: \(reading.captions)") }
+        for line in reading.captions {
             if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line) {
                 useCaptionTranslation(line)
             } else if phase == .transcribing {

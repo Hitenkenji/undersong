@@ -38,6 +38,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         lastFrame = now
         busy = true
         let orientation = Self.orientation(of: sampleBuffer)
+        let rotated = [.left, .right, .leftMirrored, .rightMirrored].contains(orientation)
+        let (w, h) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels))
+        let landscape = rotated ? h > w : w > h
         let capturedAt = Date().timeIntervalSince1970
 
         queue.async { [weak self] in
@@ -58,7 +61,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     let box = observation.boundingBox   // normalised, origin bottom-left
                     return ["t": text, "x": box.minX, "y": 1 - box.maxY, "w": box.width, "h": box.height]
                 }
-                guard let data = try? JSONSerialization.data(withJSONObject: ["at": capturedAt, "items": items]) else { return }
+                guard let data = try? JSONSerialization.data(withJSONObject: ["at": capturedAt, "items": items, "landscape": landscape]) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
             }
         }

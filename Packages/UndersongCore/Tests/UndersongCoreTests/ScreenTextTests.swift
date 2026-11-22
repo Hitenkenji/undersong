@@ -25,8 +25,18 @@ final class ScreenTextTests: XCTestCase {
         let pip = Item(text: "zindagi ab tum hi ho", x: 0.5, y: 0.8, w: 0.4, h: 0.02)
         let r = reader.read(youtube + [caption, pip], ignoring: ["zindagi ab tum hi ho", "You are my life now"])
         XCTAssertEqual(r.newLines, ["tum hi ho ab tum hi ho"])
+        XCTAssertEqual(r.captions, ["tum hi ho ab tum hi ho"])
         // Still on screen next time: not new any more.
         XCTAssertEqual(reader.read(youtube + [caption]).newLines, [])
+    }
+
+    func testCommentsAreNotCaptions() {
+        var reader = ScreenTextInterpreter()
+        _ = reader.read(youtube)
+        let comment = Item(text: "this song brings back so many memories", x: 0.1, y: 0.7, w: 0.8, h: 0.018)
+        let r = reader.read(youtube + [comment])
+        XCTAssertEqual(r.newLines, ["this song brings back so many memories"])
+        XCTAssertEqual(r.captions, [])
     }
 
     func testEnglishCaptionDetection() {
