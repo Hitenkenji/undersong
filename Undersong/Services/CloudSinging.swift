@@ -72,7 +72,9 @@ final class CloudSinging: @unchecked Sendable {
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
         request.httpBody = Self.wav(clip)
-        let rms = (clip.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(1, clip.count))).squareRoot() / 32768
+        var sum = 0.0
+        for sample in clip { let x = Double(sample); sum += x * x }
+        let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
         let start = end - Double(clip.count) / Self.sampleRate
         Task { [weak self] in
