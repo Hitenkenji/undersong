@@ -15,7 +15,7 @@ struct LyricsCardView: View {
                 Label("Mashup · song \(part.index) of \(part.count)", systemImage: "music.note.list")
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.accent.opacity(0.18), in: Capsule())
+                    .background(Theme.saffron.opacity(0.18), in: Capsule())
                     .foregroundStyle(Theme.ink)
                     .help(session.mashupTitles.joined(separator: " · "))
             }
@@ -126,7 +126,7 @@ struct LyricsCardView: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(8)
                 .background(.white.opacity(0.1), in: Circle())
-                .foregroundStyle(session.displayScript == .original ? Theme.softInk : Theme.accent)
+                .foregroundStyle(session.displayScript == .original ? AnyShapeStyle(Theme.softInk) : AnyShapeStyle(Theme.accent))
         }
         .accessibilityLabel("Lyrics script")
     }
