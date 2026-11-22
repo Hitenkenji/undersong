@@ -397,7 +397,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   try {
-    const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe", vad_filter: true };
+    const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe" };
     if (/^[a-z]{2}$/.test(language)) input.language = language;
     const out = (await env.AI.run(WHISPER_MODEL as any, input as any)) as any;
     return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null });

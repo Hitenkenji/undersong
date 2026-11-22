@@ -380,9 +380,9 @@ final class LyricsSession {
         // How loud the music usually is here (speaker distance and volume vary a lot):
         // a pause is a real drop from that, not just a soft passage.
         if value >= 0.03 { loudLevel = loudLevel * 0.98 + value * 0.02 }
-        if value < min(0.03, max(0.004, loudLevel * 0.15)) {
+        if value < min(0.02, max(0.003, loudLevel * 0.1)) {
             if boundaryQuietSince == nil { boundaryQuietSince = now }
-            if let since = boundaryQuietSince, now - since > 2.0, songBoundaryAt < since {
+            if let since = boundaryQuietSince, now - since > 3.0, songBoundaryAt < since {
                 songBoundaryAt = since
                 print("[Undersong] music paused: ready for a new song")
             }
@@ -510,7 +510,7 @@ final class LyricsSession {
             // song heard again and again, far more than anything else, is real anyway.
             let hits = recentMatches.filter { $0.group == group }.count
             let rivalHits = Dictionary(grouping: recentMatches.filter { $0.group != group }, by: \.group).values.map(\.count).max() ?? 0
-            let repeated = hits >= 3 && hits >= rivalHits * 2
+            let repeated = mashupMode && hits >= 3 && hits >= rivalHits * 2
             guard chain >= needed || repeated, !currentStillHeard else {
                 print("[Undersong] match \(identity.title) at \(Int(songTime))s: \(chain)/\(needed) in step\(currentStillHeard ? ", current song still heard" : "")")
                 return
@@ -1080,7 +1080,13 @@ final class LyricsSession {
     private func looksForeign(_ identity: SongIdentity) -> Bool {
         guard !settings.listeningLanguages.isEmpty, settings.listeningLanguages.allSatisfy(\.isHindustani) else { return false }
         let text = identity.title + " " + identity.artist
-        return text.range(of: #"[ñáéíóúàèìòùâêîôûãõçü¿¡]"#, options: [.regularExpression, .caseInsensitive]) != nil
+        if text.range(of: #"[ñáéíóúàèìòùâêîôûãõçü¿¡]"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        // South Asian recordings are almost always registered in India or Pakistan.
+        if let isrc = identity.isrc?.uppercased(), isrc.count >= 2, !["IN", "PK"].contains(String(isrc.prefix(2))),
+           !text.unicodeScalars.contains(where: { (0x0600...0x06FF).contains($0.value) || (0x0900...0x0A7F).contains($0.value) }) {
+            return true
+        }
+        return false
     }
 
     private func appendHeardLine(_ text: String) {
