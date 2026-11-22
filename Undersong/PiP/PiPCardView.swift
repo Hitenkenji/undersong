@@ -141,6 +141,7 @@ struct PiPCardView: View {
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Translating what it hears…"
         case .idle: "Tap ▶ to listen"
+        case .following: "Finding your place in the song…"
         default: "♪"
         }
     }

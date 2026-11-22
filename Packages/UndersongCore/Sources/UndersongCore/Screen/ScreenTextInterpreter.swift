@@ -34,7 +34,7 @@ public struct ScreenTextInterpreter: Sendable {
     public init() {}
 
     static let uiWords = try! NSRegularExpression(
-        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored|most replayed|replayed|price drop)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
         options: [.caseInsensitive])
 
     static let adMarkers = try! NSRegularExpression(

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import UIKit
 import UndersongCore
 
 /// Runs one listening session end to end, following the pipeline in the product plan:
@@ -785,8 +786,9 @@ final class LyricsSession {
             return
         }
 
-        guard let (identity, found) = await lyricsFinder.find(candidates: parsed.candidates) else {
-            syncNote = "Couldn't find lyrics for “\(raw)”"
+        guard let (identity, found) = await lyricsFinder.find(candidates: parsed.candidates),
+              found.lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else {
+            print("[Undersong] no usable lyrics for the title \"\(raw)\"")
             return
         }
         guard song?.stableKey != identity.stableKey || phase != .following else { return }
@@ -816,6 +818,19 @@ final class LyricsSession {
     private var lastScreenAt: Double = 0
     private var screenWords: [HeardWord] = []
     private var triedScreenTitles: Set<String> = []
+    /// Undersong's own words, which show up when its window is in the screen recording.
+    static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
+                             "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
+                             "Paused for your call", "Waiting for the microphone…", "Undersong"]
+
+    /// Video titles of songs are long or punctuated ("Are Re Are Song | Dil To Pagal Hai",
+    /// "Tum Hi Ho (Lyrics)"); a two-word banner ("price drop") isn't one.
+    static func looksLikeSongTitle(_ title: String) -> Bool {
+        let t = title.lowercased()
+        if t.split(separator: " ").count >= 3 { return true }
+        return ["|", " - ", " – ", "(", "[", "song", "lyric", "video", "audio", "official", "full"].contains { t.contains($0) }
+    }
+
     /// When screen reading last saw an ad's labels. While one shows, its sound and text
     /// are ignored, and the song carries on when it ends.
     private var adSeenAt: TimeInterval = -1000
@@ -860,8 +875,10 @@ final class LyricsSession {
                          w: item["w"] as? Double ?? 0, h: item["h"] as? Double ?? 0)
         }
         // Our own floating window shows up in the recording: don't read it back.
+        // Undersong itself on screen (its own app, not a video): nothing to read.
+        guard UIApplication.shared.applicationState != .active else { return }
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
-            + [song?.title].compactMap { $0 }
+            + [song?.title, song?.artist, syncNote, waitingTitle].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
         if reading.isAd {
             if !adShowing { print("[Undersong] ad on screen: not listening until it ends") }
@@ -876,7 +893,9 @@ final class LyricsSession {
             let changed = lastScreenTitle != nil && lastScreenTitle != title
             lastScreenTitle = title
             if changed { songBoundaryAt = SessionClock.now; print("[Undersong] new video on screen") }
-            if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
+            if !Self.looksLikeSongTitle(title) {
+                if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
+            } else if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
                 Task { await useTitle(title) }
             }
         }

@@ -204,6 +204,7 @@ struct LyricsCardView: View {
         case .listening: "Listening for the song…"
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Waiting for the singing…"
+        case .following: "Finding your place in the song…"
         default: "♪"
         }
     }
