@@ -58,27 +58,25 @@ final class AppAudioFeed: @unchecked Sendable {
         let estimate = 0.15 + age
         lock.withLock { delay = delay * 0.8 + estimate * 0.2 }
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return }
-        var level: Float = 0
+        // Decide first whether this is real sound, so the mic and this never both feed
+        // recognition (silence, a paused video, hands back to the mic after a few seconds).
+        var sum: Float = 0
+        for x in samples { let f = Float(x) / 32768; sum += f * f }
+        let level = (sum / Float(max(1, samples.count))).squareRoot()
+        if level > 0.003 { lastSound = now }
+        setFlowing(now - lastSound < 3)
+        guard isFlowing else { return }
         var start = 0
         while start < samples.count {
             let n = min(4096, samples.count - start)
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)),
                   let out = buffer.floatChannelData?[0] else { return }
             buffer.frameLength = AVAudioFrameCount(n)
-            var sum: Float = 0
-            for i in 0..<n {
-                let x = Float(samples[start + i]) / 32768
-                out[i] = x
-                sum += x * x
-            }
-            level = max(level, (sum / Float(n)).squareRoot())
+            for i in 0..<n { out[i] = Float(samples[start + i]) / 32768 }
             onBuffer?(buffer, AVAudioTime(sampleTime: sampleTime, atRate: rate))
             sampleTime += AVAudioFramePosition(n)
             start += n
         }
-        // Silence (the video paused) hands back to the mic after a few seconds.
-        if level > 0.003 { lastSound = now }
-        setFlowing(now - lastSound < 3)
         fed += 1
         if fed == 1 || fed % 300 == 0 {
             print("[Undersong] phone sound: \(samples.count) samples at \(Int(rate)) Hz, level \(String(format: "%.3f", level)), flowing \(isFlowing)")

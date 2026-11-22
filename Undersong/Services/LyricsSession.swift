@@ -484,6 +484,33 @@ final class LyricsSession {
     private var titleSong: (identity: SongIdentity, at: TimeInterval)?
     private var lastTitleTrustLog: TimeInterval = 0
 
+    private var triedVersionsAt: [String: TimeInterval] = [:]
+
+    /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
+    /// switches to it (same song, the right version's words and timing).
+    private func tryOtherVersions(of current: SongIdentity) async {
+        let key = current.stableKey
+        let now = SessionClock.now
+        guard now - (triedVersionsAt[key] ?? -1000) > 45 else { return }
+        triedVersionsAt[key] = now
+        let language = songLanguage ?? settings.listeningLanguages.first
+        let heard = cloudWords.filter { $0.time >= now - 25 } + transcriber.window(seconds: 15)
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        guard let found = await lyricsFinder.check(title: current.title, heard: [roman, heard]),
+              song?.stableKey == key else {
+            print("[Undersong] no other version of \(current.title) matches the singing")
+            return
+        }
+        print("[Undersong] the singing matches another version: \(found.identity.title) / \(found.identity.artist), \(Int(found.confidence * 100))%")
+        titleSong = (found.identity, SessionClock.now)
+        medley = MedleyTracker()
+        songLyrics = [:]
+        songIdentities = [:]
+        song = found.identity
+        songIdentities[found.identity.stableKey] = found.identity
+        await present(found.lyrics, for: found.identity, sourceName: "LRCLIB (matched the singing)")
+    }
+
     /// The current song came from a title that's recent or still on screen.
     private var isTitleSongShown: Bool {
         guard let titleSong, let song, song.stableKey == titleSong.identity.stableKey else { return false }
@@ -502,9 +529,9 @@ final class LyricsSession {
         Set(words.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 && !fillerWords.contains($0) }).count
     }
 
-    private func conflictsWithTitle(_ identity: SongIdentity) -> Bool {
-        guard let titleSong, SessionClock.now - titleSong.at < 600 else { return false }
-        let a = TextNormalizer.normalize(LRCLIBClient.cleanTitle(titleSong.identity.title))
+    private func conflictsWithTitle(_ identity: SongIdentity, title: SongIdentity? = nil) -> Bool {
+        guard let titleIdentity = title ?? titleSong.flatMap({ SessionClock.now - $0.at < 600 ? $0.identity : nil }) else { return false }
+        let a = TextNormalizer.normalize(LRCLIBClient.cleanTitle(titleIdentity.title))
         let b = TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title))
         return !(a.contains(b) || b.contains(a)) && TextNormalizer.similarity(a, b) < 0.6
     }
@@ -759,6 +786,14 @@ final class LyricsSession {
             return
         }
         guard song?.stableKey != identity.stableKey || phase != .following else { return }
+        // Song recognition already named a version of this song ("Are Re Are, Pt. 2" for
+        // "Are Re Are"): it knows the exact recording and where we are, so keep it.
+        if let heard = pendingVerification?.identity ?? song, !conflictsWithTitle(heard, title: identity),
+           recentMatches.contains(where: { $0.group == Self.songGroup(heard) && SessionClock.now - $0.clock < 120 }) {
+            print("[Undersong] title \(identity.title) agrees with recognition's \(heard.title): keeping that version and its timing")
+            titleSong = (heard, SessionClock.now)
+            return
+        }
         print("[Undersong] title → \(identity.title) / \(identity.artist) from \(found.sourceName)")
         titleSong = (identity, SessionClock.now)
         medley = MedleyTracker()
@@ -898,7 +933,8 @@ final class LyricsSession {
         var lyrics = lyrics
         let sourceKind: LyricsSourceKind = lyrics.source == .audio ? .heard : lyrics.source == .captions ? .captions : lyrics.isSynced ? .synced : .plain
         songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
-        print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved"))")
+        let firstLines = lyrics.lines.filter { !$0.text.isEmpty }.prefix(2).map { "\($0.start.map { String(format: "%.1f", $0) } ?? "-") \($0.text.prefix(40))" }
+        print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), first: \(firstLines.joined(separator: " | "))")
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
         if lyrics.script == .latin, !language.isHindustani,
@@ -1559,7 +1595,12 @@ final class LyricsSession {
                 // or a few unclear words don't outweigh it.
                 if now - lastTitleTrustLog > 20 {
                     lastTitleTrustLog = now
-                    print("[Undersong] singing doesn't match yet, but the title named \(song?.title ?? "?"): keeping it")
+                    let heard = heardWindow()
+                    let score = medley.activeTracker?.score(heard)?.confidence ?? 0
+                    print("[Undersong] singing doesn't match yet (best \(Int(score * 100))%), but the title named \(song?.title ?? "?"): keeping it")
+                    // Clear singing that still doesn't fit: these may be another version's
+                    // lyrics (Part 1 / Part 2, film / album). Try the others with this title.
+                    if Self.distinctWords(heard) >= 8, let song { Task { await tryOtherVersions(of: song) } }
                 }
             case .unknownSegment where phase == .following && Self.distinctWords(heardWindow()) < 8:
                 break   // too little real singing to judge (intro, filler)
@@ -1648,6 +1689,8 @@ final class LyricsSession {
     }
 
     private func reset() {
+        // A restart (the floating window's ▶) should pick the title on screen up again at once.
+        triedScreenTitles = []
         mashupMode = false
         cloudWords = []
         candidateLyrics = [:]
