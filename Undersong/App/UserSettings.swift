@@ -51,7 +51,7 @@ final class UserSettings {
         showOriginal = d.object(forKey: "showOriginal") as? Bool ?? true
         showTranslation = d.object(forKey: "showTranslation") as? Bool ?? true
         showKaraoke = d.object(forKey: "showKaraoke") as? Bool ?? true
-        useCommunityLyrics = d.bool(forKey: SharedStore.Key.communityLyrics)
+        useCommunityLyrics = d.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true
         cardStyle = d.string(forKey: "cardStyle").flatMap(CardStyle.init(rawValue:)) ?? .glass
         textScale = d.object(forKey: "textScale") as? Double ?? 1
         slowMode = d.bool(forKey: "slowMode")

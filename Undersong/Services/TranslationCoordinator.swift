@@ -25,6 +25,9 @@ final class TranslationCoordinator {
 
     enum Route { case onDevice, cloud }
 
+    /// Whether this build has Undersong's online translation service configured.
+    var hasCloud: Bool { cloud.baseURL != nil }
+
     func route(from source: SongLanguage?, to target: SongLanguage) async -> Route {
         guard let source else { return .cloud }
         let status = await LanguageAvailability().status(from: Locale.Language(identifier: source.rawValue),
@@ -37,14 +40,17 @@ final class TranslationCoordinator {
 
     /// Translates a song's lines. Falls back from on-device to cloud if the former fails.
     func translate(_ request: TranslationRequest) async throws -> [TranslatedLine] {
-        if await route(from: request.source, to: request.target) == .onDevice {
+        let route = await route(from: request.source, to: request.target)
+        print("[Undersong] translation route \(request.source?.rawValue ?? "?") → \(request.target.rawValue): \(route)")
+        if route == .onDevice {
             do {
                 let out = try await onDevice(request.lines,
                                              source: request.source.map { Locale.Language(identifier: $0.rawValue) },
                                              target: Locale.Language(identifier: request.target.rawValue))
                 return out.enumerated().map { TranslatedLine(index: $0.offset, meaning: $0.element) }
             } catch {
-                // fall through to cloud
+                print("[Undersong] on-device translation failed: \(error)")
+                if !hasCloud { throw error }
             }
         }
         return try await cloud.translate(request)

@@ -35,9 +35,11 @@ public enum DisplayScript: String, Codable, CaseIterable, Sendable, Identifiable
         }
     }
 
-    /// Choices that make sense for lyrics written in `source`.
-    public static func options(for source: Script) -> [DisplayScript] {
-        switch source {
+    /// Choices that make sense for lyrics written in `source`. Hindustani lyrics written in
+    /// English letters ("tere bina") can be shown in Urdu, Hindi or Gurmukhi letters too.
+    public static func options(for source: Script, language: SongLanguage? = nil) -> [DisplayScript] {
+        if source == .latin, let language, language.isHindustani { return [.original, .urdu, .devanagari, .gurmukhi] }
+        return switch source {
         case .devanagari: [.original, .urdu, .gurmukhi, .roman]
         case .nastaliq: [.original, .devanagari, .gurmukhi, .roman]
         case .gurmukhi: [.original, .urdu, .devanagari, .roman]
@@ -111,6 +113,15 @@ public enum ScriptConverter {
             if let hit = Hindustani.devanagari(forUrdu: word) { return (hit, true) }
             let roman = Transliterator.romanize(word, language: .urdu).text
             return (RomanToDevanagari.convert(roman), false)
+        case (.latin, .devanagari):
+            if let hit = Hindustani.devanagari(forRoman: word) { return (hit, true) }
+            return (RomanToDevanagari.convert(word), false)
+        case (.latin, .nastaliq):
+            if let hit = Hindustani.urdu(forRoman: word) { return (hit, true) }
+            return (DevanagariToUrdu.convert(RomanToDevanagari.convert(word)), false)
+        case (.latin, .gurmukhi):
+            let (deva, certain) = convertCore(word, from: .latin, to: .devanagari)
+            return (Gurmukhi.fromDevanagari(deva), certain)
         case (.devanagari, .gurmukhi):
             return (Gurmukhi.fromDevanagari(word), true)
         case (.gurmukhi, .devanagari):
@@ -219,6 +230,23 @@ enum Hindustani {
         let w = word.precomposedStringWithCanonicalMapping
         if let hit = devToUrdu[w] ?? devToUrdu[word] { return hit }
         return romanToUrdu[romanKey(DevanagariRomanizer.romanize(word, style: .casual))]
+    }
+
+    private static let romanToDev: [String: String] = {
+        var m: [String: String] = [:]
+        for (r, d, _) in words where m[romanKey(r)] == nil { m[romanKey(r)] = d }
+        return m
+    }()
+
+    static func devanagari(forRoman word: String) -> String? { romanToDev[romanKey(word)] }
+    static func urdu(forRoman word: String) -> String? { romanToUrdu[romanKey(word)] }
+
+    /// Share of words in `text` that are common Hindustani words written in English letters.
+    static func romanHindustaniShare(_ text: String) -> Double {
+        let tokens = TextNormalizer.tokens(text)
+        guard !tokens.isEmpty else { return 0 }
+        let hits = tokens.filter { romanToDev[romanKey($0)] != nil && $0.count > 1 }.count
+        return Double(hits) / Double(tokens.count)
     }
 
     static func devanagari(forUrdu word: String) -> String? {
@@ -396,5 +424,26 @@ enum Gurmukhi {
             out += piece
         }
         return out
+    }
+}
+
+public extension SongLanguage {
+    /// Hindi, Urdu and Punjabi songs share most of their words and are often written in
+    /// any of their scripts or in English letters.
+    var isHindustani: Bool { self == .hindi || self == .urdu || self == .punjabi }
+
+    /// For lyrics in English letters: is this romanised Hindi/Urdu ("tere bina jiya jaye na")?
+    static func looksLikeRomanHindustani(_ lines: [String]) -> Bool {
+        let text = lines.prefix(40).joined(separator: " ")
+        return Hindustani.romanHindustaniShare(text) >= 0.25
+    }
+}
+
+public extension ScriptConverter {
+    /// Lines rewritten in Devanagari so a Hindi translator can read them. Urdu and romanised
+    /// lyrics are the same spoken language, so this lets on-device Hindi translation cover them.
+    static func devanagariForTranslation(_ lines: [String], from script: Script) -> [String] {
+        guard script != .devanagari else { return lines }
+        return lines.map { convert($0, from: script, to: .devanagari).text }
     }
 }

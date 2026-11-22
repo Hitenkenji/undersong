@@ -54,10 +54,10 @@ final class LyricsSession {
     var script: Script { displayScript.script ?? originalScript }
     var displayScript: DisplayScript {
         let choice = settings.displayScript(for: lyrics?.language)
-        return DisplayScript.options(for: originalScript).contains(choice) ? choice : .original
+        return DisplayScript.options(for: originalScript, language: lyrics?.language).contains(choice) ? choice : .original
     }
     var scriptOptions: [DisplayScript] {
-        lyrics?.lines.isEmpty == false ? DisplayScript.options(for: originalScript) : []
+        lyrics?.lines.isEmpty == false ? DisplayScript.options(for: originalScript, language: lyrics?.language) : []
     }
     func setDisplayScript(_ choice: DisplayScript) {
         settings.setDisplayScript(choice, for: lyrics?.language)
@@ -406,7 +406,7 @@ final class LyricsSession {
 
     private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false, songTime: TimeInterval? = nil) async {
         var lyrics = lyrics
-        let language = lyrics.language ?? Self.language(for: lyrics.script, preferring: settings.listeningLanguages)
+        let language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         lyrics.language = language
         if language != transcriber.language, micPause == nil { transcriber.start(language: language) }
         songLanguage = language
@@ -479,16 +479,27 @@ final class LyricsSession {
         let source = lyrics.source
         isTranslating = true
         defer { isTranslating = false }
-        let request = TranslationRequest(song: song, source: lyrics.language, target: target,
-                                         lines: indices.map { lyrics.lines[$0].text })
+        let originalTexts = indices.map { lyrics.lines[$0].text }
+        var source = lyrics.language
+        var texts = originalTexts
+        // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
+        // in English letters. They're the same spoken language, so without the online service
+        // rewrite the lines in Devanagari and translate them as Hindi.
+        if let lang = source, lang.isHindustani, !translator.hasCloud, lang != .hindi || lyrics.script != .devanagari {
+            texts = ScriptConverter.devanagariForTranslation(originalTexts, from: lyrics.script)
+            source = .hindi
+        }
+        let request = TranslationRequest(song: song, source: source, target: target, lines: texts)
+        print("[Undersong] translating \(texts.count) lines \(source?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         do {
             let translated = try await translator.translate(request)
+            print("[Undersong] translated \(translated.count) lines, first: \(translated.first?.meaning ?? "")")
             // In a mashup the song may have changed while we waited: write to the right one.
             let onScreen = self.song?.stableKey == key && self.lyrics?.source == source
             guard var current = onScreen ? self.lyrics : songLyrics[key] else { return }
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
-                guard current.lines.indices.contains(i), current.lines[i].text == request.lines[t.index] else { continue }
+                guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 current.lines[i].translation = t.meaning
                 // Prefer the model's transliteration where our rules were guessing.
                 if let tr = t.transliteration,
@@ -504,6 +515,7 @@ final class LyricsSession {
             translationError = nil
             save(current, for: song)
         } catch {
+            print("[Undersong] translation failed: \(error)")
             translationError = error.localizedDescription
         }
     }
@@ -595,10 +607,13 @@ final class LyricsSession {
         case .nastaliq: .urdu
         case .devanagari: .devanagari
         case .gurmukhi: .gurmukhi
+        case .latin where lyrics?.language?.isHindustani == true: .roman
         default: nil
         }
         guard heardScript != target, let display else { return words }
-        return words.map { HeardWord(text: ScriptConverter.convert($0.text, from: heardScript, to: display).text, time: $0.time) }
+        return words.map {
+            HeardWord(text: ScriptConverter.convert($0.text, from: heardScript, language: .hindi, to: display).text, time: $0.time)
+        }
     }
 
     private func reset() {
@@ -645,6 +660,14 @@ final class LyricsSession {
         try? modelContext.save()
         SharedStore.defaults.set(identity.title, forKey: SharedStore.Key.lastSongTitle)
         SharedStore.defaults.set(identity.artist, forKey: SharedStore.Key.lastSongArtist)
+    }
+
+    static func language(for lyrics: Lyrics, preferring preferred: [SongLanguage]) -> SongLanguage {
+        // Bollywood lyrics online are often in English letters ("tere bina jiya jaye na").
+        if lyrics.script == .latin, SongLanguage.looksLikeRomanHindustani(lyrics.lines.map(\.text)) {
+            return preferred.first(where: \.isHindustani) ?? .hindi
+        }
+        return language(for: lyrics.script, preferring: preferred)
     }
 
     static func language(for script: Script, preferring preferred: [SongLanguage]) -> SongLanguage {

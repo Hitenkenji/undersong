@@ -25,7 +25,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 "isPro": SharedStore.isPro,
                 "targetLanguage": defaults.string(forKey: SharedStore.Key.targetLanguage) ?? "en",
                 "romanizationStyle": defaults.string(forKey: SharedStore.Key.romanizationStyle) ?? "casual",
-                "communityLyrics": defaults.bool(forKey: SharedStore.Key.communityLyrics),
+                "communityLyrics": defaults.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true,
             ]
 
         case "romanize":

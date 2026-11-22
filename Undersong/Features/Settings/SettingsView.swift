@@ -76,11 +76,11 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    ForEach(settings.listeningLanguages.filter { DisplayScript.options(for: $0.script).count > 1 }, id: \.self) { language in
+                    ForEach(settings.listeningLanguages.filter { DisplayScript.options(for: $0.script, language: $0).count > 1 }, id: \.self) { language in
                         Picker(language.displayName, selection: Binding(
                             get: { settings.displayScript(for: language) },
                             set: { settings.setDisplayScript($0, for: language) })) {
-                            ForEach(DisplayScript.options(for: language.script)) { option in
+                            ForEach(DisplayScript.options(for: language.script, language: language)) { option in
                                 Text(option == .original ? "As written" : option.label).tag(option)
                             }
                         }

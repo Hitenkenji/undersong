@@ -45,3 +45,16 @@ final class ScriptConverterTests: XCTestCase {
         XCTAssertEqual(DisplayScript.options(for: .latin), [.original])
     }
 }
+
+final class RomanHindustaniTests: XCTestCase {
+    func testDetectsRomanisedBollywoodLyrics() {
+        XCTAssertTrue(SongLanguage.looksLikeRomanHindustani(["teri meri meri teri prem kahani hai mushkil", "do lafzon mein yeh bayaan na ho paaye"]))
+        XCTAssertFalse(SongLanguage.looksLikeRomanHindustani(["I will always love you", "and I hope life treats you kind"]))
+    }
+
+    func testRomanToUrduAndDevanagari() {
+        XCTAssertEqual(ScriptConverter.convert("dil mera", from: .latin, language: .hindi, to: .urdu).text, "دل میرا")
+        XCTAssertEqual(ScriptConverter.convert("dil mera", from: .latin, language: .hindi, to: .devanagari).text, "दिल मेरा")
+        XCTAssertEqual(DisplayScript.options(for: .latin, language: .hindi), [.original, .urdu, .devanagari, .gurmukhi])
+    }
+}
