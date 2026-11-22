@@ -66,7 +66,11 @@ final class LiveTranscriber {
     private func beginRequest() {
         task?.finish()
         request?.endAudio()
-        guard let recognizer, recognizer.isAvailable else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            print("[Undersong] speech recognizer unavailable")
+            requestStartedAt = SessionClock.now   // try again in 50 s
+            return
+        }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -80,10 +84,31 @@ final class LiveTranscriber {
         lastCommittedSegment = 0
         let startedAt = requestStartedAt
 
+        print("[Undersong] speech request started (\(recognizer.locale.identifier), on-device \(request.requiresOnDeviceRecognition))")
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            guard let self, let result else { return }
+            guard let self else { return }
+            if let error {
+                // "No speech detected" and similar end the task: start a fresh one on the
+                // next buffer instead of feeding a dead request until the 50 s recycle.
+                let code = (error as NSError).code
+                if code != 216 && code != 301 { print("[Undersong] speech error \(code): \(error.localizedDescription)") }
+                self.requestStartedAt = 0
+                return
+            }
+            guard let result else { return }
             let segments = result.bestTranscription.segments
-            let words = segments.map { HeardWord(text: $0.substring, time: startedAt + $0.timestamp) }
+            // Partial results often carry no timestamps yet (0): stamp those words with when
+            // they arrived, or they look as old as the request and fall out of the window.
+            let arrived = SessionClock.now
+            let previous = self.lock.withLock { self.recentWords.filter { $0.time >= startedAt } }
+            let words = segments.enumerated().map { i, segment -> HeardWord in
+                if segment.timestamp > 0 { return HeardWord(text: segment.substring, time: startedAt + segment.timestamp) }
+                let earlier = i < previous.count && previous[i].text == segment.substring ? previous[i].time : arrived
+                return HeardWord(text: segment.substring, time: earlier)
+            }
+            if words.count > previous.count, Int(arrived) % 10 == 0 {
+                print("[Undersong] heard: \(words.suffix(8).map(\.text).joined(separator: " "))")
+            }
             self.lock.withLock {
                 self.recentWords.removeAll { $0.time >= startedAt }
                 self.recentWords.append(contentsOf: words)
@@ -92,7 +117,7 @@ final class LiveTranscriber {
             }
             // Commit a phrase whenever the singer pauses for ~0.8 s.
             self.commitPhrases(segments, startedAt: startedAt, final: result.isFinal)
-            if error != nil || result.isFinal { return }
+            if result.isFinal { self.requestStartedAt = 0 }
         }
     }
 
