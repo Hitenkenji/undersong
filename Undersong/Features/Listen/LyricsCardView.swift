@@ -67,9 +67,14 @@ struct LyricsCardView: View {
                         .lineLimit(1)
                         .environment(\.layoutDirection, session.script.isRightToLeft ? .rightToLeft : .leftToRight)
                 }
+            } else if session.isMusicBreak {
+                MusicBreakView(countdown: session.breakCountdown, next: session.nextLine, script: session.script,
+                               size: 17 * settings.textScale)
+                    .transition(.opacity)
             } else {
                 placeholder
             }
+            if session.phase == .following { syncNudger }
             if let note = session.syncNote {
                 Label(note, systemImage: "scissors")
                     .font(.caption)
@@ -131,6 +136,29 @@ struct LyricsCardView: View {
         .accessibilityLabel("Lyrics script")
     }
 
+    /// "Words early / late?" fine-tuning, remembered per song.
+    private var syncNudger: some View {
+        HStack(spacing: 12) {
+            Button { session.nudgeSync(by: -0.25) } label: {
+                Label("Later", systemImage: "backward.fill").labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("Show lyrics later")
+            Text(session.syncNudge == 0 ? "Timing" : String(format: "%+.2fs", session.syncNudge))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.softInk)
+                .onTapGesture(count: 2) { session.nudgeSync(by: -session.syncNudge) }
+            Button { session.nudgeSync(by: 0.25) } label: {
+                Label("Earlier", systemImage: "forward.fill").labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("Show lyrics earlier")
+        }
+        .font(.caption)
+        .buttonStyle(.borderless)
+        .tint(Theme.softInk)
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background(.white.opacity(0.06), in: Capsule())
+    }
+
     private var placeholder: some View {
         VStack(spacing: 8) {
             Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
@@ -183,5 +211,42 @@ struct SourceBadge: View {
         case .audio: "From audio"
         case .user: "Your lyrics"
         }
+    }
+}
+
+/// Shown during intros and instrumental breaks: a music note with dots counting down
+/// to the next line, and that line faintly underneath.
+struct MusicBreakView: View {
+    let countdown: TimeInterval?
+    let next: LyricLine?
+    let script: Script
+    var size: CGFloat = 17
+    var color: Color = Theme.softInk
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "music.note").font(.system(size: size * 1.4, weight: .semibold))
+                ForEach(0..<3, id: \.self) { i in
+                    Circle().frame(width: size * 0.4, height: size * 0.4).opacity(dotLit(i) ? 0.9 : 0.25)
+                }
+            }
+            .foregroundStyle(color)
+            if let next, !next.text.isEmpty, (countdown ?? 0) < 8 {
+                Text(next.text)
+                    .font(Theme.lyricFont(script, size: size))
+                    .foregroundStyle(color.opacity(0.55))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .frame(minHeight: size * 4)
+        .accessibilityLabel("Music, no singing right now")
+    }
+
+    /// The last three seconds before the next line light one dot each.
+    private func dotLit(_ i: Int) -> Bool {
+        guard let countdown else { return false }
+        return countdown <= Double(3 - i)
     }
 }

@@ -21,6 +21,13 @@ final class AudioListener {
 
     var format: AVAudioFormat { engine.inputNode.outputFormat(forBus: 0) }
 
+    /// How long sound takes from the air to our buffers (hardware plus the I/O buffer).
+    /// Song recognition can't see this, so it is added to its position.
+    var inputLatency: TimeInterval {
+        let session = AVAudioSession.sharedInstance()
+        return min(0.3, max(0, session.inputLatency + session.ioBufferDuration))
+    }
+
     init() {
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main

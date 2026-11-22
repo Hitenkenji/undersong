@@ -31,6 +31,19 @@ final class LiveActivityManager {
         Task { await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(60))) }
     }
 
+    /// Instrumental break: a music note, with the next line as a faint preview.
+    func showBreak(next: LyricLine?, listening: Bool) {
+        guard let activity else { return }
+        let state = LyricsActivityAttributes.ContentState(line: "♪ · · ·",
+                                                          translation: next.map { "Next: \($0.translation ?? $0.text)" },
+                                                          transliteration: nil,
+                                                          isRightToLeft: false,
+                                                          isListening: listening)
+        guard state != lastState else { return }
+        lastState = state
+        Task { await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(60))) }
+    }
+
     func end() {
         guard let activity else { return }
         self.activity = nil

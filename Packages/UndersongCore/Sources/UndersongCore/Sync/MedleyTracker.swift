@@ -43,6 +43,9 @@ public struct MedleyTracker: Sendable {
     public init() {}
 
     public var activeTracker: LyricsTracker? { activeKey.flatMap { trackers[$0] } }
+
+    /// Extra lyrics offset found for a song timed for another cut (see `LyricsTracker`).
+    public func versionOffset(songKey: String) -> TimeInterval { trackers[songKey]?.versionOffset ?? 0 }
     public var isMashup: Bool { Set(segments.map(\.songKey)).count > 1 }
     public var songKeys: [String] {
         var seen = Set<String>()
@@ -60,7 +63,8 @@ public struct MedleyTracker: Sendable {
     }
 
     /// Re-seeds a known song from recognition without switching away from it.
-    public mutating func seed(songKey: String, songTime: TimeInterval, atClock clock: TimeInterval) {
+    @discardableResult
+    public mutating func seed(songKey: String, songTime: TimeInterval, atClock clock: TimeInterval) -> TimeInterval? {
         trackers[songKey]?.seed(songTime: songTime, atClock: clock)
     }
 

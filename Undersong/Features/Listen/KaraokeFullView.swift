@@ -22,7 +22,7 @@ struct KaraokeFullView: View {
                     .padding(.horizontal, 24)
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: session.position?.lineIndex) { _, index in
+                .onChange(of: session.position?.isBreak == true ? session.position?.upcomingLineIndex : session.position?.lineIndex) { _, index in
                     guard let index else { return }
                     withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(index, anchor: .center) }
                 }
@@ -35,8 +35,9 @@ struct KaraokeFullView: View {
     }
 
     @ViewBuilder private func row(_ line: LyricLine) -> some View {
-        let current = line.id == session.position?.lineIndex
-        let past = line.id < (session.position?.lineIndex ?? -1)
+        let isBreak = session.position?.isBreak == true
+        let current = !isBreak && line.id == session.position?.lineIndex
+        let past = line.id < (session.position?.lineIndex ?? -1) || (isBreak && line.id == session.position?.lineIndex)
         VStack(spacing: 8) {
             if settings.showOriginal {
                 KaraokeText(line: line,

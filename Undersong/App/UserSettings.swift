@@ -35,6 +35,11 @@ final class UserSettings {
         return displayScripts[language.rawValue].flatMap(DisplayScript.init(rawValue:)) ?? .original
     }
 
+    /// Per-song timing nudge in seconds (positive shows lines earlier), keyed by song key.
+    var syncNudges: [String: Double] { didSet { store.set(syncNudges, forKey: "syncNudges") } }
+    func syncNudge(for songKey: String) -> Double { syncNudges[songKey] ?? 0 }
+    func setSyncNudge(_ value: Double, for songKey: String) { syncNudges[songKey] = value == 0 ? nil : value }
+
     func setDisplayScript(_ script: DisplayScript, for language: SongLanguage?) {
         guard let language else { return }
         displayScripts[language.rawValue] = script.rawValue
@@ -60,6 +65,7 @@ final class UserSettings {
         pipBackground = d.object(forKey: "pipBackground") as? Double ?? 1
         pipTextScale = d.object(forKey: "pipTextScale") as? Double ?? 1
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
+        syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
 }
 

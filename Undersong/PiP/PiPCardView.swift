@@ -13,6 +13,8 @@ struct PiPCardView: View {
     let script: Script
     let phase: LyricsSession.Phase
     let micPause: LyricsSession.MicPause?
+    let isBreak: Bool
+    let breakCountdown: TimeInterval?
     let mashupPart: (index: Int, count: Int)?
     let settings: UserSettings
 
@@ -61,12 +63,14 @@ struct PiPCardView: View {
                         .foregroundStyle(textColor.opacity(0.9))
                         .lineLimit(2).minimumScaleFactor(0.6)
                 }
+            } else if isBreak {
+                MusicBreakView(countdown: breakCountdown, next: next, script: script, size: 15 * scale, color: textColor.opacity(0.8))
             } else {
                 Text(placeholder).font(.system(size: 16, weight: .medium, design: .rounded))
                     .foregroundStyle(secondary)
             }
             Spacer(minLength: 0)
-            if let next, !next.text.isEmpty, scale < 1.3 {
+            if !isBreak, let next, !next.text.isEmpty, scale < 1.3 {
                 Text(next.text).font(Theme.lyricFont(script, size: 11))
                     .foregroundStyle(secondary.opacity(0.7)).lineLimit(1)
             }
@@ -97,6 +101,17 @@ struct PiPCardView: View {
                     Text(t).font(.system(size: 12 * scale, weight: .medium, design: .rounded))
                         .foregroundStyle(Theme.saffron.opacity(0.95)).lineLimit(1).minimumScaleFactor(0.45)
                 }
+            } else if isBreak {
+                HStack(spacing: 8) {
+                    Text("♪").font(.system(size: 16 * scale, weight: .bold))
+                    if let next, !next.text.isEmpty, (breakCountdown ?? 0) < 8 {
+                        Text(next.text).font(Theme.lyricFont(script, size: 13 * scale)).lineLimit(1).minimumScaleFactor(0.5)
+                            .opacity(0.6)
+                    } else {
+                        Text("· · ·").font(.system(size: 16 * scale, weight: .bold))
+                    }
+                }
+                .foregroundStyle(textColor.opacity(0.8))
             } else {
                 Text(placeholder).font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(secondary).lineLimit(1)

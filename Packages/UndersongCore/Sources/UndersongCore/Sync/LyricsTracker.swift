@@ -24,11 +24,20 @@ public struct LyricsTracker: Sendable {
         public var lineProgress: Double
         /// Index of the word being sung.
         public var wordIndex: Int
+        /// Nobody is singing (intro, instrumental break, outro): show "♪" instead of a line.
+        public var isBreak: Bool
+        /// During a break, the line that comes next and how long until it starts.
+        public var upcomingLineIndex: Int?
+        public var upcomingIn: TimeInterval?
 
-        public init(lineIndex: Int, lineProgress: Double, wordIndex: Int) {
+        public init(lineIndex: Int, lineProgress: Double, wordIndex: Int,
+                    isBreak: Bool = false, upcomingLineIndex: Int? = nil, upcomingIn: TimeInterval? = nil) {
             self.lineIndex = lineIndex
             self.lineProgress = lineProgress
             self.wordIndex = wordIndex
+            self.isBreak = isBreak
+            self.upcomingLineIndex = upcomingLineIndex
+            self.upcomingIn = upcomingIn
         }
     }
 
@@ -52,6 +61,18 @@ public struct LyricsTracker: Sendable {
     public var mismatchWindows = 3
     /// Drift larger than this is treated as a jump rather than smoothed.
     public var jumpThreshold: TimeInterval = 3
+    /// Song-recognition corrections smaller than this are eased in instead of snapped,
+    /// so the highlight doesn't jitter on every re-match.
+    public var snapThreshold: TimeInterval = 0.4
+    /// For this long after an exact position (Shazam, Apple Music), small corrections from
+    /// speech recognition are ignored: its word timings are much rougher.
+    public var preciseHold: TimeInterval = 25
+
+    /// When the published lyrics are timed for another cut of the song (film vs album),
+    /// recognition positions and the lyrics' timings differ by a constant amount.
+    public private(set) var versionOffset: TimeInterval = 0
+    private var lastPreciseSeed: TimeInterval?
+    private var offsetSamples: [TimeInterval] = []
 
     public init(lyrics: Lyrics) {
         self.lyrics = lyrics
@@ -82,10 +103,23 @@ public struct LyricsTracker: Sendable {
 
     /// Seeds the clock from an exact player position (Apple Music, or ShazamKit's
     /// predicted match offset). `clock` is the current playback-clock reading.
-    public mutating func seed(songTime: TimeInterval, atClock clock: TimeInterval) {
-        anchorLyricTime = songTime
+    /// Returns the correction applied (positive: the lyrics were behind).
+    @discardableResult
+    public mutating func seed(songTime: TimeInterval, atClock clock: TimeInterval) -> TimeInterval {
+        let target = songTime + versionOffset
+        var error: TimeInterval = 0
+        if let predicted = lyricTime(atClock: clock) {
+            error = target - predicted
+            // Ease small corrections in; snap big ones (a seek, or the first lock).
+            anchorLyricTime = abs(error) < snapThreshold ? predicted + error * 0.5 : target
+        } else {
+            anchorLyricTime = target
+        }
         anchorClock = clock
-        if status == .searching { status = .locked }
+        rate = 1
+        lastPreciseSeed = clock
+        if status == .searching || status == .mismatch { status = .locked }
+        return error
     }
 
     /// Feeds a recent window of recognised words. Call every few seconds.
@@ -117,6 +151,23 @@ public struct LyricsTracker: Sendable {
             if abs(drift) > jumpThreshold {
                 status = .jumped(by: drift)
                 rate = 1
+                offsetSamples.removeAll()
+            } else if let seeded = lastPreciseSeed, result.heardAt - seeded < preciseHold {
+                // Recognition gave an exact position recently. Trust it, but if the heard
+                // words keep landing at the same distance from it, the lyrics are timed
+                // for another version: shift them by that much.
+                status = .locked
+                offsetSamples.append(drift)
+                if offsetSamples.count > 4 { offsetSamples.removeFirst() }
+                if offsetSamples.count >= 3, let lo = offsetSamples.min(), let hi = offsetSamples.max(), hi - lo < 1.0 {
+                    let mean = offsetSamples.reduce(0, +) / Double(offsetSamples.count)
+                    if abs(mean) > 1.0 {
+                        versionOffset += mean
+                        anchorLyricTime = anchor + mean
+                        offsetSamples.removeAll()
+                    }
+                }
+                return status
             } else {
                 // Gentle tempo estimate for sped-up / slowed versions.
                 if let prev = lastAlignment, let prevTime = prev.lyricTime, result.heardAt - prev.heardAt > 4 {
@@ -149,23 +200,80 @@ public struct LyricsTracker: Sendable {
         return Self.position(in: lyrics, at: t)
     }
 
+    /// Rough time it takes to sing a line, so we can tell when singing has stopped
+    /// before the next timestamp (LRC files only time the start of each line).
+    static func singingDuration(of line: LyricLine) -> TimeInterval {
+        let syllables = line.words.reduce(0) { $0 + Self.weight(of: $1.text) }
+        return max(2.5, min(9, Double(syllables) * 0.32 + 1.2))
+    }
+
+    /// Relative time a word takes to sing: roughly its syllables, at least 1.
+    static func weight(of word: String) -> Int {
+        if word.unicodeScalars.allSatisfy(\.isASCII) {
+            var groups = 0
+            var inVowel = false
+            for ch in word.lowercased() {
+                let vowel = "aeiouy".contains(ch)
+                if vowel && !inVowel { groups += 1 }
+                inVowel = vowel
+            }
+            return max(1, groups)
+        }
+        // Devanagari, Nastaliq, Gurmukhi…: about one syllable per two base letters.
+        let letters = word.unicodeScalars.filter { $0.properties.generalCategory == .otherLetter || $0.properties.isAlphabetic && !$0.properties.isDiacritic && $0.properties.generalCategory != .nonspacingMark && $0.properties.generalCategory != .spacingMark }.count
+        return max(1, (letters + 1) / 2)
+    }
+
     /// Line and word for a time in the original recording.
     public static func position(in lyrics: Lyrics, at t: TimeInterval) -> Position? {
         let lines = lyrics.lines
+        func upcoming(after t: TimeInterval) -> (Int, TimeInterval)? {
+            guard let i = lines.firstIndex(where: { ($0.start ?? -.infinity) > t && !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }),
+                  let start = lines[i].start else { return nil }
+            return (i, start - t)
+        }
         guard let idx = lines.lastIndex(where: { ($0.start ?? .infinity) <= t }) else {
+            // Before the first line: the intro.
+            let next = upcoming(after: t)
+            if let next, next.1 > 1 {
+                return Position(lineIndex: 0, lineProgress: 0, wordIndex: -1, isBreak: true, upcomingLineIndex: next.0, upcomingIn: next.1)
+            }
             return Position(lineIndex: 0, lineProgress: 0, wordIndex: -1)
         }
         let line = lines[idx]
         let start = line.start ?? t
-        let end = lines[(idx + 1)...].lazy.compactMap(\.start).first ?? start + 5
-        let span = max(0.1, min(end - start, 8))
+        let nextStart = lines[(idx + 1)...].lazy.compactMap(\.start).first
+        let sung = singingDuration(of: line)
+        let next = upcoming(after: t)
+
+        // An empty LRC line marks a break; so does a long gap after the line is sung.
+        let isEmpty = line.text.trimmingCharacters(in: .whitespaces).isEmpty
+        let pastSinging = t > start + sung
+        let gapAhead = next.map { $0.1 } ?? .infinity
+        if (isEmpty && gapAhead > 1) || (pastSinging && gapAhead > 2.5) {
+            return Position(lineIndex: idx, lineProgress: 1, wordIndex: line.words.count,
+                            isBreak: true, upcomingLineIndex: next?.0, upcomingIn: next?.1)
+        }
+
+        let span = max(0.5, min((nextStart ?? start + 5) - start, sung))
         let progress = min(1, max(0, (t - start) / span))
 
         let wordIndex: Int
         if line.words.contains(where: { $0.start != nil }) {
             wordIndex = line.words.lastIndex(where: { ($0.start ?? .infinity) <= t }) ?? 0
+        } else if line.words.isEmpty {
+            wordIndex = -1
         } else {
-            wordIndex = min(line.words.count - 1, Int(progress * Double(line.words.count)))
+            // Spread the line's time over its words by how long each takes to sing.
+            let weights = line.words.map { Double(weight(of: $0.text)) }
+            let total = weights.reduce(0, +)
+            var acc = 0.0
+            var found = line.words.count - 1
+            for (i, w) in weights.enumerated() {
+                acc += w / total
+                if progress < acc { found = i; break }
+            }
+            wordIndex = found
         }
         return Position(lineIndex: idx, lineProgress: progress, wordIndex: wordIndex)
     }

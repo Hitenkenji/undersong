@@ -46,8 +46,28 @@ final class LyricsSession {
     var isActive: Bool { phase != .idle && phase != .limitReached && !isFailed }
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
 
-    var currentLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex] }.map(display) }
-    var nextLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex + 1] }.map(display) }
+    /// nil during an intro or instrumental break (`isMusicBreak`), so no stale line stays up.
+    var currentLine: LyricLine? {
+        guard let p = position, !p.isBreak else { return nil }
+        return lyrics?.lines[safe: p.lineIndex].map(display)
+    }
+    /// The line after the current one; during a break, the one coming up.
+    var nextLine: LyricLine? {
+        guard let p = position else { return nil }
+        let index = p.isBreak ? p.upcomingLineIndex : p.lineIndex + 1
+        return index.flatMap { lyrics?.lines[safe: $0] }.map(display)
+    }
+    var isMusicBreak: Bool { phase == .following && position?.isBreak == true }
+    /// Seconds until singing starts again, during a break.
+    var breakCountdown: TimeInterval? { isMusicBreak ? position?.upcomingIn : nil }
+
+    /// The user's earlier/later adjustment for the song on screen.
+    var syncNudge: TimeInterval { song.map { settings.syncNudge(for: $0.stableKey) } ?? 0 }
+    func nudgeSync(by delta: TimeInterval) {
+        guard let song else { return }
+        let value = (settings.syncNudge(for: song.stableKey) + delta).clamped(to: -5...5)
+        settings.setSyncNudge(abs(value) < 0.01 ? 0 : value, for: song.stableKey)
+    }
     /// Script the lyrics are written in.
     var originalScript: Script { lyrics?.script ?? .latin }
     /// Script the lyrics are shown in (the user can show Hindi in Urdu letters, and so on).
@@ -202,7 +222,7 @@ final class LyricsSession {
     private func syncWithAppleMusic() async {
         lastAppleMusicSync = SessionClock.now
         guard let now = NowPlayingService.appleMusic(), now.isPlaying else { return }
-        await identified(now.identity, songTime: now.position, speed: 1, artwork: nil)
+        await identified(now.identity, songTime: now.position, speed: 1, artwork: nil, at: SessionClock.now, viaMic: false)
     }
 
     private func callChanged(onCall: Bool) {
@@ -297,9 +317,11 @@ final class LyricsSession {
             print("[Undersong] Shazam: no match yet")
         }
         recognizer.onMatch = { [weak self] match in
-            print("[Undersong] Shazam match: \(match.identity.title) at \(Int(match.songTime))s")
+            // Note the time now, on the audio thread: the hop to the main actor adds delay.
+            let clock = SessionClock.now
+            print("[Undersong] Shazam match: \(match.identity.title) at \(String(format: "%.2f", match.songTime))s")
             Task { @MainActor in
-                await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL)
+                await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL, at: clock)
             }
         }
         transcriber.onPhrase = { [weak self] text, time in
@@ -307,13 +329,17 @@ final class LyricsSession {
         }
     }
 
-    private func identified(_ identity: SongIdentity, songTime: TimeInterval, speed: Double, artwork: URL?) async {
+    private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
         let key = identity.stableKey
         let now = SessionClock.now
+        // Where the song is *now*: it kept playing since the match, and the sound took the
+        // mic's input latency to reach us.
+        let songTime = rawSongTime + (now - clock) + (viaMic ? audio.inputLatency : 0)
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
         if let song, song.stableKey == key {
-            medley.seed(songKey: key, songTime: songTime, atClock: now)
+            let error = medley.seed(songKey: key, songTime: songTime, atClock: now) ?? 0
+            print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: key) + syncNudge)) error \(String(format: "%+.2f", error))")
             return
         }
         // A mashup coming back to a song it already played: switch straight back.
@@ -580,10 +606,13 @@ final class LyricsSession {
 
         if phase == .following {
             let lead = settings.slowMode ? 1.5 : 0
-            position = medley.position(atClock: now + lead)
+            position = medley.position(atClock: now + lead + syncNudge)
         }
 
-        if let line = currentLine, position?.lineIndex != lastLineIndex {
+        if isMusicBreak, lastLineIndex != -1 {
+            lastLineIndex = -1
+            liveActivity.showBreak(next: nextLine, listening: true)
+        } else if let line = currentLine, position?.lineIndex != lastLineIndex {
             lastLineIndex = position?.lineIndex
             liveActivity.update(line: line, script: script, listening: true)
             SharedStore.defaults.set(line.text, forKey: SharedStore.Key.lastLine)
@@ -709,4 +738,8 @@ final class LyricsSession {
 
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }
