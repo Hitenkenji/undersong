@@ -464,6 +464,11 @@ public extension SongLanguage {
         let text = lines.prefix(40).joined(separator: " ")
         return Hindustani.romanHindustaniShare(text) >= 0.25
     }
+
+    /// Share (0…1) of words in these lines that are common Hindi/Urdu words.
+    static func romanHindustaniShare(_ lines: [String]) -> Double {
+        Hindustani.romanHindustaniShare(lines.prefix(40).joined(separator: " "))
+    }
 }
 
 public extension ScriptConverter {

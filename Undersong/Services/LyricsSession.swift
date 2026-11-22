@@ -351,7 +351,25 @@ final class LyricsSession {
         }
     }
 
-    private var pendingMatch: (key: String, songTime: TimeInterval, clock: TimeInterval, count: Int)?
+    /// Recent recognition results, for voting (see `identified`).
+    private var recentMatches: [(group: String, identity: SongIdentity, offset: TimeInterval, clock: TimeInterval)] = []
+    private var lastCurrentMatchAt: TimeInterval = 0
+    /// The likeliest song while recognition confirms it, shown as "Koi Ladki Hai?".
+    private(set) var tentativeSong: SongIdentity?
+
+    /// One song under all its names: "Koi Ladki Hai" and "Koi Ladki Hai (From "Dil To
+    /// Pagal Hai")" are the same, whatever the ISRC or artist credit says.
+    static func songGroup(_ identity: SongIdentity) -> String {
+        TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title)).replacingOccurrences(of: " ", with: "")
+    }
+
+    /// The most matches of one song that agree with a single playback: their song
+    /// position minus the clock stays the same, as it does when a song really plays.
+    /// Mis-hearings land at random positions and don't line up.
+    private func playbackChain(_ group: String) -> Int {
+        let ms = recentMatches.filter { $0.group == group }
+        return ms.map { a in ms.filter { abs($0.offset - a.offset) < 4 }.count }.max() ?? 0
+    }
     /// The song a title (screen, Share, Safari) pointed to, and when.
     private var titleSong: (identity: SongIdentity, at: TimeInterval)?
 
@@ -370,10 +388,16 @@ final class LyricsSession {
         let songTime = rawSongTime + (now - clock) + (viaMic ? audio.inputLatency : 0)
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
-        if let song, song.stableKey == key {
-            pendingMatch = nil
-            let error = medley.seed(songKey: key, songTime: songTime, atClock: now) ?? 0
-            print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: key) + syncNudge)) error \(String(format: "%+.2f", error))")
+        let group = Self.songGroup(identity)
+        if viaMic {
+            recentMatches.append((group, identity, songTime - now, now))
+            recentMatches.removeAll { $0.clock < now - 90 }
+        }
+        if let song, song.stableKey == key || Self.songGroup(song) == group {
+            lastCurrentMatchAt = now
+            tentativeSong = nil
+            let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
+            print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
             return
         }
         // Song recognition sometimes mis-hears a song (a cover, a similar beat) for a few
@@ -381,15 +405,22 @@ final class LyricsSession {
         // position that moved on with the clock. When the screen or a share named the
         // song, a disagreeing match needs even more confirmation.
         if viaMic {
-            let consistent = pendingMatch.map { $0.key == key && abs((songTime - $0.songTime) - (now - $0.clock)) < 3 } ?? false
-            let count = consistent ? (pendingMatch?.count ?? 0) + 1 : 1
-            pendingMatch = (key, songTime, now, count)
-            let needed = conflictsWithTitle(identity) ? 3 : 2
-            guard count >= needed else {
-                print("[Undersong] match \(identity.title) at \(Int(songTime))s waiting for confirmation \(count)/\(needed)")
+            // Two matches that line up start a song; replacing one that's playing takes
+            // three, and none while the current song itself was heard in the last 25 s.
+            var needed = song == nil ? 2 : 3
+            if conflictsWithTitle(identity) { needed += 1 }
+            let chain = playbackChain(group)
+            let currentStillHeard = song != nil && now - lastCurrentMatchAt < 25
+            if song == nil {
+                let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
+                tentativeSong = recentMatches.last { $0.group == leader }?.identity
+            }
+            guard chain >= needed, !currentStillHeard else {
+                print("[Undersong] match \(identity.title) at \(Int(songTime))s: \(chain)/\(needed) in step\(currentStillHeard ? ", current song still heard" : "")")
                 return
             }
-            pendingMatch = nil
+            recentMatches.removeAll { $0.group != group }
+            tentativeSong = nil
         }
         // A mashup coming back to a song it already played: switch straight back.
         if let known = songLyrics[key] {
@@ -408,6 +439,7 @@ final class LyricsSession {
             songIdentities = [:]
         }
         songStartedAt = now
+        lastCurrentMatchAt = now
         song = identity
         songIdentities[key] = identity
         artworkURL = artwork
@@ -530,7 +562,7 @@ final class LyricsSession {
     var needsHelpIdentifying: Bool {
         guard isActive, !isResolvingTitle else { return false }
         if phase == .listening, SessionClock.now - listeningSince > 15 { return true }
-        if let pendingMatch, pendingMatch.key != song?.stableKey, song != nil { return true }
+        if song == nil, Set(recentMatches.map(\.group)).count >= 3 { return true }
         return phase == .transcribing && song == nil
     }
 
@@ -640,7 +672,8 @@ final class LyricsSession {
         print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved"))")
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
-        if lyrics.script == .latin, !language.isHindustani, SongLanguage.looksLikeRomanHindustani(lyrics.lines.map(\.text)) {
+        if lyrics.script == .latin, !language.isHindustani,
+           Self.language(for: lyrics, preferring: settings.listeningLanguages).isHindustani {
             language = settings.listeningLanguages.first(where: \.isHindustani) ?? .hindi
         }
         lyrics.language = language
@@ -879,6 +912,8 @@ final class LyricsSession {
     }
 
     private func reset() {
+        recentMatches = []
+        tentativeSong = nil
         song = nil
         artworkURL = nil
         lyrics = nil
@@ -934,8 +969,15 @@ final class LyricsSession {
 
     static func language(for lyrics: Lyrics, preferring preferred: [SongLanguage]) -> SongLanguage {
         // Bollywood lyrics online are often in English letters ("tere bina jiya jaye na").
-        if lyrics.script == .latin, SongLanguage.looksLikeRomanHindustani(lyrics.lines.map(\.text)) {
-            return preferred.first(where: \.isHindustani) ?? .hindi
+        if lyrics.script == .latin {
+            let texts = lyrics.lines.map(\.text)
+            // For someone who listens to Hindi/Urdu songs, a smaller share of known
+            // Hindustani words is enough: English songs have almost none.
+            let listensToHindustani = preferred.contains(where: \.isHindustani)
+            if SongLanguage.looksLikeRomanHindustani(texts)
+                || listensToHindustani && SongLanguage.romanHindustaniShare(texts) >= 0.1 {
+                return preferred.first(where: \.isHindustani) ?? .hindi
+            }
         }
         return language(for: lyrics.script, preferring: preferred)
     }
