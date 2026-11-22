@@ -268,7 +268,7 @@ final class LyricsSession {
         if !isActive { await start() }
         let identity = SongIdentity(title: saved.title, artist: saved.artist)
         song = identity
-        await present(lyrics, for: identity, alreadyTranslated: saved.targetLanguageCode == settings.targetLanguage.rawValue)
+        await present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: settings.targetLanguage))
     }
 
     // MARK: - Pipeline
@@ -341,7 +341,7 @@ final class LyricsSession {
             guard let self else { return }
             if !partOfMashup { self.phase = .loadingLyrics }
             if let saved = self.savedSong(for: identity), let lyrics = saved.lyrics {
-                await self.present(lyrics, for: identity, alreadyTranslated: saved.targetLanguageCode == self.settings.targetLanguage.rawValue,
+                await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
                                    songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
                 await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now))
@@ -660,6 +660,14 @@ final class LyricsSession {
         try? modelContext.save()
         SharedStore.defaults.set(identity.title, forKey: SharedStore.Key.lastSongTitle)
         SharedStore.defaults.set(identity.artist, forKey: SharedStore.Key.lastSongArtist)
+    }
+
+    /// A saved song only counts as translated if its lines actually carry translations
+    /// (an earlier failed attempt still saved the song).
+    static func isTranslated(_ lyrics: Lyrics, saved: SavedSong, target: SongLanguage) -> Bool {
+        saved.targetLanguageCode == target.rawValue
+            && lyrics.lines.contains { !$0.text.isEmpty }
+            && lyrics.lines.filter { !$0.text.isEmpty }.allSatisfy { $0.translation?.isEmpty == false }
     }
 
     static func language(for lyrics: Lyrics, preferring preferred: [SongLanguage]) -> SongLanguage {
