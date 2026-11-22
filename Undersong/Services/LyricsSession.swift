@@ -151,11 +151,11 @@ final class LyricsSession {
         phase = .listening
         startLoop()
 
-        // During a phone or FaceTime call iOS keeps the mic for the call. Don't fight it:
-        // wait calmly and start listening the moment the call ends.
-        if calls.isOnCall {
-            micPause = .onCall
-        } else {
+        // Always try the mic first: CallKit can list calls that don't hold the mic (a VoIP
+        // app in the background), so it only decides the message when the mic is refused.
+        // During a real phone or FaceTime call iOS keeps the mic for the call: wait calmly
+        // and start listening the moment the call ends.
+        do {
             // Right after the permission alerts the app may not be fully active yet, and
             // another recorder can briefly hold the mic ('!pri'), so retry a few times.
             var startError: Error?
@@ -170,6 +170,7 @@ final class LyricsSession {
                 }
             }
             if let startError {
+                print("[Undersong] mic start failed: \(startError) onCall=\(calls.isOnCall)")
                 if (startError as? AudioListener.ListenError)?.isMicBusy == true {
                     micPause = calls.isOnCall ? .onCall : .busy
                 } else {
@@ -186,6 +187,7 @@ final class LyricsSession {
 
     private func startMic() throws {
         try audio.start()
+        print("[Undersong] mic started, format \(audio.format)")
         micPause = nil
         if let language = songLanguage { transcriber.start(language: language) }
     }
@@ -211,13 +213,12 @@ final class LyricsSession {
     /// Tries to get the mic back after a call or another app let go of it.
     private func resumeMic() {
         lastMicRetry = SessionClock.now
-        guard !calls.isOnCall else { micPause = .onCall; return }
         do {
             try startMic()
             syncNote = nil
             quietSince = nil
         } catch {
-            micPause = .busy
+            micPause = calls.isOnCall ? .onCall : .busy
         }
     }
 
@@ -271,7 +272,11 @@ final class LyricsSession {
                 }
             }
         }
+        recognizer.onNoMatch = {
+            print("[Undersong] Shazam: no match yet")
+        }
         recognizer.onMatch = { [weak self] match in
+            print("[Undersong] Shazam match: \(match.identity.title) at \(Int(match.songTime))s")
             Task { @MainActor in
                 await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL)
             }
@@ -496,7 +501,7 @@ final class LyricsSession {
         // this also notices when the singing moves to another song.
         if micPause == nil, !medley.trackers.isEmpty, now - lastIngest > 3 {
             lastIngest = now
-            switch medley.ingest(transcriber.window(seconds: 10), atClock: now) {
+            switch medley.ingest(heardWindow(), atClock: now) {
             case .switched(_, let to):
                 songStartedAt = now
                 showSong(to, note: true)
@@ -545,6 +550,23 @@ final class LyricsSession {
     }
 
     // MARK: - Helpers
+
+    /// Recently heard words, spelled in the lyrics' script so they can be compared. Urdu
+    /// songs are heard with the Hindi speech model, so its Devanagari becomes Urdu letters.
+    private func heardWindow() -> [HeardWord] {
+        let words = transcriber.window(seconds: 10)
+        let target = originalScript
+        guard let first = words.first(where: { !$0.text.isEmpty }) else { return words }
+        let heardScript = Script.detect(in: first.text)
+        let display: DisplayScript? = switch target {
+        case .nastaliq: .urdu
+        case .devanagari: .devanagari
+        case .gurmukhi: .gurmukhi
+        default: nil
+        }
+        guard heardScript != target, let display else { return words }
+        return words.map { HeardWord(text: ScriptConverter.convert($0.text, from: heardScript, to: display).text, time: $0.time) }
+    }
 
     private func reset() {
         song = nil

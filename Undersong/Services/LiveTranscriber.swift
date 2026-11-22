@@ -35,6 +35,12 @@ final class LiveTranscriber {
         stop()
         self.language = language
         recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleIdentifier))
+        // iOS has no Urdu or Punjabi speech model. Sung Urdu and Hindi are the same spoken
+        // language, so the Hindi model hears Urdu songs (and Punjabi ones well enough).
+        if recognizer == nil, [.urdu, .punjabi].contains(language) {
+            recognizer = SFSpeechRecognizer(locale: Locale(identifier: SongLanguage.hindi.speechLocaleIdentifier))
+        }
+        print("[Undersong] speech for \(language.rawValue): \(recognizer.map { $0.locale.identifier } ?? "unavailable")")
         beginRequest()
     }
 
