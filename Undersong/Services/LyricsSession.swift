@@ -1436,7 +1436,10 @@ final class LyricsSession {
     /// A title with Spanish or Portuguese accents (ñ, á, ç…) when the listener only plays
     /// South Asian music: romanised Hindi and Urdu titles don't use them.
     private func looksForeign(_ identity: SongIdentity) -> Bool {
-        guard !settings.listeningLanguages.isEmpty, settings.listeningLanguages.allSatisfy(\.isHindustani) else { return false }
+        let languages = settings.listeningLanguages
+        guard let first = languages.first, first.isHindustani else { return false }
+        // With English also listed, only when the singing heard so far is Hindi or Urdu.
+        if !languages.allSatisfy(\.isHindustani), !hearsHindustaniSinging { return false }
         let text = identity.title + " " + identity.artist
         if text.range(of: #"[ñáéíóúàèìòùâêîôûãõçü¿¡]"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
         // South Asian recordings are almost always registered in India or Pakistan.
@@ -1445,6 +1448,21 @@ final class LyricsSession {
             return true
         }
         return false
+    }
+
+    /// Whisper heard Hindi or Urdu words lately (Devanagari or Urdu script), or the song
+    /// on screen is in one.
+    private var hearsHindustaniSinging: Bool {
+        if songLanguage?.isHindustani == true { return true }
+        let now = SessionClock.now
+        let recent = cloudClips.filter { $0.time >= now - 60 }.map(\.text)
+        if recent.contains(where: { text in text.unicodeScalars.filter {
+            (0x0600...0x06FF).contains($0.value) || (0x0900...0x097F).contains($0.value) }.count >= 6 }) { return true }
+        // Hindi in English letters ("tu mera dil hai").
+        let common: Set<String> = ["hai", "hain", "mein", "main", "tu", "tera", "teri", "mera", "meri", "dil", "nahi",
+                                   "kya", "ko", "ki", "ka", "se", "jaisi", "jaise", "pyaar", "pyar", "sanam", "yaar"]
+        let words = Set(recent.flatMap { TextNormalizer.tokens($0) })
+        return words.intersection(common).count >= 3
     }
 
     /// Whether the words heard online in the last 20 s line up with the song on screen.
