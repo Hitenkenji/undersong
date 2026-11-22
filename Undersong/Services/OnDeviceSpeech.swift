@@ -19,6 +19,7 @@ final class OnDeviceSpeech: @unchecked Sendable {
     private var resultsTask: Task<Void, Never>?
     private var startedAt: TimeInterval = 0
     private let lock = NSLock()
+    private var fed = 0
 
     /// A locale both supported and usable here, preferring the full transcriber and then
     /// the dictation model.
@@ -76,7 +77,10 @@ final class OnDeviceSpeech: @unchecked Sendable {
         print("[Undersong] on-device speech started (\(locale.identifier), \(dictation ? "dictation" : "transcriber") model)")
         resultsTask = Task { [weak self] in
             do {
+                var count = 0
                 for try await r in results {
+                    count += 1
+                    if count <= 3 || count % 50 == 0 { print("[Undersong] on-device speech result \(count)\(r.final ? " (final)" : ""): \(r.text.prefix(60))") }
                     let words = Self.words(r.text, from: origin + r.start, to: origin + max(r.end, r.start))
                     if !words.isEmpty { self?.onWords?(words, r.final) }
                 }
@@ -109,6 +113,10 @@ final class OnDeviceSpeech: @unchecked Sendable {
             return buffer
         }
         if error == nil, out.frameLength > 0 { input.yield(AnalyzerInput(buffer: out)) }
+        fed += 1
+        if fed == 1 || fed == 200 {
+            print("[Undersong] on-device speech fed \(fed) buffers: \(buffer.format.sampleRate) Hz → \(format.sampleRate) Hz, \(out.frameLength) frames, error \(error?.localizedDescription ?? "none")")
+        }
     }
 
     func stop() {

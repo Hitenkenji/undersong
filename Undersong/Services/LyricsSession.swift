@@ -193,7 +193,11 @@ final class LyricsSession {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
         }
-        _ = await LiveTranscriber.requestPermission()
+        if !(await LiveTranscriber.requestPermission()) {
+            // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
+            print("[Undersong] speech recognition permission denied")
+            syncNote = "Turn on Speech Recognition for Undersong in Settings so it can hear the words"
+        }
 
         songLanguage = settings.listeningLanguages.first
         phase = .listening
@@ -357,15 +361,19 @@ final class LyricsSession {
     /// When the music last went quiet (between videos or songs), and since when it's quiet.
     private var songBoundaryAt: TimeInterval = -.infinity
     private var boundaryQuietSince: TimeInterval?
+    private var loudLevel: Float = 0.05
 
     /// A second or more of near-silence usually means one video ended and another is
     /// starting: the next song is then accepted on the first two matching guesses.
     private func heardLevel(_ value: Float) {
         level = value
         let now = SessionClock.now
-        if value < 0.03 {
+        // How loud the music usually is here (speaker distance and volume vary a lot):
+        // a pause is a real drop from that, not just a soft passage.
+        if value >= 0.03 { loudLevel = loudLevel * 0.98 + value * 0.02 }
+        if value < min(0.03, max(0.004, loudLevel * 0.15)) {
             if boundaryQuietSince == nil { boundaryQuietSince = now }
-            if let since = boundaryQuietSince, now - since > 1.2, songBoundaryAt < since {
+            if let since = boundaryQuietSince, now - since > 2.0, songBoundaryAt < since {
                 songBoundaryAt = since
                 print("[Undersong] music paused: ready for a new song")
             }

@@ -67,7 +67,7 @@ enum YouTubeTimeline {
                 return (id, timeline)
             }
         }
-        print("[Undersong] mashup timeline: none found for \"\(title)\" (\(ids.count) videos checked)")
+        print("[Undersong] mashup timeline: none found for \"\(title)\" (\(min(ids.count, 4)) of \(ids.count) videos checked)")
         return nil
     }
     #endif
@@ -96,9 +96,11 @@ enum YouTubeTimeline {
         guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoID)&hl=en"), let page = await fetch(url) else { return nil }
         // Description first: uploaders usually list every song there.
         if let raw = matches(of: #""shortDescription":"((?:[^"\\]|\\.)*)""#, in: page).first,
-           let description = decodeJSONString(raw),
-           let timeline = MashupTimeline.parse(description) {
-            return timeline
+           let description = decodeJSONString(raw) {
+            let timeline = MashupTimeline.parse(description)
+            let flat = description.replacingOccurrences(of: "\n", with: " ⏎ ")
+            print("[Undersong] video \(videoID) description (\(description.count) chars, \(timeline?.entries.count ?? 0) timed songs): \(flat.prefix(240))")
+            if let timeline { return timeline }
         }
         // Then chapters: "chapterRenderer":{"title":{"simpleText":"…"},"timeRangeStartMillis":12000
         let chapterPattern = #""chapterRenderer":\{"title":\{"simpleText":"((?:[^"\\]|\\.)*)"\},"timeRangeStartMillis":(\d+)"#
@@ -106,6 +108,7 @@ enum YouTubeTimeline {
             guard let title = decodeJSONString(title), let ms = Double(ms) else { return nil }
             return (title, ms / 1000)
         }
+        if !chapters.isEmpty { print("[Undersong] video \(videoID): \(chapters.count) chapters") }
         return MashupTimeline.fromChapters(chapters)
     }
 
