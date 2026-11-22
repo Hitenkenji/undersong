@@ -10,6 +10,7 @@ struct UndersongApp: App {
     @State private var translator = TranslationCoordinator()
     @State private var pip = LyricsPiPController()
     @State private var session: LyricsSession?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -29,6 +30,11 @@ struct UndersongApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.saffron)
             .background(TranslationHost(coordinator: translator))
+            // Share to Undersong opens undersong://lyrics after leaving a title in the App Group.
+            .onOpenURL { _ in session?.checkTitleHint() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { session?.checkTitleHint() }
+            }
             .task {
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,

@@ -112,7 +112,7 @@
     $(".us-next").textContent = next?.text || "";
     $(".us-next").dir = next && RTL.test(next.text) ? "rtl" : "ltr";
     $(".us-title").textContent = state.song ? `${state.song.title}${state.song.artist ? " · " + state.song.artist : ""}` : "Undersong";
-    $(".us-badge").textContent = state.source === "captions" ? "Captions" : state.source === "community" ? "Community" : "";
+    $(".us-badge").textContent = { captions: "Captions", community: "Community", transcript: "Transcript" }[state.source] || "";
     $(".us-status").textContent = state.status || "";
   }
 
@@ -130,12 +130,13 @@
       artist = document.querySelector("#owner #channel-name a, ytd-channel-name a")?.textContent?.trim()?.replace(/ - Topic$/, "");
     }
     if (!title) return null;
+    const rawTitle = title;
     // "Artist - Song (Official Video)" → title/artist
     title = title.replace(/\s*[\(\[](official|lyric|lyrics|audio|video|hd|4k)[^\)\]]*[\)\]]/gi, "").trim();
     if (!artist && title.includes(" - ")) [artist, title] = title.split(" - ", 2).map((s) => s.trim());
     const m = media();
     const duration = m && isFinite(m.duration) ? m.duration : null;
-    return { title, artist: artist || "", duration, key: `meta:${(artist || "").toLowerCase()}|${title.toLowerCase()}` };
+    return { title, rawTitle, artist: artist || "", duration, key: `meta:${(artist || "").toLowerCase()}|${title.toLowerCase()}` };
   }
 
   async function loadSong(song) {
@@ -152,9 +153,17 @@
       return render();
     }
 
+    // Let the app know too, so its floating window and Lock Screen follow this video.
+    send({ type: "titleHint", title: song.rawTitle || song.title });
+
     const status = (await send({ type: "status" })) || {};
     let lines = [];
-    if (status.communityLyrics) {
+    // Best source: the video's own transcript, timed to this exact video (mashups, live
+    // versions and remixes included). Read from the page, never downloaded from YouTube.
+    const transcript = await readTranscript();
+    if (song !== state.song) return;
+    if (transcript.length >= 4) { lines = transcript; state.source = "transcript"; }
+    if (!lines.length && status.communityLyrics) {
       const record = await send({ type: "lyrics", song });
       const text = record?.syncedLyrics || record?.plainLyrics;
       if (text) { lines = UndersongLRC.parse(text); state.source = "community"; }
@@ -185,6 +194,48 @@
     render();
   }
 
+  // ---------- Transcript (YouTube "Show transcript") ----------
+  const STAMP = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/;
+  const seconds = (m) => (m[3] !== undefined ? (+m[1] * 3600 + +m[2] * 60 + +m[3]) : (+m[1] * 60 + +m[2]));
+
+  /** Timed lines from the transcript panel, desktop or mobile layout. */
+  function transcriptSegments() {
+    const nodes = [...document.querySelectorAll("*")].filter((n) => /transcript-segment/i.test(n.tagName));
+    const lines = [];
+    for (const node of nodes) {
+      const parts = (node.innerText || "").split("\n").map((t) => t.trim()).filter(Boolean);
+      const stampIndex = parts.findIndex((t) => STAMP.test(t));
+      if (stampIndex < 0) continue;
+      const text = parts.filter((_, i) => i !== stampIndex && !/^\d+ (seconds?|minutes?)/.test(parts[i])).join(" ")
+        .replace(/[♪\[\]]/g, " ").replace(/\s+/g, " ").trim();
+      if (text && !/^\(?(music|applause|instrumental)\)?$/i.test(text)) {
+        lines.push({ time: seconds(STAMP.exec(parts[stampIndex])), text });
+      }
+    }
+    // De-duplicate and order.
+    const seen = new Set();
+    return lines.filter((l) => !seen.has(l.time + l.text) && seen.add(l.time + l.text)).sort((a, b) => a.time - b.time);
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Reads the transcript if it's open; otherwise opens it, reads it, and closes it again. */
+  async function readTranscript() {
+    if (!location.hostname.includes("youtube.com")) return [];
+    let lines = transcriptSegments();
+    if (lines.length) return lines;
+    const open = [...document.querySelectorAll("button, ytd-button-renderer, ytm-button-renderer, [role=button]")]
+      .find((b) => /show transcript|transcript/i.test(b.getAttribute("aria-label") || b.textContent || "") && b.offsetParent !== null);
+    if (!open) return [];
+    open.click();
+    for (let i = 0; i < 12 && !lines.length; i++) { await sleep(300); lines = transcriptSegments(); }
+    // Put the page back the way it was.
+    const panel = document.querySelector("[target-id*=transcript], ytd-engagement-panel-section-list-renderer[visibility*=EXPANDED], ytm-engagement-panel");
+    const close = panel && [...panel.querySelectorAll("button, [role=button]")].find((b) => /close/i.test(b.getAttribute("aria-label") || ""));
+    if (close) close.click();
+    return lines;
+  }
+
   // ---------- Captions fallback (YouTube) ----------
   function captionsAvailable() { return !!document.querySelector(".ytp-caption-segment"); }
   let lastCaption = "";
@@ -192,7 +243,8 @@
     const text = [...document.querySelectorAll(".ytp-caption-segment")].map((s) => s.textContent).join(" ").trim();
     if (!text || text === lastCaption) return;
     lastCaption = text;
-    const line = { time: null, text };
+    const m = media();
+    const line = { time: m ? m.currentTime : null, text };
     state.lines.push(line);
     state.index = state.lines.length - 1;
     state.status = null;

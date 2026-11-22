@@ -1,0 +1,86 @@
+import Foundation
+
+/// Turns a video or post title ("Main Hoon Na - Full Song | Shah Rukh Khan | Sonu Nigam",
+/// "Bollywood Mashup 2024 | Kesariya x Tum Hi Ho x Raataan Lambiyan") into songs to look
+/// up. Used by Share to Undersong, the Safari extension and on-screen title reading.
+public enum MediaTitleParser {
+    public struct Result: Equatable, Sendable {
+        /// Best guesses for the song, most likely first. Artist may be empty.
+        public var candidates: [SongIdentity]
+        /// For mashups and medleys: the songs named in the title, in order.
+        public var mashupSongs: [String]
+        public var isMashup: Bool { !mashupSongs.isEmpty }
+    }
+
+    static let noise: [String] = [
+        "official music video", "official video", "official audio", "official lyric video", "official lyrical video",
+        "full video song", "full video", "full song", "video song", "lyrical video", "lyric video", "lyrical", "lyrics",
+        "with lyrics", "audio song", "full audio", "audio", "hd video", "hd", "4k", "1080p", "remastered", "song",
+        "new song", "latest song", "hindi song", "bollywood song", "punjabi song", "romantic song", "- youtube",
+        "youtube", "tiktok", "reels", "shorts", "#shorts", "jukebox", "unplugged", "cover", "slowed and reverb",
+        "slowed + reverb", "slowed reverb", "sped up", "lofi", "lo-fi",
+    ]
+
+    static let mashupWords = ["mashup", "medley", "mash-up", "mash up", "megamix", "nonstop", "non-stop", "non stop"]
+
+    public static func parse(_ raw: String) -> Result {
+        var text = raw.replacingOccurrences(of: "\n", with: " ")
+        // Drop emoji, hashtags and bracketed extras: "(From \"Main Hoon Na\")" keeps its film for later.
+        text = String(text.unicodeScalars.filter { !($0.properties.isEmojiPresentation || $0.properties.isEmoji && $0.value > 0x2000) })
+        text = text.replacingOccurrences(of: #"#\S+"#, with: " ", options: .regularExpression)
+        let film = LRCLIBClient.filmName(text)
+        text = text.replacingOccurrences(of: #"\[[^\]]*\]|\{[^}]*\}"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster)[^()]*)\)"#,
+                                         with: " ", options: [.regularExpression, .caseInsensitive])
+
+        let parts = text
+            .replacingOccurrences(of: "｜", with: "|")
+            .components(separatedBy: CharacterSet(charactersIn: "|•–—:"))
+            .flatMap { $0.components(separatedBy: " - ") }
+            .map(clean)
+            .filter { !$0.isEmpty }
+
+        let lower = raw.lowercased()
+        if mashupWords.contains(where: lower.contains) {
+            let songs = parts
+                .filter { part in !mashupWords.contains(where: part.lowercased().contains) }
+                .flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ",/+×")) }
+                .flatMap { $0.components(separatedBy: " x ") }
+                .flatMap { $0.components(separatedBy: " X ") }
+                .map(clean)
+                .filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) && !isYearOrNoise($0) }
+            return Result(candidates: songs.map { SongIdentity(title: $0, artist: "") }, mashupSongs: Array(songs.prefix(12)))
+        }
+
+        guard let first = parts.first else { return Result(candidates: [], mashupSongs: []) }
+        var candidates: [SongIdentity] = []
+        func add(_ title: String, _ artist: String) {
+            let identity = SongIdentity(title: title, artist: artist)
+            if !title.isEmpty, !candidates.contains(identity) { candidates.append(identity) }
+        }
+        let rest = Array(parts.dropFirst())
+        // "Title | Film | Singer": try the title with each other part as the artist.
+        for other in rest.prefix(3) { add(first, other) }
+        // "Artist - Title": the other way round.
+        if let second = rest.first { add(second, first) }
+        add(first, "")
+        if let film, film.lowercased() != first.lowercased() { add(first, film) }
+        return Result(candidates: candidates, mashupSongs: [])
+    }
+
+    static func clean(_ s: String) -> String {
+        var out = " " + s.lowercased() + " "
+        for word in noise.sorted(by: { $0.count > $1.count }) {
+            out = out.replacingOccurrences(of: " " + word + " ", with: " ")
+        }
+        // Keep the original capitalisation where possible.
+        let kept = s.split(separator: " ").filter { out.contains(" " + $0.lowercased() + " ") }.joined(separator: " ")
+        return kept.trimmingCharacters(in: CharacterSet(charactersIn: " -\"'“”‘’()").union(.whitespaces))
+    }
+
+    static func isYearOrNoise(_ s: String) -> Bool {
+        let lower = s.lowercased()
+        if lower.range(of: #"^(19|20)\d{2}$"#, options: .regularExpression) != nil { return true }
+        return ["bollywood", "hindi", "punjabi", "party", "romantic", "love", "best of", "top", "dj"].contains(where: { lower == $0 || lower.hasPrefix($0 + " ") && lower.count < 22 })
+    }
+}

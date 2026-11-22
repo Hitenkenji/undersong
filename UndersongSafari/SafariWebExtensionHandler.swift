@@ -61,12 +61,20 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
+            if let token = Bundle.main.object(forInfoDictionaryKey: "UndersongAPIToken") as? String, !token.isEmpty {
+                request.setValue(token, forHTTPHeaderField: "X-Undersong-Token")
+            }
             do {
                 let (data, _) = try await URLSession.shared.data(for: request)
                 return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? ["error": "Bad reply"]
             } catch {
                 return ["error": error.localizedDescription]
             }
+
+        case "titleHint":
+            // The app picks this up (if it's listening) and shows the same song's lyrics.
+            if let title = message["title"] as? String, !title.isEmpty { SharedStore.postTitleHint(String(title.prefix(300))) }
+            return ["ok": true]
 
         default:
             return ["error": "Unknown action"]

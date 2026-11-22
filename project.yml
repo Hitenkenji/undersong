@@ -27,6 +27,7 @@ targets:
       - package: UndersongCore
       - target: UndersongWidgets
       - target: UndersongSafari
+      - target: UndersongShare
       - sdk: ShazamKit.framework
     entitlements:
       path: Undersong/Resources/Undersong.entitlements
@@ -45,6 +46,9 @@ targets:
         NSMicrophoneUsageDescription: "Undersong listens to the music playing around you to find the song and keep its lyrics in time. Audio is processed on your iPhone and never stored."
         NSSpeechRecognitionUsageDescription: "Undersong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
         NSAppleMusicUsageDescription: "Undersong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
+        CFBundleURLTypes:
+          - CFBundleURLName: com.undersong.app
+            CFBundleURLSchemes: [undersong]
         UndersongAPIBase: $(UNDERSONG_API_BASE)
         UndersongAPIToken: $(UNDERSONG_API_TOKEN)
         ITSAppUsesNonExemptEncryption: false
@@ -125,3 +129,30 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.safari
+
+  UndersongShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongShare
+      - path: Shared/SharedStore.swift
+    entitlements:
+      path: UndersongShare/UndersongShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongShare/Info.plist
+      properties:
+        CFBundleDisplayName: Undersong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.share
+        # Lets "Open Undersong" hand over to the app from the share sheet.
+        APPLICATION_EXTENSION_API_ONLY: NO

@@ -33,6 +33,7 @@ browser.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case "romanize": return native({ action: "romanize", lines: msg.lines, language: msg.language });
       case "useSong": return native({ action: "useSong", key: msg.key });
       case "translate": return native({ action: "translate", request: msg.request });
+      case "titleHint": return native({ action: "titleHint", title: msg.title });
       case "lyrics": return fetchLyrics(msg.song).catch(() => null);
       default: return { error: "unknown" };
     }

@@ -62,6 +62,12 @@ public struct MedleyTracker: Sendable {
         setActive(songKey, at: clock)
     }
 
+    /// Adds a song without making it active, e.g. the other songs a mashup's title names.
+    /// Alignment switches to it when its words are sung.
+    public mutating func add(songKey: String, lyrics: Lyrics) {
+        if trackers[songKey] == nil { trackers[songKey] = LyricsTracker(lyrics: lyrics) }
+    }
+
     /// Re-seeds a known song from recognition without switching away from it.
     @discardableResult
     public mutating func seed(songKey: String, songTime: TimeInterval, atClock clock: TimeInterval) -> TimeInterval? {

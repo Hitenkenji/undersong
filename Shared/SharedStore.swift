@@ -14,6 +14,15 @@ enum SharedStore {
         static let lastSongArtist = "lastSongArtist"
         static let lastLine = "lastLine"
         static let lastTranslation = "lastTranslation"
+        /// A song or video title handed over by Share to Undersong, Safari or screen reading.
+        static let titleHint = "titleHint"
+        static let titleHintAt = "titleHintAt"
+    }
+
+    /// Hands a title to the app, which looks up its lyrics (see `LyricsSession.checkTitleHint`).
+    static func postTitleHint(_ title: String) {
+        defaults.set(title, forKey: Key.titleHint)
+        defaults.set(Date().timeIntervalSince1970, forKey: Key.titleHintAt)
     }
 
     static var isPro: Bool {

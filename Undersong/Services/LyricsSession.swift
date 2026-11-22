@@ -398,6 +398,74 @@ final class LyricsSession {
         Task { await translateAll() }
     }
 
+    // MARK: - Titles (Share to Undersong, Safari, screen reading)
+
+    private var lastTitleHintAt: Double = SharedStore.defaults.double(forKey: SharedStore.Key.titleHintAt)
+    private var lastTitleHintCheck: TimeInterval = 0
+    private(set) var isResolvingTitle = false
+
+    /// Picks up a title another part of Undersong handed over through the App Group.
+    func checkTitleHint() {
+        let d = SharedStore.defaults
+        let at = d.double(forKey: SharedStore.Key.titleHintAt)
+        guard at > lastTitleHintAt, let title = d.string(forKey: SharedStore.Key.titleHint) else { return }
+        lastTitleHintAt = at
+        // Ignore stale hints (shared a long time ago, before the app ran).
+        guard Date().timeIntervalSince1970 - at < 600 else { return }
+        Task { await useTitle(title) }
+    }
+
+    /// Finds lyrics from a video or song title. Mashup titles preload every song they
+    /// name, so the lyrics switch as soon as the singing moves to the next one.
+    func useTitle(_ raw: String) async {
+        let parsed = MediaTitleParser.parse(raw)
+        print("[Undersong] title hint \"\(raw)\" → \(parsed.isMashup ? "mashup \(parsed.mashupSongs)" : "\(parsed.candidates.map(\.title))")")
+        guard !parsed.candidates.isEmpty, settings.hasOnboarded else { return }
+        if !isActive { await start() }
+        guard isActive else { return }
+        isResolvingTitle = true
+        defer { isResolvingTitle = false }
+
+        if parsed.isMashup {
+            var first = true
+            for candidate in parsed.candidates.prefix(12) {
+                guard let found = await lyricsFinder.find(candidate) else { continue }
+                let key = candidate.stableKey
+                if first, song == nil || phase != .following {
+                    first = false
+                    medley = MedleyTracker()
+                    songLyrics = [:]
+                    songIdentities = [:]
+                    song = candidate
+                    songStartedAt = SessionClock.now
+                    await gate(candidate) { [weak self] in await self?.present(found.lyrics, for: candidate) }
+                } else {
+                    first = false
+                    songLyrics[key] = found.lyrics
+                    songIdentities[key] = candidate
+                    medley.add(songKey: key, lyrics: found.lyrics)
+                }
+            }
+            syncNote = "Mashup: \(songLyrics.count) songs ready from the title"
+            return
+        }
+
+        guard let (identity, found) = await lyricsFinder.find(candidates: parsed.candidates) else {
+            syncNote = "Couldn't find lyrics for “\(raw)”"
+            return
+        }
+        guard song?.stableKey != identity.stableKey || phase != .following else { return }
+        print("[Undersong] title → \(identity.title) / \(identity.artist) from \(found.sourceName)")
+        medley = MedleyTracker()
+        songLyrics = [:]
+        songIdentities = [:]
+        song = identity
+        songIdentities[identity.stableKey] = identity
+        songStartedAt = SessionClock.now
+        syncNote = "Found from the title. Lining up with the singing…"
+        await gate(identity) { [weak self] in await self?.present(found.lyrics, for: identity) }
+    }
+
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
         guard let found = await lyricsFinder.find(identity) else {
             print("[Undersong] no lyrics found for \(identity.title)")
@@ -581,6 +649,11 @@ final class LyricsSession {
         if micPause != nil {
             if now - lastMicRetry > 4 { resumeMic() }
             if now - lastAppleMusicSync > 5 { lastAppleMusicSync = now; Task { await syncWithAppleMusic() } }
+        }
+
+        if now - lastTitleHintCheck > 1 {
+            lastTitleHintCheck = now
+            checkTitleHint()
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup

@@ -61,4 +61,12 @@ public struct LyricsFinder: Sendable {
         onAttempt?("lyrics.ovh", false)
         return nil
     }
+
+    /// Tries each guess from a title (see `MediaTitleParser`) until one has lyrics.
+    public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
+        for candidate in candidates.prefix(6) {
+            if let found = await find(candidate) { return (candidate, found) }
+        }
+        return nil
+    }
 }
