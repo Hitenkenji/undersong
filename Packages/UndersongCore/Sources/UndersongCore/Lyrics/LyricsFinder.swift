@@ -62,6 +62,32 @@ public struct LyricsFinder: Sendable {
         return nil
     }
 
+    /// Recognises a song from the words being sung, for when song recognition can't
+    /// (mashups, remixes, live and sped-up versions): LRCLIB's search also looks inside
+    /// lyrics, so the sung words find candidates, and the aligner checks each one really
+    /// matches what was heard, in order. `queries` are the heard words in the scripts
+    /// worth trying (as heard, and in English letters).
+    public func identify(byWords heard: [HeardWord], queries: [String]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        var best: (SongIdentity, Lyrics, Double)?
+        var seen = Set<Int>()
+        for query in queries where query.split(separator: " ").count >= 4 {
+            guard let records = try? await lrclib.search([URLQueryItem(name: "q", value: String(query.prefix(120)))]) else { continue }
+            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true {
+                guard let lyrics = try? LRCLIBClient.lyrics(from: record),
+                      let match = LyricAligner(lyrics: lyrics).align(heard),
+                      match.matchedWords >= 4, match.confidence >= 0.55 else { continue }
+                if match.confidence > (best?.2 ?? 0) {
+                    let identity = SongIdentity(title: record.trackName ?? "Unknown song", artist: record.artistName ?? "",
+                                                album: record.albumName, duration: record.duration)
+                    best = (identity, lyrics, match.confidence)
+                }
+            }
+            if best != nil { break }
+        }
+        onAttempt?("words", best != nil)
+        return best.map { (identity: $0.0, lyrics: $0.1, confidence: $0.2) }
+    }
+
     /// Tries each guess from a title (see `MediaTitleParser`) until one has lyrics.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
         for candidate in candidates.prefix(6) {

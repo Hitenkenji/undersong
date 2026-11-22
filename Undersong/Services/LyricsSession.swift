@@ -389,7 +389,8 @@ final class LyricsSession {
     static let displayDelay: TimeInterval = 0.35
 
     static func songGroup(_ identity: SongIdentity) -> String {
-        TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title)).replacingOccurrences(of: " ", with: "")
+        let base = identity.title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+        return TextNormalizer.normalize(LRCLIBClient.cleanTitle(base)).replacingOccurrences(of: " ", with: "")
     }
 
     /// The most matches of one song that agree with a single playback: their song
@@ -439,13 +440,14 @@ final class LyricsSession {
             // After a pause in the music, or once the song has ended, a new song is
             // expected: accept it as quickly as a first song.
             let newSongLikely = now - songBoundaryAt < 40 && lastCurrentMatchAt < songBoundaryAt || songFinished
-            var needed = song == nil || newSongLikely ? 2 : 3
+            let noRealSong = song == nil || phase == .transcribing
+            var needed = noRealSong || newSongLikely ? 2 : 3
             if conflictsWithTitle(identity) { needed += 1 }
             // Count only matches since the pause, so the old song's guesses don't linger.
             if newSongLikely { recentMatches.removeAll { $0.clock < songBoundaryAt && $0.group != group } }
             let chain = playbackChain(group)
-            let currentStillHeard = song != nil && !newSongLikely && now - lastCurrentMatchAt < 25
-            if song == nil {
+            let currentStillHeard = !noRealSong && !newSongLikely && now - lastCurrentMatchAt < 25
+            if noRealSong {
                 let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
                 tentativeSong = recentMatches.last { $0.group == leader }?.identity
             }
@@ -749,22 +751,80 @@ final class LyricsSession {
         switch phase {
         case .transcribing:
             // Captions on screen are more accurate; skip the mic while they're coming in.
-            guard SessionClock.now - lastScreenCaptionAt > 10 else { return }
+            guard SessionClock.now - lastScreenCaptionAt > 10, Self.isMeaningful(text) else { return }
+            // Keep trying to name the song from its words (a mashup's next part, say).
+            Task { await identifyByWords() }
             appendHeardLine(text)
-        case .listening where song == nil && SessionClock.now - listeningSince > 20:
-            // No match after ~20 s: treat it as an unknown song and translate what we hear.
+        case .listening where song == nil && SessionClock.now - listeningSince > 12:
+            // Song recognition hasn't named it: try the sung words against the lyrics
+            // databases (finds mashup parts and remixes), and only after ~30 s with nothing
+            // pending, translate what we hear. Unknown songs never use up the free song.
+            Task { await identifyByWords() }
+            let candidatePending = recentMatches.contains { SessionClock.now - $0.clock < 20 }
+            guard SessionClock.now - listeningSince > 30, !candidatePending, !isIdentifyingByWords,
+                  Self.isMeaningful(text) else { return }
             let stamp = Date.now.formatted(date: .abbreviated, time: .shortened)
-            let identity = SongIdentity(title: "Song heard \(stamp)", artist: "Unknown artist")
-            song = identity
-            Task {
-                await gate(identity) { [weak self] in
-                    self?.beginTranscribing()
-                    self?.appendHeardLine(text)
-                }
-            }
+            song = SongIdentity(title: "Song heard \(stamp)", artist: "Unknown artist")
+            beginTranscribing()
+            appendHeardLine(text)
         default:
             break
         }
+    }
+
+    /// Speech recognition on music sometimes returns English-sounding filler written in
+    /// Devanagari ("इफ यू अरे यू"): skip phrases that are mostly such words, or too short.
+    static func isMeaningful(_ text: String) -> Bool {
+        let words = TextNormalizer.tokens(text)
+        guard words.count >= 3 else { return false }
+        let filler: Set<String> = ["इफ", "यू", "अरे", "तो", "द", "ऑफ़", "ऑफ", "बी", "डी", "आई", "ओह", "या", "बेबी", "नीड", "ऑन", "इन", "इट"]
+        let fillerShare = Double(words.filter { filler.contains($0) }.count) / Double(words.count)
+        return fillerShare < 0.4
+    }
+
+    private var isIdentifyingByWords = false
+    private var lastWordsSearch: TimeInterval = 0
+
+    /// Names the song from its sung words (see `LyricsFinder.identify(byWords:)`).
+    private func identifyByWords() async {
+        let now = SessionClock.now
+        guard !isIdentifyingByWords, now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
+        let heard = transcriber.window(seconds: 12)
+        let text = heard.map(\.text).joined(separator: " ")
+        guard Self.isMeaningful(text), TextNormalizer.tokens(text).count >= 5 else { return }
+        lastWordsSearch = now
+        isIdentifyingByWords = true
+        defer { isIdentifyingByWords = false }
+        let language = songLanguage ?? settings.listeningLanguages.first
+        let roman = Transliterator.romanize(text, language: language, style: .casual).text
+        let queries = Array(NSOrderedSet(array: [roman, text]).compactMap { $0 as? String })
+        // Line the heard words up in the lyrics' own script too (English letters).
+        let heardRoman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        print("[Undersong] identifying by words: \(roman)")
+        var found = await lyricsFinder.identify(byWords: heard, queries: queries)
+        if found == nil { found = await lyricsFinder.identify(byWords: heardRoman, queries: [roman]) }
+        guard let found, phase == .listening || phase == .transcribing || medley.isMashup else { return }
+        print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
+        let identity = found.identity
+        let key = identity.stableKey
+        if song?.stableKey == key { return }
+        // A song this session already showed (a mashup coming back to it).
+        if songLyrics[key] != nil {
+            medley.activate(songKey: key, lyrics: songLyrics[key]!, songTime: nil, atClock: SessionClock.now)
+            showSong(key, note: true)
+            return
+        }
+        // Keep earlier songs when this is the next part of a mashup.
+        if songLyrics.isEmpty {
+            medley = MedleyTracker()
+            songIdentities = [:]
+        }
+        song = identity
+        songIdentities[key] = identity
+        songStartedAt = SessionClock.now
+        lastCurrentMatchAt = SessionClock.now
+        syncNote = "Recognised from the words being sung"
+        await present(found.lyrics, for: identity, sourceName: "LRCLIB (from the words)")
     }
 
     private func appendHeardLine(_ text: String) {
@@ -885,6 +945,8 @@ final class LyricsSession {
             case .jumped(_, let by) where phase == .following:
                 syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
             case .unknownSegment where phase == .following:
+                // Try to name the new part from its words before falling back.
+                Task { await identifyByWords() }
                 syncNote = songLyrics.count > 1 || medley.isMashup
                     ? "New part of the mashup: translating what it hears while Undersong finds the song"
                     : "These lyrics don't match this version, so Undersong is translating what it hears"
