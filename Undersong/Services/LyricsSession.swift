@@ -900,6 +900,14 @@ final class LyricsSession {
             }
         }
         let clock = SessionClock.now - age
+        // The player's clock ("1:23 / 4:56") places a title-found song that recognition
+        // hasn't: a start the sung words then refine.
+        if let t = reading.playerTime, let song, phase == .following, isTitleSongShown,
+           medley.activeTracker?.status == .searching {
+            let songTime = t + (SessionClock.now - clock)
+            print("[Undersong] placing \(song.title) from the player's time: \(Int(t)) s")
+            medley.seed(songKey: song.stableKey, songTime: songTime, atClock: SessionClock.now)
+        }
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
         // only real captions, in the caption spot of the video, are ever shown.
         for line in reading.newLines where !reading.captions.contains(line) {

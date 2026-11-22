@@ -49,6 +49,12 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertFalse(ScreenTextInterpreter.isAdMarker("Advertisement song lyrics video"))
     }
 
+    func testPlayerTime() {
+        XCTAssertEqual(ScreenTextInterpreter.playerTime(in: "1:23 / 4:56"), 83)
+        XCTAssertEqual(ScreenTextInterpreter.playerTime(in: "1:02:03 / 1:30:00"), 3723)
+        XCTAssertNil(ScreenTextInterpreter.playerTime(in: "1:23"))
+    }
+
     func testCommentsAreNotCaptions() {
         var reader = ScreenTextInterpreter()
         _ = reader.read(youtube)

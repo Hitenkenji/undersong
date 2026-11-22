@@ -25,6 +25,18 @@ public struct ScreenTextInterpreter: Sendable {
         /// An ad is showing ("Ad · 0:15", "Skip ad", "Sponsored"): its title, text and
         /// sound aren't the song's.
         public var isAd = false
+        /// The player's elapsed time when its controls show ("1:23 / 4:56"), in seconds.
+        public var playerTime: TimeInterval?
+    }
+
+    /// "1:23 / 4:56" → 83.
+    public static func playerTime(in text: String) -> TimeInterval? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard t.range(of: #"^(\d{1,2}:)?\d{1,2}:\d{2}\s*/\s*(\d{1,2}:)?\d{1,2}:\d{2}$"#, options: .regularExpression) != nil,
+              let elapsed = t.split(separator: "/").first else { return nil }
+        let parts = elapsed.trimmingCharacters(in: .whitespaces).split(separator: ":").compactMap { Double($0) }
+        guard parts.count >= 2 else { return nil }
+        return parts.reduce(0) { $0 * 60 + $1 }
     }
 
     private var previousTexts: Set<String> = []
@@ -106,7 +118,8 @@ public struct ScreenTextInterpreter: Sendable {
         previousTexts = Set(texts)
         let freshSet = Set(fresh)
         let captions = usable.filter { freshSet.contains($0.text) && Self.isCaptionPlace($0, landscape: landscape) }.map(\.text)
-        return Reading(title: confirmedTitle, newLines: fresh, captions: captions)
+        let time = usable.lazy.compactMap { Self.playerTime(in: $0.text) }.first
+        return Reading(title: confirmedTitle, newLines: fresh, captions: captions, playerTime: time)
     }
 
     static let englishWords: Set<String> = [
