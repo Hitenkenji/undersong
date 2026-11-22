@@ -984,8 +984,12 @@ final class LyricsSession {
         // Never keep listening when nothing is playing (the mic is silent during a call, so skip then).
         if micPause == nil, level < 0.02 {
             if quietSince == nil { quietSince = now }
-            if let q = quietSince, now - q > 30 {
-                syncNote = "Stopped listening: no music for 30 seconds"
+            // With the floating window or screen reading on, the user is clearly in the
+            // middle of something (choosing the next video, an ad): wait much longer.
+            let limit: TimeInterval = pip.isActive || isScreenReading ? 300 : 90
+            if let q = quietSince, now - q > limit {
+                syncNote = "Stopped listening: no music for \(Int(limit / 60)) minute\(limit >= 120 ? "s" : "")"
+                print("[Undersong] auto-stop after \(Int(limit)) s of silence")
                 stop()
             }
         } else {
