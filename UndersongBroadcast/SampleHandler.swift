@@ -61,7 +61,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         guard sampleBufferType == .video else { return }
-        let now = CACurrentMediaTime()
         guard !busy, now - lastFrame >= interval, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
         busy = true
