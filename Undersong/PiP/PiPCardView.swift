@@ -21,6 +21,10 @@ struct PiPCardView: View {
     /// What Undersong is doing right now, in a few words (see `LyricsSession.statusLine`).
     var status: String?
     let mashupPart: (index: Int, count: Int)?
+    /// Where Undersong thinks the video is ("2:04 / 5:33"), to compare with the player.
+    var time: String?
+    /// Whether the lyrics are confirmed as this recording's.
+    var check: LyricsSession.LyricsCheck?
     let settings: UserSettings
 
     private var scale: CGFloat { settings.pipTextScale }
@@ -49,7 +53,11 @@ struct PiPCardView: View {
                 if let mashupPart {
                     chip("Mashup \(mashupPart.index)/\(mashupPart.count)")
                 }
-                if let sourceChip { chip(sourceChip) }
+                if let time {
+                    Text(time).font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(secondary)
+                }
+                if let check { checkChip(check) } else if let sourceChip { chip(sourceChip) }
             }
             Spacer(minLength: 0)
             if let current {
@@ -126,6 +134,18 @@ struct PiPCardView: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            if time != nil || check != nil {
+                HStack(spacing: 4) {
+                    if let time { Text(time) }
+                    if let check { Image(systemName: check.symbol).foregroundStyle(check.color) }
+                }
+                .font(.system(size: 8, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(secondary)
+                .padding(.top, 3).padding(.trailing, 6)
+            }
+        }
     }
 
     // MARK: Pieces
@@ -135,6 +155,17 @@ struct PiPCardView: View {
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(.white.opacity(0.12), in: Capsule())
             .foregroundStyle(secondary)
+    }
+
+    private func checkChip(_ check: LyricsSession.LyricsCheck) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: check.symbol).foregroundStyle(check.color)
+            Text(check.label)
+        }
+        .font(.system(size: 9, weight: .semibold))
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(.white.opacity(0.12), in: Capsule())
+        .foregroundStyle(secondary)
     }
 
     private var breakFill: Double {
@@ -178,6 +209,30 @@ struct PiPCardView: View {
             Theme.midnight
         case .light:
             Theme.cream
+        }
+    }
+}
+
+extension LyricsSession.LyricsCheck {
+    var label: String {
+        switch self {
+        case .matched: "Lyrics matched"
+        case .checking: "Checking…"
+        case .unconfirmed: "Not confirmed"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .matched: "checkmark.circle.fill"
+        case .checking: "ellipsis.circle"
+        case .unconfirmed: "questionmark.circle"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .matched: .green
+        case .checking: Theme.saffron
+        case .unconfirmed: Theme.rose
         }
     }
 }

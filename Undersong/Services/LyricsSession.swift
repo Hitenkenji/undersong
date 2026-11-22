@@ -89,6 +89,54 @@ final class LyricsSession {
         return [lyricsSource.kind.short, translationEngine?.short].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Whether the lyrics on screen are known to be this recording's.
+    enum LyricsCheck: String { case matched, checking, unconfirmed }
+    /// Where Undersong thinks the video (or song) is, "2:04 / 5:33", to compare with the player.
+    private(set) var shownTime: String?
+    private(set) var lyricsCheck: LyricsCheck?
+    private var lyricsMatchedAt: TimeInterval = -.infinity
+    private var lastMatchCheck: TimeInterval = 0
+
+    private func updateReadout(at now: TimeInterval) {
+        guard phase == .following, let song, let tracker = medley.activeTracker else {
+            if shownTime != nil { shownTime = nil }
+            if lyricsCheck != nil { lyricsCheck = nil }
+            return
+        }
+        // The sung words fitting the lyrics, or recognition naming this song, confirm them.
+        if now - lastMatchCheck > 5 {
+            lastMatchCheck = now
+            if singingMatchesCurrentSong() { lyricsMatchedAt = now }
+        }
+        let check: LyricsCheck
+        if now - lastCurrentMatchAt < 90 || now - lyricsMatchedAt < 60 {
+            check = .matched
+        } else if pendingVerification != nil || tracker.status == .searching || now - (shownSince ?? now) < 30 {
+            check = .checking
+        } else {
+            check = .unconfirmed
+        }
+        if check != lyricsCheck { lyricsCheck = check }
+
+        var time: String?
+        if tracker.status != .searching {
+            func clock(_ t: TimeInterval) -> String {
+                let s = max(0, Int(t))
+                return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+            }
+            if let range = playerOffset, playerOffsetSong == song.stableKey, now - lastCurrentMatchAt > 30 {
+                // Following the video's own clock.
+                let total = playerDuration.flatMap { $0.title == lastScreenTitle ? $0.length : nil }
+                time = clock((range.lowerBound + range.upperBound) / 2 + now) + (total.map { " / " + clock($0) } ?? "")
+            } else if let t = tracker.lyricTime(atClock: now) {
+                // The song's own timeline (recognition or the words).
+                let t = t - medley.versionOffset(songKey: song.stableKey)
+                time = clock(t) + (song.duration.map { " / " + clock($0) } ?? "")
+            }
+        }
+        if time != shownTime { shownTime = time }
+    }
+
     var isMusicBreak: Bool { phase == .following && position?.isBreak == true }
     /// Seconds until singing starts again, during a break.
     var breakCountdown: TimeInterval? { isMusicBreak ? position?.upcomingIn : nil }
@@ -1870,6 +1918,7 @@ final class LyricsSession {
             readScreen()
             followTimeline(at: now)
             updateSinging(at: now)
+            updateReadout(at: now)
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
