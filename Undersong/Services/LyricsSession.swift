@@ -105,7 +105,13 @@ final class LyricsSession {
     private var lyricsMatchedAt: TimeInterval = -.infinity
     private var lastMatchCheck: TimeInterval = 0
 
+    private var loggedRate: Double = 1
+
     private func updateReadout(at now: TimeInterval) {
+        if let rate = medley.activeTracker?.rate, abs(rate - loggedRate) > 0.005 {
+            print("[Undersong] tempo: \(String(format: "%.2f", loggedRate)) → \(String(format: "%.2f", rate))×")
+            loggedRate = rate
+        }
         guard phase == .following, let song, let tracker = medley.activeTracker else {
             if shownTime != nil { shownTime = nil }
             if lyricsCheck != nil { lyricsCheck = nil }
