@@ -151,8 +151,22 @@ public struct LRCLIBClient: Sendable {
     /// Prefers synced lyrics, matching artist, and the closest duration (within 10 s).
     static func bestMatch(_ records: [Record], for song: SongIdentity) -> Record? {
         let artist = TextNormalizer.normalize(song.artist)
+        let wanted = TextNormalizer.normalize(cleanTitle(song.title)).replacingOccurrences(of: " ", with: "")
+        /// How much the record's title looks like the one we asked for (spaces and
+        /// spelling variants aside): "Main Hoon Na" ≈ "Main Hu Na", not "Hustlin'".
+        func titleMatch(_ r: Record) -> Double {
+            guard !wanted.isEmpty else { return 1 }
+            let got = TextNormalizer.normalize(cleanTitle(r.trackName ?? "")).replacingOccurrences(of: " ", with: "")
+            guard !got.isEmpty else { return 0 }
+            if got.contains(wanted) || wanted.contains(got) && got.count >= 4 { return 1 }
+            return TextNormalizer.similarity(got, wanted)
+        }
         func score(_ r: Record) -> Double {
             var s = 0.0
+            let t = titleMatch(r)
+            // A search can return any song that shares a word: never show the wrong one.
+            if t < 0.6 { return -10 }
+            s += t * 3
             if r.syncedLyrics?.isEmpty == false { s += 2 }
             if let a = r.artistName, TextNormalizer.similarity(TextNormalizer.normalize(a), artist) > 0.7 { s += 2 }
             if let d = song.duration, let rd = r.duration {

@@ -45,4 +45,15 @@ final class LyricsVariantTests: XCTestCase {
         XCTAssertNil(LRCLIBClient.filmName("Tum Hi Ho"))
         XCTAssertTrue(LRCLIBClient.spellingVariants("Kal Ho Naa Ho").contains("Kal Ho Na Ho"))
     }
+
+    func testRejectsUnrelatedTitles() {
+        func rec(_ title: String) -> LRCLIBClient.Record {
+            LRCLIBClient.Record(id: 1, trackName: title, artistName: "Someone", albumName: nil, duration: nil,
+                                instrumental: false, plainLyrics: "la", syncedLyrics: "[00:01.00]la")
+        }
+        let song = SongIdentity(title: "Main Hoon Na", artist: "")
+        XCTAssertNil(LRCLIBClient.bestMatch([rec("Hustlin'"), rec("Chak Dum Dum")], for: song))
+        XCTAssertEqual(LRCLIBClient.bestMatch([rec("Hustlin'"), rec("Main Hoon Na (From \"Main Hoon Na\")")], for: song)?.trackName,
+                       "Main Hoon Na (From \"Main Hoon Na\")")
+    }
 }

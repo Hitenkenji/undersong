@@ -351,6 +351,17 @@ final class LyricsSession {
         }
     }
 
+    private var pendingMatch: (key: String, songTime: TimeInterval, clock: TimeInterval, count: Int)?
+    /// The song a title (screen, Share, Safari) pointed to, and when.
+    private var titleSong: (identity: SongIdentity, at: TimeInterval)?
+
+    private func conflictsWithTitle(_ identity: SongIdentity) -> Bool {
+        guard let titleSong, SessionClock.now - titleSong.at < 600 else { return false }
+        let a = TextNormalizer.normalize(LRCLIBClient.cleanTitle(titleSong.identity.title))
+        let b = TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title))
+        return !(a.contains(b) || b.contains(a)) && TextNormalizer.similarity(a, b) < 0.6
+    }
+
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
         let key = identity.stableKey
         let now = SessionClock.now
@@ -360,9 +371,25 @@ final class LyricsSession {
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
         if let song, song.stableKey == key {
+            pendingMatch = nil
             let error = medley.seed(songKey: key, songTime: songTime, atClock: now) ?? 0
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: key) + syncNudge)) error \(String(format: "%+.2f", error))")
             return
+        }
+        // Song recognition sometimes mis-hears a song (a cover, a similar beat) for a few
+        // seconds. Only switch when it agrees with itself: the same song again, at a
+        // position that moved on with the clock. When the screen or a share named the
+        // song, a disagreeing match needs even more confirmation.
+        if viaMic {
+            let consistent = pendingMatch.map { $0.key == key && abs((songTime - $0.songTime) - (now - $0.clock)) < 3 } ?? false
+            let count = consistent ? (pendingMatch?.count ?? 0) + 1 : 1
+            pendingMatch = (key, songTime, now, count)
+            let needed = conflictsWithTitle(identity) ? 3 : 2
+            guard count >= needed else {
+                print("[Undersong] match \(identity.title) at \(Int(songTime))s waiting for confirmation \(count)/\(needed)")
+                return
+            }
+            pendingMatch = nil
         }
         // A mashup coming back to a song it already played: switch straight back.
         if let known = songLyrics[key] {
@@ -479,6 +506,7 @@ final class LyricsSession {
         }
         guard song?.stableKey != identity.stableKey || phase != .following else { return }
         print("[Undersong] title → \(identity.title) / \(identity.artist) from \(found.sourceName)")
+        titleSong = (identity, SessionClock.now)
         medley = MedleyTracker()
         songLyrics = [:]
         songIdentities = [:]
@@ -503,7 +531,9 @@ final class LyricsSession {
     /// captions (YouTube's auto-translate) become the translation of the current line.
     private func readScreen() {
         let d = SharedStore.defaults
-        isScreenReading = d.bool(forKey: SharedStore.Key.screenReading)
+        let on = d.bool(forKey: SharedStore.Key.screenReading)
+        if on != isScreenReading { print("[Undersong] screen reading \(on ? "on" : "off")") }
+        isScreenReading = on
         guard isScreenReading, let data = d.data(forKey: SharedStore.Key.screenText),
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let at = body["at"] as? Double, at > lastScreenAt else { return }
