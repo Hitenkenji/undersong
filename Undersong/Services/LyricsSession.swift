@@ -418,6 +418,16 @@ final class LyricsSession {
         let songTime = rawSongTime + (now - clock)
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
+        // Shazam sometimes knows the mashup video itself ("90s Love Mashup"). That has no
+        // lyrics of its own: switch to mashup mode and keep naming each part instead.
+        if MediaTitleParser.mashupWords.contains(where: identity.title.lowercased().contains) {
+            if !mashupMode { print("[Undersong] mashup mode: \(identity.title)") }
+            mashupMode = true
+            let parsed = MediaTitleParser.parse(identity.title)
+            if parsed.isMashup, songLyrics.isEmpty { Task { await useTitle(identity.title) } }
+            syncNote = "Mashup detected: naming each song as it plays"
+            return
+        }
         let group = Self.songGroup(identity)
         if viaMic {
             recentMatches.append((group, identity, songTime - now, now))
@@ -441,12 +451,13 @@ final class LyricsSession {
             // expected: accept it as quickly as a first song.
             let newSongLikely = now - songBoundaryAt < 40 && lastCurrentMatchAt < songBoundaryAt || songFinished
             let noRealSong = song == nil || phase == .transcribing
-            var needed = noRealSong || newSongLikely ? 2 : 3
+            var needed = noRealSong || newSongLikely || mashupMode ? 2 : 3
             if conflictsWithTitle(identity) { needed += 1 }
             // Count only matches since the pause, so the old song's guesses don't linger.
             if newSongLikely { recentMatches.removeAll { $0.clock < songBoundaryAt && $0.group != group } }
             let chain = playbackChain(group)
-            let currentStillHeard = !noRealSong && !newSongLikely && now - lastCurrentMatchAt < 25
+            // Mashup parts are short: don't hold on to the last song.
+            let currentStillHeard = !noRealSong && !newSongLikely && !mashupMode && now - lastCurrentMatchAt < 25
             if noRealSong {
                 let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
                 tentativeSong = recentMatches.last { $0.group == leader }?.identity
@@ -783,7 +794,10 @@ final class LyricsSession {
     }
 
     private var isIdentifyingByWords = false
+    /// The music is a mashup or medley (from its title, or Shazam naming the video).
+    private var mashupMode = false
     private var lastWordsSearch: TimeInterval = 0
+    private var lastWordsSkipLog: TimeInterval = 0
 
     /// Names the song from its sung words (see `LyricsFinder.identify(byWords:)`).
     private func identifyByWords() async {
@@ -791,7 +805,13 @@ final class LyricsSession {
         guard !isIdentifyingByWords, now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
         let heard = transcriber.window(seconds: 12)
         let text = heard.map(\.text).joined(separator: " ")
-        guard Self.isMeaningful(text), TextNormalizer.tokens(text).count >= 5 else { return }
+        guard Self.isMeaningful(text), TextNormalizer.tokens(text).count >= 5 else {
+            if now - lastWordsSkipLog > 15 {
+                lastWordsSkipLog = now
+                print("[Undersong] words search skipped: heard \(TextNormalizer.tokens(text).count) words \"\(text.prefix(60))\"")
+            }
+            return
+        }
         lastWordsSearch = now
         isIdentifyingByWords = true
         defer { isIdentifyingByWords = false }
@@ -803,7 +823,7 @@ final class LyricsSession {
         print("[Undersong] identifying by words: \(roman)")
         var found = await lyricsFinder.identify(byWords: heard, queries: queries)
         if found == nil { found = await lyricsFinder.identify(byWords: heardRoman, queries: [roman]) }
-        guard let found, phase == .listening || phase == .transcribing || medley.isMashup else { return }
+        guard let found, phase == .listening || phase == .transcribing || medley.isMashup || mashupMode else { return }
         print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
         let identity = found.identity
         let key = identity.stableKey
@@ -928,6 +948,11 @@ final class LyricsSession {
             if now - lastAppleMusicSync > 5 { lastAppleMusicSync = now; Task { await syncWithAppleMusic() } }
         }
 
+        // No song yet, or a mashup: keep trying to name what's sung from its words.
+        if micPause == nil, (phase == .listening && now - listeningSince > 12) || mashupMode || phase == .transcribing {
+            Task { await identifyByWords() }
+        }
+
         if now - lastTitleHintCheck > 1 {
             lastTitleHintCheck = now
             checkTitleHint()
@@ -1021,6 +1046,7 @@ final class LyricsSession {
     }
 
     private func reset() {
+        mashupMode = false
         recentMatches = []
         tentativeSong = nil
         song = nil
