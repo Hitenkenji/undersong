@@ -480,17 +480,17 @@ final class LyricsSession {
         isTranslating = true
         defer { isTranslating = false }
         let originalTexts = indices.map { lyrics.lines[$0].text }
-        var source = lyrics.language
+        var sourceLanguage = lyrics.language
         var texts = originalTexts
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
         // rewrite the lines in Devanagari and translate them as Hindi.
-        if let lang = source, lang.isHindustani, !translator.hasCloud, lang != .hindi || lyrics.script != .devanagari {
+        if let lang = sourceLanguage, lang.isHindustani, !translator.hasCloud, lang != .hindi || lyrics.script != .devanagari {
             texts = ScriptConverter.devanagariForTranslation(originalTexts, from: lyrics.script)
-            source = .hindi
+            sourceLanguage = .hindi
         }
-        let request = TranslationRequest(song: song, source: source, target: target, lines: texts)
-        print("[Undersong] translating \(texts.count) lines \(source?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
+        let request = TranslationRequest(song: song, source: sourceLanguage, target: target, lines: texts)
+        print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         do {
             let translated = try await translator.translate(request)
             print("[Undersong] translated \(translated.count) lines, first: \(translated.first?.meaning ?? "")")
