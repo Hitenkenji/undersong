@@ -9,17 +9,26 @@ import UndersongCore
 /// on a device only: YouTube's terms don't allow that in a shipped app.
 enum YouTubeTimeline {
     /// For a title (from song recognition or the screen), or a shared link.
-    static func find(title: String, artist: String, url: URL? = nil) async -> (videoID: String, timeline: MashupTimeline)? {
+    struct Found {
+        var videoID: String
+        /// Songs with start times, when the video lists them.
+        var timeline: MashupTimeline?
+        /// Songs listed without times (preloaded so the singing can pick them out).
+        var songs: [String] = []
+    }
+
+    static func find(title: String, artist: String, url: URL? = nil) async -> Found? {
         let linkID = url.flatMap(videoID(from:))
         if CloudConfig.baseURL != nil {
             let query = artist.isEmpty || artist.lowercased() == "unknown" ? title : "\(title) \(artist)"
             guard let video = await viaBackend(id: linkID, query: query) else { return nil }
             guard let timeline = MashupTimeline.parse(video.description) else {
-                print("[Undersong] mashup timeline: video \(video.id) lists no timed songs")
-                return nil
+                let songs = MashupTimeline.songList(in: video.description)
+                print("[Undersong] mashup timeline: video \(video.id) lists no timed songs, \(songs.count) untimed")
+                return songs.isEmpty ? nil : Found(videoID: video.id, timeline: nil, songs: songs)
             }
             print("[Undersong] mashup timeline from video \(video.id) (API): \(timeline.entries.count) songs")
-            return (video.id, timeline)
+            return Found(videoID: video.id, timeline: timeline)
         }
         #if DEBUG
         return await scrape(title: title, artist: artist, linkID: linkID)
@@ -53,7 +62,7 @@ enum YouTubeTimeline {
 
     #if DEBUG
     /// Development only (see the type's comment).
-    private static func scrape(title: String, artist: String, linkID: String?) async -> (videoID: String, timeline: MashupTimeline)? {
+    private static func scrape(title: String, artist: String, linkID: String?) async -> Found? {
         var ids: [String] = []
         if let linkID { ids.append(linkID) }
         if ids.isEmpty {
@@ -61,14 +70,20 @@ enum YouTubeTimeline {
             ids = await search(query)
         }
         // The top results are usually the video itself and re-uploads with the same list.
+        var untimed: Found?
         for id in ids.prefix(4) {
-            if let timeline = await timeline(videoID: id) {
+            let (timeline, description) = await timeline(videoID: id)
+            if let timeline {
                 print("[Undersong] mashup timeline from video \(id) (DEBUG page read): \(timeline.entries.count) songs")
-                return (id, timeline)
+                return Found(videoID: id, timeline: timeline)
+            }
+            if untimed == nil, let description {
+                let songs = MashupTimeline.songList(in: description)
+                if !songs.isEmpty { untimed = Found(videoID: id, timeline: nil, songs: songs) }
             }
         }
-        print("[Undersong] mashup timeline: none found for \"\(title)\" (\(min(ids.count, 4)) of \(ids.count) videos checked)")
-        return nil
+        print("[Undersong] mashup timeline: none found for \"\(title)\" (\(min(ids.count, 4)) of \(ids.count) videos checked), untimed songs: \(untimed?.songs.count ?? 0)")
+        return untimed
     }
     #endif
 
@@ -92,15 +107,17 @@ enum YouTubeTimeline {
         return ids
     }
 
-    static func timeline(videoID: String) async -> MashupTimeline? {
-        guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoID)&hl=en"), let page = await fetch(url) else { return nil }
+    static func timeline(videoID: String) async -> (MashupTimeline?, description: String?) {
+        guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoID)&hl=en"), let page = await fetch(url) else { return (nil, nil) }
+        var text: String?
         // Description first: uploaders usually list every song there.
         if let raw = matches(of: #""shortDescription":"((?:[^"\\]|\\.)*)""#, in: page).first,
            let description = decodeJSONString(raw) {
             let timeline = MashupTimeline.parse(description)
             let flat = description.replacingOccurrences(of: "\n", with: " ⏎ ")
             print("[Undersong] video \(videoID) description (\(description.count) chars, \(timeline?.entries.count ?? 0) timed songs): \(flat.prefix(240))")
-            if let timeline { return timeline }
+            if let timeline { return (timeline, description) }
+            text = description
         }
         // Then chapters: "chapterRenderer":{"title":{"simpleText":"…"},"timeRangeStartMillis":12000
         let chapterPattern = #""chapterRenderer":\{"title":\{"simpleText":"((?:[^"\\]|\\.)*)"\},"timeRangeStartMillis":(\d+)"#
@@ -109,7 +126,7 @@ enum YouTubeTimeline {
             return (title, ms / 1000)
         }
         if !chapters.isEmpty { print("[Undersong] video \(videoID): \(chapters.count) chapters") }
-        return MashupTimeline.fromChapters(chapters)
+        return (MashupTimeline.fromChapters(chapters), text)
     }
 
     #endif

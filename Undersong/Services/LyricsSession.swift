@@ -987,15 +987,23 @@ final class LyricsSession {
         guard timelines[key] == nil, timelineLookups.insert(key + (url.map { "|\($0.absoluteString)" } ?? "")).inserted else { return }
         Task { [weak self] in
             guard let found = await YouTubeTimeline.find(title: title, artist: artist, url: url), let self, self.isActive else { return }
-            self.timelines[key] = found.timeline
-            print("[Undersong] mashup songs: \(found.timeline.entries.map { "\(Int($0.start))s \($0.title)" }.joined(separator: ", "))")
-            self.syncNote = "Mashup: found its list of \(found.timeline.entries.count) songs"
+            guard let timeline = found.timeline else {
+                // Songs named without times: get them all ready, so the sung words (or
+                // song recognition) can pick out each one as it comes.
+                print("[Undersong] mashup songs (untimed): \(found.songs.joined(separator: ", "))")
+                self.syncNote = "Mashup: \(found.songs.count) songs listed, getting them ready"
+                for title in found.songs.prefix(20) { await self.lyrics(for: MashupTimeline.Entry(start: 0, title: title)) }
+                return
+            }
+            self.timelines[key] = timeline
+            print("[Undersong] mashup songs: \(timeline.entries.map { "\(Int($0.start))s \($0.title)" }.joined(separator: ", "))")
+            self.syncNote = "Mashup: found its list of \(timeline.entries.count) songs"
             if self.mashupOffsets[key] != nil {
                 self.activate(timelineKey: key)
             } else {
                 // A list from the screen or a shared link, before recognition placed us in
                 // that video: get every song ready so the singing can pick it out.
-                await self.prefetch(found.timeline, around: 0)
+                await self.prefetch(timeline, around: 0)
             }
         }
     }
