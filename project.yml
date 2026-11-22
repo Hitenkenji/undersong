@@ -85,7 +85,25 @@ targets:
     sources:
       - path: UndersongSafari
         excludes: [Resources/**]
-      - path: UndersongSafari/Resources
+      # Web extension files go at the root of the .appex (Safari looks for manifest.json
+      # there); a top-level "Resources" folder would also break the iOS bundle layout.
+      - path: UndersongSafari/Resources/manifest.json
+        buildPhase: resources
+      - path: UndersongSafari/Resources/background.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/content.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/lrc.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/overlay.css
+        buildPhase: resources
+      - path: UndersongSafari/Resources/images
+        type: folder
+        buildPhase: resources
+      - path: UndersongSafari/Resources/popup
+        type: folder
+        buildPhase: resources
+      - path: UndersongSafari/Resources/_locales
         type: folder
         buildPhase: resources
       - path: Shared/SharedStore.swift
