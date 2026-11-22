@@ -480,6 +480,25 @@ final class LyricsSession {
     }
     /// The song a title (screen, Share, Safari) pointed to, and when.
     private var titleSong: (identity: SongIdentity, at: TimeInterval)?
+    private var lastTitleTrustLog: TimeInterval = 0
+
+    /// The current song came from a title that's recent or still on screen.
+    private var isTitleSongShown: Bool {
+        guard let titleSong, let song, song.stableKey == titleSong.identity.stableKey else { return false }
+        if SessionClock.now - titleSong.at < 90 { return true }
+        guard isScreenReading, let onScreen = lastScreenTitle else { return false }
+        let t = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song.title))
+        return !t.isEmpty && TextNormalizer.normalize(onScreen).contains(t)
+    }
+
+    /// Sounds singers fill with, not words that name a song.
+    static let fillerWords: Set<String> = ["la", "na", "ha", "haa", "aa", "oh", "o", "hmm", "hm", "mm", "ooh", "yeah", "hey", "ho", "re",
+                                           "ra", "da", "ta", "tu", "ru", "jhal", "hua", "huaa"]
+
+    /// How many different real words were heard (in English letters), filler aside.
+    static func distinctWords(_ words: [HeardWord]) -> Int {
+        Set(words.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 && !fillerWords.contains($0) }).count
+    }
 
     private func conflictsWithTitle(_ identity: SongIdentity) -> Bool {
         guard let titleSong, SessionClock.now - titleSong.at < 600 else { return false }
@@ -987,12 +1006,14 @@ final class LyricsSession {
     /// clip's opening words. Filler ("la la", "hmm") and guesses tried lately are skipped.
     private func titleGuesses(language: SongLanguage?) -> [String] {
         let now = SessionClock.now
-        let filler: Set<String> = ["la", "na", "ha", "haa", "aa", "oh", "o", "hmm", "hm", "mm", "ooh", "yeah", "hey", "ho", "re", "ra", "da", "ta", "tu", "ru"]
+        let filler = Self.fillerWords
         func roman(_ t: String) -> [String] {
             TextNormalizer.tokens(Transliterator.romanize(t, language: language, style: .casual).text).filter { $0.count >= 2 || $0 == "o" }
         }
         func usable(_ words: [String]) -> Bool {
-            words.count >= 2 && Set(words).count >= 2 && words.contains { !filler.contains($0) }
+            // "kar do kar": a chant going round, not a title.
+            let chant = words.count >= 3 && words[0] == words[2] && words[1] != "re"
+            return words.count >= 2 && Set(words).count >= 2 && words.contains { !filler.contains($0) } && !chant
         }
         let clips = cloudClips.filter { $0.time >= now - 40 }.map { roman($0.text) }
         var guesses: [String] = []
@@ -1037,6 +1058,14 @@ final class LyricsSession {
         // LRCLIB keeps most Bollywood lyrics in English letters: line the heard words up,
         // and search, in that script too.
         let heardRoman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        let distinct = Self.distinctWords(heardRoman)
+        guard distinct >= 6 else {
+            if now - lastWordsSkipLog > 15 {
+                lastWordsSkipLog = now
+                print("[Undersong] words search skipped: only \(distinct) different real words \"\(roman.prefix(60))\"")
+            }
+            return
+        }
         print("[Undersong] identifying by words: \(roman)")
         var found = await matchCandidates(heard: heard, heardRoman: heardRoman)
         if found == nil, CloudConfig.baseURL != nil, settings.recogniseSingingOnline {
@@ -1070,6 +1099,15 @@ final class LyricsSession {
         }
         if found == nil, text != roman { found = await lyricsFinder.identify(byWords: heard, queries: [text]) }
         guard let found, phase == .listening || phase == .transcribing || medley.isMashup || mashupMode else { return }
+        if conflictsWithTitle(found.identity), isTitleSongShown || SessionClock.now - (titleSong?.at ?? -1000) < 600,
+           !(distinct >= 8 && found.confidence >= 0.6) {
+            print("[Undersong] words suggest \(found.identity.title) (\(Int(found.confidence * 100))%), but the title says \(titleSong?.identity.title ?? "?"): keeping the title")
+            if let t = titleSong, song?.stableKey != t.identity.stableKey, let lyrics = songLyrics[t.identity.stableKey] {
+                song = t.identity
+                await present(lyrics, for: t.identity, sourceName: "the title")
+            }
+            return
+        }
         print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
         pendingVerification = nil
         verifiedGroups.insert(Self.songGroup(found.identity))
@@ -1511,6 +1549,15 @@ final class LyricsSession {
                 showSong(to, note: true)
             case .jumped(_, let by) where phase == .following:
                 syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
+            case .unknownSegment where phase == .following && isTitleSongShown:
+                // A title on screen (or shared) named this song: the intro's backing vocals
+                // or a few unclear words don't outweigh it.
+                if now - lastTitleTrustLog > 20 {
+                    lastTitleTrustLog = now
+                    print("[Undersong] singing doesn't match yet, but the title named \(song?.title ?? "?"): keeping it")
+                }
+            case .unknownSegment where phase == .following && Self.distinctWords(heardWindow()) < 8:
+                break   // too little real singing to judge (intro, filler)
             case .unknownSegment where phase == .following:
                 // The singing doesn't match this song's lyrics. When song recognition named
                 // it (its catalogue sometimes mislabels a recording), stop trusting that

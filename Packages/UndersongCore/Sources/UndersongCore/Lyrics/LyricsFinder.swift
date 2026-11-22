@@ -110,7 +110,7 @@ public struct LyricsFinder: Sendable {
                 guard let lyrics = try? LRCLIBClient.lyrics(from: record) else { continue }
                 let aligner = LyricAligner(lyrics: lyrics)
                 guard let match = heard.compactMap({ aligner.align($0) }).max(by: { $0.confidence < $1.confidence }),
-                      match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.2 ?? 0) else { continue }
+                      match.matchedWords >= 6, match.confidence >= 0.5, match.confidence > (best?.2 ?? 0) else { continue }
                 let identity = SongIdentity(title: record.trackName ?? title, artist: record.artistName ?? "",
                                             album: record.albumName, duration: record.duration)
                 best = (identity, lyrics, match.confidence)
