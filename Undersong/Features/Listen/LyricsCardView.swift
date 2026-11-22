@@ -121,7 +121,7 @@ struct LyricsCardView: View {
             .frame(width: 40, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.song?.title ?? session.tentativeSong.map { "\($0.title)?" } ?? "Listening…").font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(session.song?.title ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
                 Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
             }
             Spacer()

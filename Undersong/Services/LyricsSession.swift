@@ -423,6 +423,7 @@ final class LyricsSession {
         if MediaTitleParser.mashupWords.contains(where: identity.title.lowercased().contains) {
             if !mashupMode { print("[Undersong] mashup mode: \(identity.title)") }
             mashupMode = true
+            mashupName = identity.title
             let parsed = MediaTitleParser.parse(identity.title)
             if parsed.isMashup, songLyrics.isEmpty { Task { await useTitle(identity.title) } }
             syncNote = "Mashup detected: naming each song as it plays"
@@ -808,6 +809,14 @@ final class LyricsSession {
     private var isIdentifyingByWords = false
     /// The music is a mashup or medley (from its title, or Shazam naming the video).
     private var mashupMode = false
+    /// The mashup's own name, when recognition gave one ("Old Songs Mashup").
+    private(set) var mashupName: String?
+    /// Header text while no song is on screen yet.
+    var waitingTitle: String {
+        if let tentativeSong { return "\(tentativeSong.title)?" }
+        if let mashupName { return "\(mashupName) · finding the song…" }
+        return "Listening…"
+    }
     private var lastWordsSearch: TimeInterval = 0
     private var lastWordsSkipLog: TimeInterval = 0
 
@@ -1059,6 +1068,7 @@ final class LyricsSession {
 
     private func reset() {
         mashupMode = false
+        mashupName = nil
         recentMatches = []
         tentativeSong = nil
         song = nil
