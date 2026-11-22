@@ -548,6 +548,17 @@ final class LyricsSession {
                 return
             }
         }
+        // Before showing a song recognition named, check its lyrics against the first sung
+        // words (when singing is heard online): recognition sometimes names the wrong one.
+        if needsVerification(group) {
+            if pendingVerification?.group != group {
+                pendingVerification = (group, identity, songTime - now, speed, artwork, now)
+                tentativeSong = looksForeign(identity) ? nil : identity
+                print("[Undersong] verifying \(identity.title) against the singing")
+                Task { await self.verifyPending() }
+            }
+            return
+        }
         // A mashup coming back to a song it already played: switch straight back.
         if let known = songLyrics[key] {
             medley.activate(songKey: key, lyrics: known, songTime: songTime, atClock: now)
@@ -909,7 +920,12 @@ final class LyricsSession {
 
     /// Whether to send clips now: allowed, a backend exists, and a song needs naming.
     private func updateSinging(at now: TimeInterval) {
-        let needsNaming = mashupMode || phase == .transcribing || (phase == .listening && now - listeningSince > 8)
+        // Also for the first 30 s of a song, and a clip now and then after, to catch a
+        // wrong song early.
+        let shown = shownSince.map { now - $0 } ?? .infinity
+        let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
+        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck
+            || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && micPause == nil && isActive && needsNaming
         let language = songLanguage ?? settings.listeningLanguages.first
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
@@ -953,6 +969,8 @@ final class LyricsSession {
         if found == nil, text != roman { found = await lyricsFinder.identify(byWords: heard, queries: [text]) }
         guard let found, phase == .listening || phase == .transcribing || medley.isMashup || mashupMode else { return }
         print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
+        pendingVerification = nil
+        verifiedGroups.insert(Self.songGroup(found.identity))
         let identity = found.identity
         let key = identity.stableKey
         if song?.stableKey == key { return }
@@ -1136,6 +1154,55 @@ final class LyricsSession {
         return best >= 0.45
     }
 
+    // MARK: - Checking a recognised song against the singing
+
+    private var lastVerifyCheck: TimeInterval = 0
+    private var pendingVerification: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval)?
+    private var verifiedGroups: Set<String> = []
+
+    private func needsVerification(_ group: String) -> Bool {
+        settings.recogniseSingingOnline && CloudConfig.baseURL != nil && !mashupMode && !verifiedGroups.contains(group)
+    }
+
+    /// Accepts the pending song once the sung words match its lyrics, drops it when they
+    /// clearly don't, and shows it anyway if nobody has sung for a while (an intro).
+    private func verifyPending() async {
+        guard let p = pendingVerification else { return }
+        let now = SessionClock.now
+        if candidateLyrics[p.group] == nil { candidateLyrics[p.group] = .some(await lyricsFinder.find(p.identity)?.lyrics) }
+        guard pendingVerification?.group == p.group else { return }
+        guard let lyrics = candidateLyrics[p.group] ?? nil else {
+            // No lyrics to check against: nothing to show either; let the normal path decide.
+            accept(p, why: "no lyrics to check")
+            return
+        }
+        let heard = cloudWords.filter { $0.time >= p.since - 10 }
+        let language = settings.listeningLanguages.first
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        let aligner = LyricAligner(lyrics: lyrics)
+        let match = [aligner.align(roman), aligner.align(heard)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+        let words = heard.reduce(0) { $0 + TextNormalizer.tokens($1.text).count }
+        if let match, match.matchedWords >= 3, match.confidence >= 0.4 {
+            accept(p, why: "\(match.matchedWords) sung words match (\(Int(match.confidence * 100))%)")
+        } else if words >= 10, (match?.confidence ?? 0) < 0.25 {
+            print("[Undersong] \(p.identity.title) rejected: the singing doesn't match its lyrics (\(words) words heard)")
+            rejectedGroups[p.group] = now
+            recentMatches.removeAll { $0.group == p.group }
+            pendingVerification = nil
+            tentativeSong = nil
+        } else if now - p.since > 30 {
+            accept(p, why: "no clear singing yet")
+        }
+    }
+
+    private func accept(_ p: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval), why: String) {
+        print("[Undersong] verified \(p.identity.title): \(why)")
+        verifiedGroups.insert(p.group)
+        pendingVerification = nil
+        let now = SessionClock.now
+        Task { await self.identified(p.identity, songTime: p.offset + now, speed: p.speed, artwork: p.artwork, at: now, viaMic: false) }
+    }
+
     /// Lyrics of songs recognition suggested, by group, for checking against the words.
     private var candidateLyrics: [String: Lyrics?] = [:]
 
@@ -1259,6 +1326,10 @@ final class LyricsSession {
 
     private func tick() {
         let now = SessionClock.now
+        if let p = pendingVerification, now - lastVerifyCheck > 2 {
+            lastVerifyCheck = now
+            if rejectedGroups[p.group] == nil || now - p.since < 60 { Task { await verifyPending() } }
+        }
 
         // While the mic is taken (a call), keep the lyrics on their timing, follow Apple
         // Music if it's playing, and quietly check every few seconds for the mic.
@@ -1378,6 +1449,8 @@ final class LyricsSession {
         mashupMode = false
         cloudWords = []
         candidateLyrics = [:]
+        pendingVerification = nil
+        verifiedGroups = []
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil
