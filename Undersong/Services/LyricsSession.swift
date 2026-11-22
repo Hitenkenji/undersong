@@ -520,6 +520,13 @@ final class LyricsSession {
     private var lastTitleTrustLog: TimeInterval = 0
 
     private var triedVersionsAt: [String: TimeInterval] = [:]
+
+    /// Song recognition matched the current song in the last minute.
+    private var recognitionConfirmsCurrent: Bool {
+        guard let song else { return false }
+        let group = Self.songGroup(song)
+        return recentMatches.contains { $0.group == group && SessionClock.now - $0.clock < 60 }
+    }
     private var lastPlaceLog: TimeInterval = 0
 
     /// A song with no position yet (found from a title, and recognition hasn't placed it):
@@ -566,19 +573,18 @@ final class LyricsSession {
         if let lyrics = songLyrics[key] {
             let aligner = LyricAligner(lyrics: lyrics)
             let mine = [aligner.align(roman), aligner.align(heard)].compactMap { $0?.confidence }.max() ?? 0
-            guard found.confidence >= mine + 0.1, found.identity.stableKey != key else {
+            guard found.confidence >= mine + 0.1 else {
                 print("[Undersong] \(current.title): this version fits as well (\(Int(mine * 100))% vs \(Int(found.confidence * 100))%), keeping it")
                 return
             }
         }
-        print("[Undersong] the singing matches another version: \(found.identity.title) / \(found.identity.artist), \(Int(found.confidence * 100))%")
-        titleSong = (found.identity, SessionClock.now)
+        print("[Undersong] the singing matches another copy of the lyrics: \(found.identity.title) / \(found.identity.artist), \(Int(found.confidence * 100))%")
+        // Same song, better words: keep its identity and where we are (recognition's timing),
+        // and replace the saved copy.
+        let at = medley.activeTracker?.lyricTime(atClock: SessionClock.now)
         medley = MedleyTracker()
         songLyrics = [:]
-        songIdentities = [:]
-        song = found.identity
-        songIdentities[found.identity.stableKey] = found.identity
-        await present(found.lyrics, for: found.identity, sourceName: "LRCLIB (matched the singing)")
+        await present(found.lyrics, for: current, songTime: at, sourceName: "LRCLIB (matched the singing)")
     }
 
     /// The current song came from a title that's recent or still on screen.
@@ -1722,6 +1728,14 @@ final class LyricsSession {
                     // Clear singing that still doesn't fit: these may be another version's
                     // lyrics (Part 1 / Part 2, film / album). Try the others with this title.
                     if Self.distinctWords(heard) >= 8, let song { Task { await tryOtherVersions(of: song) } }
+                }
+            case .unknownSegment where phase == .following && recognitionConfirmsCurrent:
+                // Recognition keeps naming this song, so it's the lyrics copy that's wrong
+                // (a jukebox file, another version): look for a copy that fits the singing.
+                if now - lastTitleTrustLog > 20 {
+                    lastTitleTrustLog = now
+                    print("[Undersong] singing doesn't fit these lyrics, but recognition keeps naming \(song?.title ?? "?"): looking for a better copy")
+                    if Self.distinctWords(heardWindow()) >= 8, let song { Task { await tryOtherVersions(of: song) } }
                 }
             case .unknownSegment where phase == .following && Self.distinctWords(heardWindow()) < 8:
                 break   // too little real singing to judge (intro, filler)

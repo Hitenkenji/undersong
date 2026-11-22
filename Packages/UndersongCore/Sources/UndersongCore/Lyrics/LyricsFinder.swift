@@ -76,7 +76,8 @@ public struct LyricsFinder: Sendable {
         for query in queries where query.split(separator: " ").count >= 4 {
             guard let records = try? await lrclib.search([URLQueryItem(name: "q", value: String(query.prefix(120)))]) else { continue }
             onSearch?(query, records.prefix(3).map { "\($0.trackName ?? "?") / \($0.artistName ?? "?")" })
-            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true {
+            // Over 8 minutes is a jukebox or a medley file, not this song alone.
+            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true && (record.duration ?? 0) <= 480 {
                 guard let lyrics = try? LRCLIBClient.lyrics(from: record),
                       let match = LyricAligner(lyrics: lyrics).align(heard),
                       match.matchedWords >= 4, match.confidence >= 0.55 else { continue }
@@ -106,7 +107,8 @@ public struct LyricsFinder: Sendable {
         var seen = Set<Int>()
         for query in queries {
             guard let records = try? await lrclib.search(query) else { continue }
-            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true {
+            // Over 8 minutes is a jukebox or a medley file, not this song alone.
+            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true && (record.duration ?? 0) <= 480 {
                 guard let lyrics = try? LRCLIBClient.lyrics(from: record) else { continue }
                 let aligner = LyricAligner(lyrics: lyrics)
                 guard let match = heard.compactMap({ aligner.align($0) }).max(by: { $0.confidence < $1.confidence }),
