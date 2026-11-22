@@ -33,6 +33,7 @@ final class LRCLIBTitleTests: XCTestCase {
         XCTAssertEqual(LRCLIBClient.cleanTitle(#"Teri Meri (From "Bodyguard")"#), "Teri Meri")
         XCTAssertEqual(LRCLIBClient.cleanTitle("Kesariya - From \"Brahmastra\""), "Kesariya")
         XCTAssertEqual(LRCLIBClient.cleanTitle("Pasoori (feat. Shae Gill)"), "Pasoori")
+        XCTAssertEqual(LRCLIBClient.cleanTitle("Tum Hi Ho (Vocals Only)"), "Tum Hi Ho")
         XCTAssertEqual(LRCLIBClient.cleanTitle("Tum Hi Ho"), "Tum Hi Ho")
         XCTAssertEqual(LRCLIBClient.cleanTitle("KalHoNaaHo"), "Kal Ho Naa Ho")
         XCTAssertEqual(LRCLIBClient.mainArtist("Rahat Fateh Ali Khan & Shreya Ghoshal"), "Rahat Fateh Ali Khan")

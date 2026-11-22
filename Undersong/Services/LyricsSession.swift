@@ -579,7 +579,8 @@ final class LyricsSession {
         if value >= 0.03 { loudLevel = loudLevel * 0.98 + value * 0.02 }
         if value < min(0.02, max(0.003, loudLevel * 0.1)) {
             if boundaryQuietSince == nil { boundaryQuietSince = now }
-            if let since = boundaryQuietSince, now - since > 3.0, songBoundaryAt < since {
+            // Vocals-only versions go quiet between every line: that's not a new song.
+            if let since = boundaryQuietSince, now - since > (isVocalsOnly ? 12 : 3.0), songBoundaryAt < since {
                 songBoundaryAt = since
                 print("[Undersong] music paused: ready for a new song")
             }
@@ -1039,6 +1040,13 @@ final class LyricsSession {
         if !showing { print("[Undersong] ad over: listening again") }
     }
     private var lastScreenTitle: String?
+    /// A vocals-only version ("Vocals Only", "Without Music", "Acapella"): song recognition
+    /// rarely knows these, so the sung words do the naming and placing.
+    var isVocalsOnly: Bool {
+        guard let title = lastScreenTitle ?? song?.title else { return false }
+        return title.range(of: #"\b(vocals? only|only vocals|voice only|without music|no music|music removed|acapp?ella|a cappella|isolated vocals|without instruments)\b"#,
+                           options: [.regularExpression, .caseInsensitive]) != nil
+    }
     /// True while the user has screen reading (Screen Recording › Undersong) running.
     private(set) var isScreenReading = false
     /// The mic hasn't settled on a song for a while, or keeps hearing different ones:

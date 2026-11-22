@@ -13,6 +13,9 @@ public enum MediaTitleParser {
     }
 
     static let noise: [String] = [
+        // Vocals-only versions (music taken out, the singing kept): same song, same lyrics.
+        "vocals only", "vocal only", "only vocals", "voice only", "without music", "no music", "music removed",
+        "without instruments", "no instruments", "acapella", "a cappella", "acappella", "isolated vocals",
         "official music video", "official video", "official audio", "official lyric video", "official lyrical video",
         "full video song", "full video", "full song", "video song", "lyrical video", "lyric video", "lyrical", "lyrics",
         "with lyrics", "audio song", "full audio", "audio", "hd video", "hd", "4k", "1080p", "remastered", "song",
