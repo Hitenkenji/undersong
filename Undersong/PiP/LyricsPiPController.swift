@@ -68,17 +68,30 @@ final class LyricsPiPController: NSObject {
     func render(session: LyricsSession, settings: UserSettings) {
         let now = SessionClock.now
         let current = session.currentLine
-        let key = [
-            "\(session.position?.lineIndex ?? -1)", "\(session.position?.wordIndex ?? -1)",
-            current?.text ?? "", current?.translation ?? "", settings.cardStyle.rawValue, "\(session.phase)",
-            settings.pipLayout.rawValue, "\(settings.pipBackground)", "\(settings.pipTextScale)",
-            "\(String(describing: session.shownPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
-            "\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)",
-            "\(session.isMusicBreak)", session.sourceChip ?? "", "\(Int(session.breakCountdown ?? -1))", session.nextLine?.text ?? "",
-            session.statusLine ?? "",
-            // The break dots and the "finding your place" wave move: redraw them ~6 times a second.
-            "\(session.isMusicBreak || (session.phase == .following && session.currentLine == nil) ? Int(now * 6) : 0)",
-        ].joined(separator: "|")
+        // Built in pieces: one long literal is too much for the type checker.
+        let moving = session.isMusicBreak || (session.phase == .following && current == nil)
+        var parts: [String] = []
+        parts.append("\(session.position?.lineIndex ?? -1)")
+        parts.append("\(session.position?.wordIndex ?? -1)")
+        parts.append(current?.text ?? "")
+        parts.append(current?.translation ?? "")
+        parts.append(settings.cardStyle.rawValue)
+        parts.append("\(session.phase)")
+        parts.append(settings.pipLayout.rawValue)
+        parts.append("\(settings.pipBackground)")
+        parts.append("\(settings.pipTextScale)")
+        parts.append(String(describing: session.shownPause))
+        parts.append("\(session.mashupPart?.index ?? 0)")
+        parts.append(session.song?.title ?? "")
+        parts.append("\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)")
+        parts.append("\(session.isMusicBreak)")
+        parts.append(session.sourceChip ?? "")
+        parts.append("\(Int(session.breakCountdown ?? -1))")
+        parts.append(session.nextLine?.text ?? "")
+        parts.append(session.statusLine ?? "")
+        // The break dots and the "finding your place" wave move: redraw them ~6 times a second.
+        parts.append(moving ? "\(Int(now * 6))" : "")
+        let key = parts.joined(separator: "|")
         // Repaint at least every second so the layer never starves (PiP shows a spinner).
         guard key != lastFrameKey || now - lastRender > 1 else { return }
         lastFrameKey = key
