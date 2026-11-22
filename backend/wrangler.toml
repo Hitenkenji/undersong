@@ -4,5 +4,21 @@ compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
 # Set the secrets once with:
-#   npx wrangler secret put ANTHROPIC_API_KEY
 #   npx wrangler secret put APP_TOKEN      (any long random string; the app sends it)
+# Optional, for Claude quality instead of the free engine (also set PROVIDER = "anthropic"):
+#   npx wrangler secret put ANTHROPIC_API_KEY
+
+# Free translation engine: Cloudflare Workers AI (no key needed).
+[ai]
+binding = "AI"
+
+[vars]
+PROVIDER = "workers-ai"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+# Shared cache of translated lines (never the lyrics), so each song is translated once.
+# Create it with:  npx wrangler kv namespace create TRANSLATIONS
+# then paste the id it prints below and uncomment.
+# [[kv_namespaces]]
+# binding = "TRANSLATIONS"
+# id = "<id>"

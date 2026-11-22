@@ -4,16 +4,31 @@
  * POST /v1/translate  { song, source?, target, lines[], includePoetic?, includeNotes? }
  *   -> { lines: [{ index, meaning, transliteration?, poetic?, note? }] }
  *
- * Per the free lyrics strategy this service translates and forgets: it never stores
- * lyric text or translations. The iPhone app caches results on the device.
+ * Two engines:
+ * - Cloudflare Workers AI (default, free daily allowance): an open model, no API key.
+ * - Claude (set PROVIDER = "anthropic" and the ANTHROPIC_API_KEY secret): best quality.
+ *
+ * It never stores lyric text. With the optional TRANSLATIONS KV namespace it keeps the
+ * translated lines, keyed by a hash of the request, so a song is translated once and
+ * every later play (by anyone) is instant and costs nothing.
  */
 import Anthropic from "@anthropic-ai/sdk";
 
 export interface Env {
-  ANTHROPIC_API_KEY: string;
+  /** "workers-ai" (default) or "anthropic". */
+  PROVIDER?: string;
+  /** Workers AI model id; see https://developers.cloudflare.com/workers-ai/models/ */
+  AI_MODEL?: string;
+  AI?: Ai;
+  ANTHROPIC_API_KEY?: string;
+  CLAUDE_MODEL?: string;
   /** Shared secret the app sends as X-Undersong-Token, so the URL alone can't spend credits. */
   APP_TOKEN?: string;
+  TRANSLATIONS?: KVNamespace;
 }
+
+const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const CACHE_TTL = 60 * 60 * 24 * 90;
 
 type Language = "ur" | "hi" | "pa" | "es" | "ar" | "fa" | "en" | "pt" | "tr" | "ko" | "fr";
 
@@ -114,35 +129,164 @@ export default {
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
 
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-    const user = `Song: ${parsed.song.title} by ${parsed.song.artist}\n` +
-      parsed.lines.map((l, i) => `${i}. ${l}`).join("\n");
+    const provider = env.PROVIDER === "anthropic" && env.ANTHROPIC_API_KEY ? "anthropic" : "workers-ai";
+    const model = provider === "anthropic" ? env.CLAUDE_MODEL || "claude-opus-5-5" : env.AI_MODEL || DEFAULT_AI_MODEL;
+    const cacheKey = await hashKey(model, parsed);
+    if (env.TRANSLATIONS) {
+      const hit = await env.TRANSLATIONS.get(cacheKey);
+      if (hit) return new Response(hit, { headers: { "content-type": "application/json; charset=utf-8", "x-undersong-cache": "hit" } });
+    }
 
+    let out: { lines: TranslatedLine[] };
     try {
-      const response = await client.beta.messages.create({
-        model: "claude-opus-5-5",
-        max_tokens: 16000,
-        // Users are waiting with the song playing: keep thinking light.
-        output_config: { effort: "low", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
-        // If a line trips a safety classifier, let the API retry on a fallback model.
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        system: systemPrompt(parsed),
-        messages: [{ role: "user", content: user }],
-      });
-
-      if (response.stop_reason === "refusal") return json({ error: "This song couldn't be translated." }, 422);
-      if (response.stop_reason === "max_tokens") return json({ error: "Song too long to translate in one go." }, 413);
-
-      const text = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-      const out = JSON.parse(text) as { lines: Array<{ index: number }> };
-      out.lines = out.lines.filter((l) => l.index >= 0 && l.index < parsed.lines.length);
-      return json(out);
+      if (provider === "anthropic") {
+        out = await translateWithClaude(env, model, parsed);
+      } else {
+        if (!env.AI) return json({ error: "Workers AI binding missing." }, 500);
+        out = await translateWithWorkersAI(env.AI, model, parsed);
+      }
     } catch (err) {
+      if (err instanceof HttpError) return json({ error: err.message }, err.status);
       if (err instanceof Anthropic.RateLimitError) return json({ error: "Busy, try again in a moment." }, 429);
       if (err instanceof Anthropic.APIError) return json({ error: "Translation service error." }, 502);
       if (err instanceof SyntaxError) return json({ error: "Bad translation reply." }, 502);
-      throw err;
+      const message = String((err as Error)?.message ?? err);
+      // Workers AI reports a used-up daily allowance as error 4006.
+      if (/4006|neuron|quota|limit/i.test(message)) return json({ error: "Today's free translations are used up. Try again tomorrow." }, 429);
+      console.error("translate failed", message);
+      return json({ error: "Translation service error." }, 502);
     }
+
+    const body = JSON.stringify(out);
+    // Only cache complete answers, so a partial reply gets another try next time.
+    if (env.TRANSLATIONS && out.lines.length >= parsed.lines.filter((l) => l.trim()).length) {
+      await env.TRANSLATIONS.put(cacheKey, body, { expirationTtl: CACHE_TTL });
+    }
+    return new Response(body, { headers: { "content-type": "application/json; charset=utf-8" } });
   },
 };
+
+interface TranslatedLine {
+  index: number;
+  meaning: string;
+  transliteration?: string;
+  poetic?: string;
+  note?: string;
+}
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function hashKey(model: string, req: TranslateRequest): Promise<string> {
+  const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  return "t1:" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function numbered(req: TranslateRequest, indices: number[]): string {
+  return `Song: ${req.song.title} by ${req.song.artist}\n` + indices.map((i) => `${i}. ${req.lines[i]}`).join("\n");
+}
+
+function clean(lines: TranslatedLine[], req: TranslateRequest): TranslatedLine[] {
+  const seen = new Set<number>();
+  return lines.filter((l) => {
+    if (typeof l?.index !== "number" || l.index < 0 || l.index >= req.lines.length || seen.has(l.index)) return false;
+    if (typeof l.meaning !== "string" || !l.meaning.trim()) return false;
+    seen.add(l.index);
+    return true;
+  });
+}
+
+async function translateWithClaude(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const response = await client.beta.messages.create({
+    model,
+    max_tokens: 16000,
+    // Users are waiting with the song playing: keep thinking light.
+    output_config: { effort: "low", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    // If a line trips a safety classifier, let the API retry on a fallback model.
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    system: systemPrompt(req),
+    messages: [{ role: "user", content: numbered(req, req.lines.map((_, i) => i)) }],
+  });
+  if (response.stop_reason === "refusal") throw new HttpError(422, "This song couldn't be translated.");
+  if (response.stop_reason === "max_tokens") throw new HttpError(413, "Song too long to translate in one go.");
+  const text = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+  const out = JSON.parse(text) as { lines: TranslatedLine[] };
+  return { lines: clean(out.lines, req) };
+}
+
+/** Extra guidance for open models, which need more steering than Claude on song poetry. */
+const OPEN_MODEL_GUIDE = [
+  "Guidance for South Asian (Hindi, Urdu, Punjabi) lyrics, which are often written in Roman letters:",
+  "- Read romanised words by sound: 'naa'/'na' = not, 'ho' = be/is, 'kal' = tomorrow (or yesterday), " +
+    "'dil' = heart, 'jaan' = beloved/life, 'sanam' = beloved, 'yaar' = friend/love, 'khuda'/'rab' = God, " +
+    "'ishq'/'pyaar'/'mohabbat' = love, 'zindagi' = life, 'saans' = breath, 'aankhein' = eyes, 'raat' = night.",
+  "- Translate the idea, not each word. Example: 'Kal ho naa ho' = 'Tomorrow may never come'. " +
+    "'Main hoon na' = 'I am here for you'. 'Tujhe dekha to ye jaana sanam' = 'When I saw you, my love, I understood'.",
+  "- Keep it natural, warm English that a fan would recognise. Do not explain, do not add quotation marks.",
+  "- A line that is only a sound ('oh', 'aa', 'la la') stays as it is.",
+  'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
+].join("\n");
+
+const AI_SCHEMA = {
+  type: "object",
+  required: ["lines"],
+  properties: {
+    lines: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["index", "meaning"],
+        properties: {
+          index: { type: "integer" },
+          meaning: { type: "string" },
+          transliteration: { type: "string" },
+          note: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
+  // Open models stay accurate on shorter batches, and the batches run in parallel.
+  const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
+  const batches: number[][] = [];
+  for (let i = 0; i < indices.length; i += 16) batches.push(indices.slice(i, i + 16));
+
+  const system = systemPrompt(req) + "\n" + OPEN_MODEL_GUIDE;
+  const runBatch = async (batch: number[]): Promise<TranslatedLine[]> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = (await (ai as any).run(model, {
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: numbered(req, batch) },
+      ],
+      response_format: { type: "json_schema", json_schema: AI_SCHEMA },
+      max_tokens: 2048,
+      temperature: 0.2,
+    })) as { response?: unknown };
+    const raw = result?.response;
+    const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
+    const lines = (parsed as { lines?: TranslatedLine[] })?.lines ?? [];
+    return lines.filter((l) => batch.includes(l.index));
+  };
+
+  const settled = await Promise.allSettled(batches.map(runBatch));
+  const lines = settled.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  if (lines.length === 0) {
+    const failure = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+    if (failure) throw failure.reason;
+  }
+  return { lines: clean(lines, req).sort((a, b) => a.index - b.index) };
+}
+
+/** Some models wrap JSON in prose or code fences. */
+function extractJSON(text: string): string {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
