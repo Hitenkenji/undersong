@@ -1039,6 +1039,9 @@ final class LyricsSession {
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
         // hasn't, and keeps it in time while recognition can't (see `followPlayerTime`).
         if let total = reading.playerDuration, total > 20 { playerDuration = (total, lastScreenTitle) }
+        if phase == .following, isTitleSongShown, let title = lastScreenTitle, playerDuration?.title != title {
+            lookUpVideoLength(title)
+        }
         if let song, phase == .following, isTitleSongShown {
             if let t = reading.playerTime {
                 // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
@@ -1542,6 +1545,31 @@ final class LyricsSession {
 
     /// The video's length from its time label, and the title it was read under.
     private var playerDuration: (length: TimeInterval, title: String?)?
+    private var videoLengthLookups: Set<String> = []
+
+    /// Without its time label on screen, the video's length comes from YouTube (the official
+    /// API, through Undersong's backend), so the progress bar alone gives the position.
+    private func lookUpVideoLength(_ screenTitle: String) {
+        guard CloudConfig.baseURL != nil, videoLengthLookups.insert(screenTitle).inserted else { return }
+        Task { [weak self] in
+            let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
+            guard let video = await YouTubeTimeline.viaBackend(id: nil, query: query), let length = video.duration, length > 20 else {
+                print("[Undersong] video length: not found for \(screenTitle)")
+                return
+            }
+            // The screen title is often cut short: the video found must start the same way.
+            let shown = TextNormalizer.tokens(query), found = Set(TextNormalizer.tokens(video.title))
+            let shared = shown.filter { found.contains($0) }.count
+            guard let self, !shown.isEmpty, Double(shared) / Double(shown.count) >= 0.7 else {
+                print("[Undersong] video length: \(video.title) doesn't look like \(screenTitle)")
+                return
+            }
+            if self.playerDuration?.title != screenTitle {
+                self.playerDuration = (length, screenTitle)
+                print("[Undersong] video length \(Int(length)) s from YouTube (\(video.title))")
+            }
+        }
+    }
 
     private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
         let now = SessionClock.now
@@ -1977,6 +2005,7 @@ final class LyricsSession {
         playerOffset = nil
         playerOffsetSong = nil
         playerDuration = nil
+        videoLengthLookups = []
         lastMatchAt = 0
         appAudio.isYielding = false
         cloudWords = []
