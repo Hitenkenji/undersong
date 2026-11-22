@@ -15,7 +15,7 @@ struct KaraokeFullView: View {
                     LazyVStack(spacing: 26) {
                         Color.clear.frame(height: 120)
                         ForEach(session.lyrics?.lines ?? []) { line in
-                            row(line).id(line.id)
+                            row(session.display(line)).id(line.id)
                         }
                         Color.clear.frame(height: 300)
                     }

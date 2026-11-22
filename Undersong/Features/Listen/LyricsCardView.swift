@@ -11,6 +11,22 @@ struct LyricsCardView: View {
     var body: some View {
         VStack(spacing: 14) {
             header
+            if let part = session.mashupPart {
+                Label("Mashup · song \(part.index) of \(part.count)", systemImage: "music.note.list")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Theme.accent.opacity(0.18), in: Capsule())
+                    .foregroundStyle(Theme.ink)
+                    .help(session.mashupTitles.joined(separator: " · "))
+            }
+            if let pause = session.micPause {
+                Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends."
+                                       : "Another app is using the microphone. Undersong will start listening when it's free.",
+                      systemImage: pause == .onCall ? "phone.fill" : "mic.slash")
+                    .font(.caption)
+                    .foregroundStyle(Theme.softInk)
+                    .multilineTextAlignment(.center)
+            }
             if let line = session.currentLine {
                 VStack(spacing: 10) {
                     if settings.showOriginal {
@@ -90,8 +106,29 @@ struct LyricsCardView: View {
                 Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
             }
             Spacer()
+            if session.scriptOptions.count > 1 { scriptMenu }
             if let source = session.lyrics?.source { SourceBadge(source: source) }
         }
+    }
+
+    /// Show the original lyrics in another script: Hindi in Urdu letters, and so on.
+    /// Remembered per song language, so every Hindi song follows the same choice.
+    private var scriptMenu: some View {
+        Menu {
+            Picker("Show lyrics in", selection: Binding(get: { session.displayScript },
+                                                        set: { session.setDisplayScript($0) })) {
+                ForEach(session.scriptOptions) { option in
+                    Text(option == .original ? "Original script" : option.label).tag(option)
+                }
+            }
+        } label: {
+            Image(systemName: "character.book.closed")
+                .font(.subheadline.weight(.semibold))
+                .padding(8)
+                .background(.white.opacity(0.1), in: Circle())
+                .foregroundStyle(session.displayScript == .original ? Theme.softInk : Theme.accent)
+        }
+        .accessibilityLabel("Lyrics script")
     }
 
     private var placeholder: some View {
@@ -106,7 +143,10 @@ struct LyricsCardView: View {
     }
 
     private var placeholderText: String {
-        switch session.phase {
+        if session.micPause != nil, session.phase == .listening {
+            return "Paused for now"
+        }
+        return switch session.phase {
         case .listening: "Listening for the song…"
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Waiting for the singing…"

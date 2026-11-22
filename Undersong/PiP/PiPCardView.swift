@@ -1,8 +1,10 @@
 import SwiftUI
 import UndersongCore
 
-/// What the floating PiP window shows: current line large, translation under it,
-/// karaoke spelling, and the next line faded.
+/// What the floating PiP window shows. Two shapes:
+/// - Card: current line large, translation and karaoke under it, next line faded.
+/// - Strip: a thin bar with just the current line and its translation, for watching
+///   YouTube or anything else with the least covered.
 struct PiPCardView: View {
     let title: String
     let current: LyricLine?
@@ -10,60 +12,114 @@ struct PiPCardView: View {
     let position: LyricsTracker.Position?
     let script: Script
     let phase: LyricsSession.Phase
+    let micPause: LyricsSession.MicPause?
+    let mashupPart: (index: Int, count: Int)?
     let settings: UserSettings
+
+    private var scale: CGFloat { settings.pipTextScale }
 
     var body: some View {
         ZStack {
             background
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: "waveform").font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.accent)
-                    Text(title).font(.system(size: 11, weight: .semibold, design: .rounded)).lineLimit(1)
-                        .foregroundStyle(settings.cardStyle.secondaryColor)
-                    Spacer()
-                    if current?.source == .audio {
-                        Text("from audio").font(.system(size: 9, weight: .semibold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.white.opacity(0.12), in: Capsule())
-                            .foregroundStyle(settings.cardStyle.secondaryColor)
-                    }
-                }
-                Spacer(minLength: 0)
-                if let current {
-                    if settings.showOriginal {
-                        KaraokeText(line: current, wordIndex: position?.wordIndex ?? -1, script: script,
-                                    size: 20, baseColor: settings.cardStyle.textColor.opacity(0.55))
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.6)
-                    }
-                    if settings.showKaraoke, let t = current.transliteration, t != current.text {
-                        Text(t).font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(Theme.saffron.opacity(0.95)).lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    if settings.showTranslation, let tr = current.translation {
-                        Text(tr).font(.system(size: 14, weight: .regular, design: .rounded))
-                            .foregroundStyle(settings.cardStyle.textColor.opacity(0.9))
-                            .lineLimit(2).minimumScaleFactor(0.7)
-                    }
-                } else {
-                    Text(placeholder).font(.system(size: 16, weight: .medium, design: .rounded))
-                        .foregroundStyle(settings.cardStyle.secondaryColor)
-                }
-                Spacer(minLength: 0)
-                if let next, !next.text.isEmpty {
-                    Text(next.text).font(Theme.lyricFont(script, size: 11))
-                        .foregroundStyle(settings.cardStyle.secondaryColor.opacity(0.7)).lineLimit(1)
-                }
+            switch settings.pipLayout {
+            case .card: card
+            case .strip: strip
             }
-            .multilineTextAlignment(.center)
-            .padding(14)
         }
         .environment(\.layoutDirection, .leftToRight)
     }
 
+    // MARK: Card
+
+    private var card: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: micPause == .onCall ? "phone.fill" : "waveform").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                Text(title).font(.system(size: 11, weight: .semibold, design: .rounded)).lineLimit(1)
+                    .foregroundStyle(secondary)
+                Spacer()
+                if let mashupPart {
+                    chip("Mashup \(mashupPart.index)/\(mashupPart.count)")
+                }
+                if current?.source == .audio { chip("from audio") }
+            }
+            Spacer(minLength: 0)
+            if let current {
+                if settings.showOriginal {
+                    KaraokeText(line: current, wordIndex: position?.wordIndex ?? -1, script: script,
+                                size: 20 * scale, baseColor: textColor.opacity(0.55), litColor: textColor)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.5)
+                }
+                if settings.showKaraoke, let t = current.transliteration, t != current.text {
+                    Text(t).font(.system(size: 13 * scale, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.saffron.opacity(0.95)).lineLimit(1).minimumScaleFactor(0.6)
+                }
+                if settings.showTranslation, let tr = current.translation {
+                    Text(tr).font(.system(size: 14 * scale, weight: .regular, design: .rounded))
+                        .foregroundStyle(textColor.opacity(0.9))
+                        .lineLimit(2).minimumScaleFactor(0.6)
+                }
+            } else {
+                Text(placeholder).font(.system(size: 16, weight: .medium, design: .rounded))
+                    .foregroundStyle(secondary)
+            }
+            Spacer(minLength: 0)
+            if let next, !next.text.isEmpty, scale < 1.3 {
+                Text(next.text).font(Theme.lyricFont(script, size: 11))
+                    .foregroundStyle(secondary.opacity(0.7)).lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(14)
+    }
+
+    // MARK: Strip
+
+    private var strip: some View {
+        VStack(spacing: 2) {
+            if let current {
+                if settings.showOriginal {
+                    KaraokeText(line: current, wordIndex: position?.wordIndex ?? -1, script: script,
+                                size: 17 * scale, baseColor: textColor.opacity(0.55), litColor: textColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
+                } else if settings.showKaraoke, let t = current.transliteration {
+                    Text(t).font(.system(size: 16 * scale, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.saffron).lineLimit(1).minimumScaleFactor(0.45)
+                }
+                if settings.showTranslation, let tr = current.translation {
+                    Text(tr).font(.system(size: 13 * scale, weight: .regular, design: .rounded))
+                        .foregroundStyle(textColor.opacity(0.9))
+                        .lineLimit(1).minimumScaleFactor(0.45)
+                } else if settings.showOriginal, settings.showKaraoke, let t = current.transliteration, t != current.text {
+                    Text(t).font(.system(size: 12 * scale, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.saffron.opacity(0.95)).lineLimit(1).minimumScaleFactor(0.45)
+                }
+            } else {
+                Text(placeholder).font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(secondary).lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    // MARK: Pieces
+
+    private func chip(_ text: String) -> some View {
+        Text(text).font(.system(size: 9, weight: .semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.white.opacity(0.12), in: Capsule())
+            .foregroundStyle(secondary)
+    }
+
     private var placeholder: String {
-        switch phase {
+        if micPause == .onCall { return "Paused for your call" }
+        if micPause == .busy { return "Waiting for the microphone…" }
+        return switch phase {
         case .listening: "Listening…"
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Translating what it hears…"
@@ -71,7 +127,20 @@ struct PiPCardView: View {
         }
     }
 
-    @ViewBuilder private var background: some View {
+    /// With the background turned right down the card is plain black (Picture in Picture
+    /// can't be see-through), so light styles switch to light text to stay readable.
+    private var isDarkBackground: Bool { settings.cardStyle != .light || settings.pipBackground < 0.5 }
+    private var textColor: Color { isDarkBackground ? .white : settings.cardStyle.textColor }
+    private var secondary: Color { isDarkBackground ? .white.opacity(0.65) : settings.cardStyle.secondaryColor }
+
+    private var background: some View {
+        ZStack {
+            Color.black
+            styleBackground.opacity(settings.pipBackground)
+        }
+    }
+
+    @ViewBuilder private var styleBackground: some View {
         switch settings.cardStyle {
         case .glass:
             LinearGradient(colors: [Theme.indigo, Theme.dusk, Theme.rose.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)

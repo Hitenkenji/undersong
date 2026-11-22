@@ -22,6 +22,23 @@ final class UserSettings {
     var textScale: Double { didSet { store.set(textScale, forKey: "textScale") } }
     var slowMode: Bool { didSet { store.set(slowMode, forKey: "slowMode") } }
     var liveActivityEnabled: Bool { didSet { store.set(liveActivityEnabled, forKey: "liveActivityEnabled") } }
+    /// Floating window shape: the full card, or a thin strip with just the current line.
+    var pipLayout: PiPLayout { didSet { store.set(pipLayout.rawValue, forKey: "pipLayout") } }
+    /// 0 = plain black behind the words (least in the way), 1 = the full card look.
+    var pipBackground: Double { didSet { store.set(pipBackground, forKey: "pipBackground") } }
+    var pipTextScale: Double { didSet { store.set(pipTextScale, forKey: "pipTextScale") } }
+    /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
+    var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
+
+    func displayScript(for language: SongLanguage?) -> DisplayScript {
+        guard let language else { return .original }
+        return displayScripts[language.rawValue].flatMap(DisplayScript.init(rawValue:)) ?? .original
+    }
+
+    func setDisplayScript(_ script: DisplayScript, for language: SongLanguage?) {
+        guard let language else { return }
+        displayScripts[language.rawValue] = script.rawValue
+    }
 
     init() {
         let d = SharedStore.defaults
@@ -39,5 +56,15 @@ final class UserSettings {
         textScale = d.object(forKey: "textScale") as? Double ?? 1
         slowMode = d.bool(forKey: "slowMode")
         liveActivityEnabled = d.object(forKey: "liveActivityEnabled") as? Bool ?? true
+        pipLayout = d.string(forKey: "pipLayout").flatMap(PiPLayout.init(rawValue:)) ?? .card
+        pipBackground = d.object(forKey: "pipBackground") as? Double ?? 1
+        pipTextScale = d.object(forKey: "pipTextScale") as? Double ?? 1
+        displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
     }
+}
+
+enum PiPLayout: String, CaseIterable, Identifiable {
+    case card, strip
+    var id: String { rawValue }
+    var title: String { self == .card ? "Card" : "Compact strip" }
 }

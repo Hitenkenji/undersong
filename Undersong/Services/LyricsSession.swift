@@ -34,15 +34,61 @@ final class LyricsSession {
     private(set) var translationError: String?
     /// One-line status such as "Skipped ahead: this looks like a shorter edit".
     private(set) var syncNote: String?
+    /// Set while iOS has the microphone for something else, usually a phone or FaceTime call.
+    /// Lyrics keep running on their timing (and Apple Music) and listening resumes by itself.
+    private(set) var micPause: MicPause?
+    enum MicPause: Equatable { case onCall, busy }
     var showPaywall = false
     private(set) var paywallReason: PaywallView.Reason = .upgrade
 
     var isActive: Bool { phase != .idle && phase != .limitReached && !isFailed }
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
 
-    var currentLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex] } }
-    var nextLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex + 1] } }
-    var script: Script { lyrics?.script ?? .latin }
+    var currentLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex] }.map(display) }
+    var nextLine: LyricLine? { position.flatMap { p in lyrics?.lines[safe: p.lineIndex + 1] }.map(display) }
+    /// Script the lyrics are written in.
+    var originalScript: Script { lyrics?.script ?? .latin }
+    /// Script the lyrics are shown in (the user can show Hindi in Urdu letters, and so on).
+    var script: Script { displayScript.script ?? originalScript }
+    var displayScript: DisplayScript {
+        let choice = settings.displayScript(for: lyrics?.language)
+        return DisplayScript.options(for: originalScript).contains(choice) ? choice : .original
+    }
+    var scriptOptions: [DisplayScript] {
+        lyrics?.lines.isEmpty == false ? DisplayScript.options(for: originalScript) : []
+    }
+    func setDisplayScript(_ choice: DisplayScript) {
+        settings.setDisplayScript(choice, for: lyrics?.language)
+    }
+
+    /// A line as it should be shown, in the chosen script, with word timings kept.
+    func display(_ line: LyricLine) -> LyricLine {
+        let choice = displayScript
+        guard choice != .original else { return line }
+        let key = "\(choice.rawValue)|\(line.text)"
+        var out: LyricLine
+        if let cached = displayCache[key] {
+            out = cached
+        } else {
+            out = ScriptConverter.convert(line, from: originalScript, language: lyrics?.language,
+                                          to: choice, style: settings.romanizationStyle)
+            if displayCache.count > 2000 { displayCache.removeAll() }
+            displayCache[key] = out
+        }
+        out.id = line.id
+        out.start = line.start
+        out.translation = line.translation
+        out.transliteration = line.transliteration
+        return out
+    }
+    @ObservationIgnored private var displayCache: [String: LyricLine] = [:]
+
+    /// Mashups: which song of how many is playing now ("Song 2 of 3").
+    var mashupPart: (index: Int, count: Int)? {
+        guard medley.isMashup, let key = medley.activeKey, let i = medley.songKeys.firstIndex(of: key) else { return nil }
+        return (i + 1, medley.songKeys.count)
+    }
+    var mashupTitles: [String] { medley.songKeys.compactMap { songIdentities[$0]?.title } }
 
     // MARK: Dependencies
     private let settings: UserSettings
@@ -57,8 +103,15 @@ final class LyricsSession {
     private let recognizer = SongRecognizer()
     private let transcriber = LiveTranscriber()
     private let lrclib = LRCLIBClient()
+    private let calls = CallMonitor()
 
-    private var tracker: LyricsTracker?
+    /// One lyrics tracker per song heard; a normal song is a medley of one.
+    private var medley = MedleyTracker()
+    private var songLyrics: [String: Lyrics] = [:]
+    private var songIdentities: [String: SongIdentity] = [:]
+    private var songStartedAt: TimeInterval?
+    private var lastMicRetry: TimeInterval = 0
+    private var lastAppleMusicSync: TimeInterval = 0
     private var loop: Task<Void, Never>?
     private var lastIngest: TimeInterval = 0
     private var shownSince: TimeInterval?
@@ -76,6 +129,9 @@ final class LyricsSession {
         self.translator = translator
         self.pip = pip
         wireAudio()
+        calls.onChange = { [weak self] onCall in
+            Task { @MainActor in self?.callChanged(onCall: onCall) }
+        }
     }
 
     func attach(modelContext: ModelContext) { self.modelContext = modelContext }
@@ -92,30 +148,76 @@ final class LyricsSession {
         _ = await LiveTranscriber.requestPermission()
 
         songLanguage = settings.listeningLanguages.first
-        // Right after the permission alerts the app may not be fully active yet, and a
-        // call or another recorder can briefly hold the mic ('!pri'), so retry a few times.
-        var startError: Error?
-        for attempt in 0..<4 {
-            do {
-                try audio.start()
-                startError = nil
-                break
-            } catch {
-                startError = error
-                try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
-            }
-        }
-        if let startError {
-            phase = .failed(startError.localizedDescription)
-            return
-        }
-        if let language = songLanguage { transcriber.start(language: language) }
         phase = .listening
         startLoop()
 
-        // Apple Music knows the exact song and position, even with headphones.
-        if let now = NowPlayingService.appleMusic(), now.isPlaying {
-            await identified(now.identity, songTime: now.position, speed: 1, artwork: nil)
+        // During a phone or FaceTime call iOS keeps the mic for the call. Don't fight it:
+        // wait calmly and start listening the moment the call ends.
+        if calls.isOnCall {
+            micPause = .onCall
+        } else {
+            // Right after the permission alerts the app may not be fully active yet, and
+            // another recorder can briefly hold the mic ('!pri'), so retry a few times.
+            var startError: Error?
+            for attempt in 0..<4 {
+                do {
+                    try startMic()
+                    startError = nil
+                    break
+                } catch {
+                    startError = error
+                    try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
+                }
+            }
+            if let startError {
+                if (startError as? AudioListener.ListenError)?.isMicBusy == true {
+                    micPause = calls.isOnCall ? .onCall : .busy
+                } else {
+                    stop()
+                    phase = .failed(startError.localizedDescription)
+                    return
+                }
+            }
+        }
+
+        // Apple Music knows the exact song and position, even with headphones or on a call.
+        await syncWithAppleMusic()
+    }
+
+    private func startMic() throws {
+        try audio.start()
+        micPause = nil
+        if let language = songLanguage { transcriber.start(language: language) }
+    }
+
+    /// Follows Apple Music directly: no mic needed.
+    private func syncWithAppleMusic() async {
+        lastAppleMusicSync = SessionClock.now
+        guard let now = NowPlayingService.appleMusic(), now.isPlaying else { return }
+        await identified(now.identity, songTime: now.position, speed: 1, artwork: nil)
+    }
+
+    private func callChanged(onCall: Bool) {
+        guard isActive else { return }
+        if onCall {
+            if audio.isRunning { audio.stop() }
+            transcriber.stop()
+            micPause = .onCall
+        } else if micPause != nil {
+            resumeMic()
+        }
+    }
+
+    /// Tries to get the mic back after a call or another app let go of it.
+    private func resumeMic() {
+        lastMicRetry = SessionClock.now
+        guard !calls.isOnCall else { micPause = .onCall; return }
+        do {
+            try startMic()
+            syncNote = nil
+            quietSince = nil
+        } catch {
+            micPause = .busy
         }
     }
 
@@ -126,6 +228,7 @@ final class LyricsSession {
         transcriber.stop()
         liveActivity.end()
         pip.stop()
+        micPause = nil
         phase = .idle
     }
 
@@ -157,6 +260,17 @@ final class LyricsSession {
         audio.onLevel = { [weak self] level in
             Task { @MainActor in self?.level = level }
         }
+        audio.onInterruption = { [weak self] began in
+            Task { @MainActor in
+                guard let self, self.isActive else { return }
+                if began {
+                    self.transcriber.stop()
+                    self.micPause = self.calls.isOnCall ? .onCall : .busy
+                } else {
+                    self.resumeMic()
+                }
+            }
+        }
         recognizer.onMatch = { [weak self] match in
             Task { @MainActor in
                 await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL)
@@ -168,26 +282,64 @@ final class LyricsSession {
     }
 
     private func identified(_ identity: SongIdentity, songTime: TimeInterval, speed: Double, artwork: URL?) async {
-        // Shazam keeps matching while we listen; a new song means the track changed.
-        if let song, song.stableKey == identity.stableKey {
-            tracker?.seed(songTime: songTime, atClock: SessionClock.now)
+        let key = identity.stableKey
+        let now = SessionClock.now
+        // Shazam keeps matching while we listen; the same song just refines the timing.
+        if let song, song.stableKey == key {
+            medley.seed(songKey: key, songTime: songTime, atClock: now)
             return
         }
+        // A mashup coming back to a song it already played: switch straight back.
+        if let known = songLyrics[key] {
+            medley.activate(songKey: key, lyrics: known, songTime: songTime, atClock: now)
+            songStartedAt = now
+            showSong(key, note: true)
+            return
+        }
+
+        // A new song soon after the last one started is the next part of a mashup or
+        // medley: keep the earlier songs, and on the free tier it doesn't cost another song.
+        let partOfMashup = song != nil && usage.policy.isMedleySwitch(previousSongStartedAt: songStartedAt, now: now)
+        if !partOfMashup {
+            medley = MedleyTracker()
+            songLyrics = [:]
+            songIdentities = [:]
+        }
+        songStartedAt = now
         song = identity
+        songIdentities[key] = identity
         artworkURL = artwork
         if abs(speed - 1) > 0.05 { syncNote = speed > 1 ? "Sped-up version detected" : "Slowed version detected" }
 
-        await gate(identity) { [weak self] in
+        let load: () async -> Void = { [weak self] in
             guard let self else { return }
-            self.phase = .loadingLyrics
+            if !partOfMashup { self.phase = .loadingLyrics }
             if let saved = self.savedSong(for: identity), let lyrics = saved.lyrics {
-                await self.present(lyrics, for: identity, alreadyTranslated: saved.targetLanguageCode == self.settings.targetLanguage.rawValue)
+                await self.present(lyrics, for: identity, alreadyTranslated: saved.targetLanguageCode == self.settings.targetLanguage.rawValue,
+                                   songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = try? await self.lrclib.lyrics(for: identity) {
-                await self.present(lyrics, for: identity)
+                await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now))
             } else {
                 self.beginTranscribing()
             }
-            self.tracker?.seed(songTime: songTime, atClock: SessionClock.now)
+        }
+        if partOfMashup { await load() } else { await gate(identity, then: load) }
+        if partOfMashup, let part = mashupPart { syncNote = "Mashup: song \(part.index) of \(part.count), \(identity.title)" }
+    }
+
+    /// Makes a song already loaded in this session the one on screen.
+    private func showSong(_ key: String, note: Bool) {
+        guard let lyrics = songLyrics[key] else { return }
+        song = songIdentities[key]
+        self.lyrics = lyrics
+        phase = .following
+        lastLineIndex = nil
+        if let language = lyrics.language, language != transcriber.language, micPause == nil {
+            transcriber.start(language: language)
+        }
+        songLanguage = lyrics.language ?? songLanguage
+        if note, let part = mashupPart, let title = song?.title {
+            syncNote = "Mashup: song \(part.index) of \(part.count), \(title)"
         }
     }
 
@@ -214,11 +366,11 @@ final class LyricsSession {
         }
     }
 
-    private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false) async {
+    private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false, songTime: TimeInterval? = nil) async {
         var lyrics = lyrics
         let language = lyrics.language ?? Self.language(for: lyrics.script, preferring: settings.listeningLanguages)
         lyrics.language = language
-        if language != transcriber.language { transcriber.start(language: language) }
+        if language != transcriber.language, micPause == nil { transcriber.start(language: language) }
         songLanguage = language
 
         for i in lyrics.lines.indices where lyrics.lines[i].transliteration == nil {
@@ -226,7 +378,10 @@ final class LyricsSession {
             lyrics.lines[i].transliteration = r.text
         }
         self.lyrics = lyrics
-        tracker = LyricsTracker(lyrics: lyrics)
+        let key = identity.stableKey
+        songLyrics[key] = lyrics
+        songIdentities[key] = identity
+        medley.activate(songKey: key, lyrics: lyrics, songTime: songTime, atClock: SessionClock.now)
         phase = .following
         shownSince = SessionClock.now
         if settings.liveActivityEnabled { liveActivity.start(song: identity) }
@@ -236,7 +391,6 @@ final class LyricsSession {
 
     private func beginTranscribing() {
         lyrics = Lyrics(lines: [], language: songLanguage, source: .audio)
-        tracker = nil
         phase = .transcribing
         shownSince = SessionClock.now
         if let song, settings.liveActivityEnabled { liveActivity.start(song: song) }
@@ -283,16 +437,20 @@ final class LyricsSession {
         guard let lyrics, let song, !indices.isEmpty else { return }
         let target = settings.targetLanguage
         if lyrics.language == target { return }
+        let key = song.stableKey
+        let source = lyrics.source
         isTranslating = true
         defer { isTranslating = false }
         let request = TranslationRequest(song: song, source: lyrics.language, target: target,
                                          lines: indices.map { lyrics.lines[$0].text })
         do {
             let translated = try await translator.translate(request)
-            guard var current = self.lyrics else { return }
+            // In a mashup the song may have changed while we waited: write to the right one.
+            let onScreen = self.song?.stableKey == key && self.lyrics?.source == source
+            guard var current = onScreen ? self.lyrics : songLyrics[key] else { return }
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
-                guard current.lines.indices.contains(i) else { continue }
+                guard current.lines.indices.contains(i), current.lines[i].text == request.lines[t.index] else { continue }
                 current.lines[i].translation = t.meaning
                 // Prefer the model's transliteration where our rules were guessing.
                 if let tr = t.transliteration,
@@ -300,8 +458,11 @@ final class LyricsSession {
                     current.lines[i].transliteration = tr
                 }
             }
-            self.lyrics = current
-            tracker?.updateAnnotations(from: current)
+            if onScreen { self.lyrics = current }
+            if source != .audio {
+                songLyrics[key] = current
+                medley.updateAnnotations(songKey: key, from: current)
+            }
             translationError = nil
             save(current, for: song)
         } catch {
@@ -324,26 +485,37 @@ final class LyricsSession {
     private func tick() {
         let now = SessionClock.now
 
-        // Every 3 s, check the lyrics against what is actually being sung.
-        if var tracker, now - lastIngest > 3 {
-            lastIngest = now
-            let status = tracker.ingest(transcriber.window(seconds: 10))
-            switch status {
-            case .jumped(let by):
-                syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
-            case .mismatch:
-                syncNote = "These lyrics don't match this version, so Undersong is translating what it hears"
-                self.tracker = nil
-                beginTranscribing()
-                return
-            default: break
-            }
-            self.tracker = tracker
+        // While the mic is taken (a call), keep the lyrics on their timing, follow Apple
+        // Music if it's playing, and quietly check every few seconds for the mic.
+        if micPause != nil {
+            if now - lastMicRetry > 4 { resumeMic() }
+            if now - lastAppleMusicSync > 5 { lastAppleMusicSync = now; Task { await syncWithAppleMusic() } }
         }
 
-        if let tracker {
+        // Every 3 s, check the lyrics against what is actually being sung. With a mashup
+        // this also notices when the singing moves to another song.
+        if micPause == nil, !medley.trackers.isEmpty, now - lastIngest > 3 {
+            lastIngest = now
+            switch medley.ingest(transcriber.window(seconds: 10), atClock: now) {
+            case .switched(_, let to):
+                songStartedAt = now
+                showSong(to, note: true)
+            case .jumped(_, let by) where phase == .following:
+                syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
+            case .unknownSegment where phase == .following:
+                syncNote = songLyrics.count > 1 || medley.isMashup
+                    ? "New part of the mashup: translating what it hears while Undersong finds the song"
+                    : "These lyrics don't match this version, so Undersong is translating what it hears"
+                beginTranscribing()
+                return
+            default:
+                break
+            }
+        }
+
+        if phase == .following {
             let lead = settings.slowMode ? 1.5 : 0
-            position = tracker.position(atClock: now + lead)
+            position = medley.position(atClock: now + lead)
         }
 
         if let line = currentLine, position?.lineIndex != lastLineIndex {
@@ -360,8 +532,8 @@ final class LyricsSession {
             pendingCountKey = nil
         }
 
-        // Never keep listening when nothing is playing.
-        if level < 0.02 {
+        // Never keep listening when nothing is playing (the mic is silent during a call, so skip then).
+        if micPause == nil, level < 0.02 {
             if quietSince == nil { quietSince = now }
             if let q = quietSince, now - q > 30 {
                 syncNote = "Stopped listening: no music for 30 seconds"
@@ -379,7 +551,11 @@ final class LyricsSession {
         artworkURL = nil
         lyrics = nil
         position = nil
-        tracker = nil
+        medley = MedleyTracker()
+        songLyrics = [:]
+        songIdentities = [:]
+        songStartedAt = nil
+        micPause = nil
         syncNote = nil
         translationError = nil
         shownSince = nil

@@ -11,8 +11,8 @@ import UndersongCore
 /// render the lyrics card into video frames and feed them to an
 /// `AVSampleBufferDisplayLayer`, so the card floats over Safari, Instagram, YouTube and
 /// everything else, and the user can drag, resize and park it like any PiP video.
-/// Apple controls the window's size and chrome, and it can't be see-through, so the card
-/// offers Glass, Night and Daylight looks instead of a transparency slider.
+/// Apple controls the window's chrome and it can't be see-through, so instead the user picks
+/// a compact strip shape, text size and how strong the background is (down to plain black).
 @MainActor
 @Observable
 final class LyricsPiPController: NSObject {
@@ -24,8 +24,9 @@ final class LyricsPiPController: NSObject {
     private var possibleObservation: NSKeyValueObservation?
     private var lastFrameKey: String?
     private var lastRender: TimeInterval = 0
-    /// Frame size in points; PiP keeps this aspect ratio.
-    let frameSize = CGSize(width: 360, height: 200)
+    /// Frame size in points; PiP follows this aspect ratio, so the strip layout gives a
+    /// thin, wide window.
+    private(set) var frameSize = PiPLayout.card.frameSize
 
     override init() {
         super.init()
@@ -56,20 +57,31 @@ final class LyricsPiPController: NSObject {
     /// Called from the session's 10 Hz loop; cheap when nothing changed.
     func render(session: LyricsSession, settings: UserSettings) {
         let now = SessionClock.now
-        let key = "\(session.position?.lineIndex ?? -1)-\(session.position?.wordIndex ?? -1)-\(session.currentLine?.translation ?? "")-\(settings.cardStyle.rawValue)-\(session.phase)"
+        let current = session.currentLine
+        let key = [
+            "\(session.position?.lineIndex ?? -1)", "\(session.position?.wordIndex ?? -1)",
+            current?.text ?? "", current?.translation ?? "", settings.cardStyle.rawValue, "\(session.phase)",
+            settings.pipLayout.rawValue, "\(settings.pipBackground)", "\(settings.pipTextScale)",
+            "\(String(describing: session.micPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
+            "\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)",
+        ].joined(separator: "|")
         // Repaint at least every second so the layer never starves (PiP shows a spinner).
         guard key != lastFrameKey || now - lastRender > 1 else { return }
         lastFrameKey = key
         lastRender = now
 
+        let size = settings.pipLayout.frameSize
+        if size != frameSize { frameSize = size }
         let card = PiPCardView(title: session.song?.title ?? "Undersong",
-                               current: session.currentLine,
+                               current: current,
                                next: session.nextLine,
                                position: session.position,
                                script: session.script,
                                phase: session.phase,
+                               micPause: session.micPause,
+                               mashupPart: session.mashupPart,
                                settings: settings)
-            .frame(width: frameSize.width, height: frameSize.height)
+            .frame(width: size.width, height: size.height)
 
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
@@ -162,6 +174,15 @@ struct PiPLayerView: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             hostedLayer?.frame = bounds
+        }
+    }
+}
+
+extension PiPLayout {
+    var frameSize: CGSize {
+        switch self {
+        case .card: CGSize(width: 360, height: 200)
+        case .strip: CGSize(width: 480, height: 96)
         }
     }
 }

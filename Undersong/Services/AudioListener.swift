@@ -14,7 +14,38 @@ final class AudioListener {
     /// Rough input level (0…1) for the listening orb and the "no music" auto-stop.
     var onLevel: (@Sendable (Float) -> Void)?
 
+    /// true when a phone or FaceTime call (or another recorder) takes the mic away,
+    /// false when iOS hands it back.
+    var onInterruption: (@Sendable (_ began: Bool) -> Void)?
+    private var interruptionObserver: NSObjectProtocol?
+
     var format: AVAudioFormat { engine.inputNode.outputFormat(forBus: 0) }
+
+    init() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            switch type {
+            case .began:
+                // iOS has already stopped the engine; let start() rebuild it later.
+                self.engine.inputNode.removeTap(onBus: 0)
+                self.engine.stop()
+                self.isRunning = false
+                self.onInterruption?(true)
+            case .ended:
+                self.onInterruption?(false)
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    deinit {
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+    }
 
     func addConsumer(_ consumer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) {
         consumers.append(consumer)
@@ -45,6 +76,17 @@ final class AudioListener {
     enum ListenError: LocalizedError {
         case noMicrophone
         case activation(underlying: NSError)
+
+        /// Someone with higher priority (a phone or FaceTime call, or a recording app) has the mic.
+        var isMicBusy: Bool {
+            switch self {
+            case .noMicrophone: true
+            case .activation(let error):
+                error.code == Int(AVAudioSession.ErrorCode.insufficientPriority.rawValue)
+                    || error.code == Int(AVAudioSession.ErrorCode.cannotStartRecording.rawValue)
+                    || error.code == Int(AVAudioSession.ErrorCode.isBusy.rawValue)
+            }
+        }
 
         var errorDescription: String? {
             switch self {

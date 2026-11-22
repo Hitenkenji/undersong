@@ -41,14 +41,54 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker("Floating window look", selection: $settings.cardStyle) {
+                    Picker("Shape", selection: $settings.pipLayout) {
+                        ForEach(PiPLayout.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Look", selection: $settings.cardStyle) {
                         ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Background")
+                        Slider(value: $settings.pipBackground, in: 0...1) {
+                            Text("Background")
+                        } minimumValueLabel: {
+                            Text("Subtle").font(.caption)
+                        } maximumValueLabel: {
+                            Text("Bold").font(.caption)
+                        }
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Text size")
+                        Slider(value: $settings.pipTextScale, in: 0.8...1.6, step: 0.1) {
+                            Text("Text size")
+                        } minimumValueLabel: {
+                            Image(systemName: "textformat.size.smaller")
+                        } maximumValueLabel: {
+                            Image(systemName: "textformat.size.larger")
+                        }
                     }
                     Toggle("Lock Screen and Dynamic Island", isOn: $settings.liveActivityEnabled)
                 } header: {
                     Text("Floating window")
                 } footer: {
-                    Text("On iPhone the floating window uses Picture in Picture, which Apple doesn't allow to be see-through, so choose a look instead. In Safari, the Undersong extension gives you a fully adjustable, transparent overlay.")
+                    Text("The floating window works over YouTube and any other app. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the Undersong extension gives you a truly transparent overlay.")
+                }
+
+                Section {
+                    ForEach(settings.listeningLanguages.filter { DisplayScript.options(for: $0.script).count > 1 }, id: \.self) { language in
+                        Picker(language.displayName, selection: Binding(
+                            get: { settings.displayScript(for: language) },
+                            set: { settings.setDisplayScript($0, for: language) })) {
+                            ForEach(DisplayScript.options(for: language.script)) { option in
+                                Text(option == .original ? "As written" : option.label).tag(option)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Show lyrics in")
+                } footer: {
+                    Text("For example, show Hindi songs in Urdu letters, or Urdu songs in Hindi letters. The words stay the same, so meaning and rhyme don't change. You can also switch from the lyrics card.")
                 }
 
                 Section {
