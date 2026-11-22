@@ -23,8 +23,25 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         session.delegate = self
     }
 
+    /// Mashups: each part plays for only a few seconds, and the streaming matcher keeps
+    /// hearing the whole mix. Also match short 5-second snippets on their own.
+    var shortWindows = false
+    private var generator: SHSignatureGenerator?
+    private var generatorStart: TimeInterval = 0
+
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         session.matchStreamingBuffer(buffer, at: time)
+        guard shortWindows else { generator = nil; return }
+        let now = SessionClock.now
+        if generator == nil {
+            generator = SHSignatureGenerator()
+            generatorStart = now
+        }
+        try? generator?.append(buffer, at: time)
+        if now - generatorStart >= 5, let generator {
+            self.generator = nil
+            session.match(generator.signature())
+        }
     }
 
     func session(_ session: SHSession, didFind match: SHMatch) {

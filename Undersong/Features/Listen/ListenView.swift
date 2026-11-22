@@ -9,7 +9,7 @@ struct ListenView: View {
     @Environment(UsageStore.self) private var usage
     @Environment(LyricsPiPController.self) private var pip
     @State private var showPaste = false
-    @State private var showMashupSongs = false
+
     @State private var showKaraoke = false
 
     var body: some View {
@@ -42,10 +42,6 @@ struct ListenView: View {
                     Button { showPaste = true } label: { Image(systemName: "text.badge.plus") }
                         .accessibilityLabel("Paste lyrics")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showMashupSongs = true } label: { Image(systemName: "music.note.list") }
-                        .accessibilityLabel("Songs in this mashup")
-                }
                 if !subscriptions.entitlement.isPro {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { session.showPaywall = true } label: {
@@ -56,7 +52,7 @@ struct ListenView: View {
                 }
             }
             .sheet(isPresented: $showPaste) { PasteLyricsView() }
-            .sheet(isPresented: $showMashupSongs) { MashupSongsView() }
+
             .fullScreenCover(isPresented: $showKaraoke) { KaraokeFullView() }
         }
     }

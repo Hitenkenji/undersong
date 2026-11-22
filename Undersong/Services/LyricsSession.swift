@@ -423,6 +423,7 @@ final class LyricsSession {
         if MediaTitleParser.mashupWords.contains(where: identity.title.lowercased().contains) {
             if !mashupMode { print("[Undersong] mashup mode: \(identity.title)") }
             mashupMode = true
+            recognizer.shortWindows = true
             mashupName = identity.title
             let parsed = MediaTitleParser.parse(identity.title)
             if parsed.isMashup, songLyrics.isEmpty { Task { await useTitle(identity.title) } }
@@ -1068,6 +1069,7 @@ final class LyricsSession {
 
     private func reset() {
         mashupMode = false
+        recognizer.shortWindows = false
         mashupName = nil
         recentMatches = []
         tentativeSong = nil
