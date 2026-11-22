@@ -44,12 +44,20 @@ public struct LRCLIBClient: Sendable {
         // and duets list several artists, so retry with a cleaned title, then a free search.
         let title = Self.cleanTitle(song.title)
         let artist = Self.mainArtist(song.artist)
-        let attempts: [[URLQueryItem]] = [
+        var attempts: [[URLQueryItem]] = [
             [.init(name: "track_name", value: song.title), .init(name: "artist_name", value: song.artist)],
             [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)],
             [.init(name: "q", value: "\(title) \(artist)")],
             [.init(name: "track_name", value: title)],
         ]
+        // Film songs are often filed under the film: 'Teri Meri (From "Bodyguard")' → Bodyguard.
+        if let film = Self.filmName(song.title) {
+            attempts.append([.init(name: "q", value: "\(title) \(film)")])
+        }
+        // Romanised Hindi/Urdu has no fixed spelling: try common variants (Naa/Na, Hai/He…).
+        for variant in Self.spellingVariants(title) where variant != title {
+            attempts.append([.init(name: "track_name", value: variant)])
+        }
         for query in attempts {
             guard let results = try? await search(query), let best = Self.bestMatch(results, for: song),
                   let lyrics = try? Self.lyrics(from: best) else { continue }
@@ -70,6 +78,27 @@ public struct LRCLIBClient: Sendable {
             t = t.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
         }
         return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 'Teri Meri (From "Bodyguard")' → "Bodyguard".
+    public static func filmName(_ title: String) -> String? {
+        guard let r = title.range(of: #"[\(\[-]\s*from\s+["“']?([^"”'\)\]]+)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let film = title[r].replacingOccurrences(of: #"^[\(\[-]\s*from\s+["“']?"#, with: "", options: [.regularExpression, .caseInsensitive])
+        let trimmed = film.trimmingCharacters(in: CharacterSet(charactersIn: " \"”'"))
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Other common spellings of a romanised Hindi/Urdu title, at most a few.
+    public static func spellingVariants(_ title: String) -> [String] {
+        let swaps: [(String, String)] = [("aa", "a"), ("ee", "i"), ("oo", "u"), ("Naa", "Na"), ("Na ", "Naa "),
+                                         ("Hai", "He"), ("Main", "Mein"), ("Mein", "Main"), ("w", "v"), ("v", "w")]
+        var out: [String] = []
+        for (a, b) in swaps where title.contains(a) {
+            let v = title.replacingOccurrences(of: a, with: b)
+            if !out.contains(v) { out.append(v) }
+            if out.count == 4 { break }
+        }
+        return out
     }
 
     /// "Rahat Fateh Ali Khan & Shreya Ghoshal" → "Rahat Fateh Ali Khan".

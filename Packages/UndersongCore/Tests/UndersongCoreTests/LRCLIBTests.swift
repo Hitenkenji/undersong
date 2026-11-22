@@ -38,3 +38,11 @@ final class LRCLIBTitleTests: XCTestCase {
         XCTAssertEqual(LRCLIBClient.mainArtist("Rahat Fateh Ali Khan & Shreya Ghoshal"), "Rahat Fateh Ali Khan")
     }
 }
+
+final class LyricsVariantTests: XCTestCase {
+    func testFilmNameAndVariants() {
+        XCTAssertEqual(LRCLIBClient.filmName(#"Teri Meri (From "Bodyguard")"#), "Bodyguard")
+        XCTAssertNil(LRCLIBClient.filmName("Tum Hi Ho"))
+        XCTAssertTrue(LRCLIBClient.spellingVariants("Kal Ho Naa Ho").contains("Kal Ho Na Ho"))
+    }
+}

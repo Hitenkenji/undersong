@@ -104,7 +104,11 @@ final class LyricsSession {
     private let audio = AudioListener()
     private let recognizer = SongRecognizer()
     private let transcriber = LiveTranscriber()
-    private let lrclib = LRCLIBClient()
+    private let lyricsFinder: LyricsFinder = {
+        var finder = LyricsFinder()
+        finder.onAttempt = { source, hit in print("[Undersong] lyrics source \(source): \(hit ? "hit" : "miss")") }
+        return finder
+    }()
     private let calls = CallMonitor()
 
     /// One lyrics tracker per song heard; a normal song is a medley of one.
@@ -242,14 +246,11 @@ final class LyricsSession {
         guard let song, phase == .transcribing else { return }
         isLookingUp = true
         defer { isLookingUp = false }
-        do {
-            let found = try await lrclib.lyrics(for: song)
-            print("[Undersong] LRCLIB for \(song.title): \(found.lines.count) lines")
-            await present(found, for: song)
+        if let found = await lyricsFinder.find(song) {
+            await present(found.lyrics, for: song)
             syncNote = nil
-        } catch {
-            print("[Undersong] LRCLIB lookup failed: \(error)")
-            syncNote = "LRCLIB doesn't have this song yet. You can paste the lyrics instead."
+        } else {
+            syncNote = "No open lyrics source has this song yet. You can paste the lyrics instead."
         }
     }
     private(set) var isLookingUp = false
@@ -367,17 +368,17 @@ final class LyricsSession {
         if note, let part = mashupPart, let title = song?.title {
             syncNote = "Mashup: song \(part.index) of \(part.count), \(title)"
         }
+        // Finish any lines this song didn't get translated before the mashup moved on.
+        Task { await translateAll() }
     }
 
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
-        do {
-            let lyrics = try await lrclib.lyrics(for: identity)
-            print("[Undersong] LRCLIB for \(identity.title): \(lyrics.lines.count) lines")
-            return lyrics
-        } catch {
-            print("[Undersong] LRCLIB lookup failed for \(identity.title): \(error)")
+        guard let found = await lyricsFinder.find(identity) else {
+            print("[Undersong] no lyrics found for \(identity.title)")
             return nil
         }
+        print("[Undersong] lyrics for \(identity.title) from \(found.sourceName): \(found.lyrics.lines.count) lines")
+        return found.lyrics
     }
 
     /// Applies the free-tier rule before showing anything.
@@ -470,9 +471,19 @@ final class LyricsSession {
         Task { await translate(lines: [line.id]) }
     }
 
+    /// Translates what's being sung now first (the next dozen lines), then the rest, so a
+    /// new song, or the next part of a mashup, has English on screen within seconds.
     private func translateAll() async {
-        guard let lyrics else { return }
-        await translate(lines: Array(lyrics.lines.indices))
+        guard let lyrics, let key = song?.stableKey else { return }
+        let all = Array(lyrics.lines.indices).filter { !lyrics.lines[$0].text.isEmpty && lyrics.lines[$0].translation == nil }
+        guard !all.isEmpty else { return }
+        let here = medley.activeKey == key ? (medley.position(atClock: SessionClock.now)?.lineIndex ?? 0) : 0
+        let soon = all.filter { $0 >= max(0, here - 1) && $0 < here + 12 }
+        let later = all.filter { !soon.contains($0) }
+        if !soon.isEmpty { await translate(lines: soon) }
+        // The listener may have moved on to another song of the mashup meanwhile;
+        // translate() writes to the right song either way.
+        if !later.isEmpty, song?.stableKey == key { await translate(lines: later) }
     }
 
     private func translate(lines indices: [Int]) async {
