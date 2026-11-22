@@ -1,0 +1,99 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Fetches community lyrics from LRCLIB (https://lrclib.net) directly on the user's device.
+///
+/// Per the free lyrics strategy this is **opt-in** ("Use community lyrics" in Settings),
+/// and Undersong's servers never store or serve the text. LRCLIB needs no API key; it asks
+/// clients to send an identifying User-Agent.
+public struct LRCLIBClient: Sendable {
+    public struct Record: Decodable, Sendable {
+        public var id: Int
+        public var trackName: String?
+        public var artistName: String?
+        public var albumName: String?
+        public var duration: Double?
+        public var instrumental: Bool?
+        public var plainLyrics: String?
+        public var syncedLyrics: String?
+    }
+
+    public enum Failure: Error, Equatable {
+        case notFound
+        case instrumental
+        case http(Int)
+    }
+
+    public var baseURL = URL(string: "https://lrclib.net/api")!
+    public var userAgent = "Undersong/0.1 (https://undersong.app)"
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    /// Best match for a song: exact signature lookup first, then a search ranked by
+    /// how close the duration is (so the radio edit and the album version don't mix).
+    public func lyrics(for song: SongIdentity) async throws -> Lyrics {
+        if let duration = song.duration, let record = try? await get(song, duration: duration) {
+            return try Self.lyrics(from: record)
+        }
+        let results = try await search(song)
+        guard let best = Self.bestMatch(results, for: song) else { throw Failure.notFound }
+        return try Self.lyrics(from: best)
+    }
+
+    func get(_ song: SongIdentity, duration: TimeInterval) async throws -> Record {
+        var c = URLComponents(url: baseURL.appendingPathComponent("get"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [
+            .init(name: "track_name", value: song.title),
+            .init(name: "artist_name", value: song.artist),
+            .init(name: "duration", value: String(Int(duration.rounded()))),
+        ]
+        if let album = song.album { c.queryItems?.append(.init(name: "album_name", value: album)) }
+        return try await fetch(c.url!)
+    }
+
+    func search(_ song: SongIdentity) async throws -> [Record] {
+        var c = URLComponents(url: baseURL.appendingPathComponent("search"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [.init(name: "track_name", value: song.title), .init(name: "artist_name", value: song.artist)]
+        return try await fetch(c.url!)
+    }
+
+    private func fetch<T: Decodable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 8
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 404 { throw Failure.notFound }
+        guard (200..<300).contains(status) else { throw Failure.http(status) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func lyrics(from record: Record) throws -> Lyrics {
+        if record.instrumental == true { throw Failure.instrumental }
+        if let synced = record.syncedLyrics, !synced.isEmpty { return LRCParser.parse(synced, source: .community) }
+        if let plain = record.plainLyrics, !plain.isEmpty { return LRCParser.plain(plain, source: .community) }
+        throw Failure.notFound
+    }
+
+    /// Prefers synced lyrics, matching artist, and the closest duration (within 10 s).
+    static func bestMatch(_ records: [Record], for song: SongIdentity) -> Record? {
+        let artist = TextNormalizer.normalize(song.artist)
+        func score(_ r: Record) -> Double {
+            var s = 0.0
+            if r.syncedLyrics?.isEmpty == false { s += 2 }
+            if let a = r.artistName, TextNormalizer.similarity(TextNormalizer.normalize(a), artist) > 0.7 { s += 2 }
+            if let d = song.duration, let rd = r.duration {
+                let diff = abs(d - rd)
+                if diff > 10 { s -= 3 } else { s += 1 - diff / 10 }
+            }
+            if r.instrumental == true { s -= 5 }
+            return s
+        }
+        return records.max { score($0) < score($1) }.flatMap { score($0) > 0 ? $0 : nil }
+    }
+}

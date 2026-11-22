@@ -1,0 +1,38 @@
+#undersong-root { all: initial; }
+#undersong-root .us-card {
+  --us-alpha: 0.88;
+  position: fixed; right: 24px; bottom: 96px; z-index: 2147483646;
+  width: 380px; min-width: 220px; max-width: 90vw; resize: horizontal; overflow: hidden;
+  font: 15px/1.4 -apple-system, "SF Pro Rounded", system-ui, sans-serif;
+  color: #f8f2eb;
+  background: linear-gradient(160deg, rgba(36, 31, 82, var(--us-alpha)), rgba(61, 41, 102, var(--us-alpha)));
+  -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 24px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  user-select: none; touch-action: none;
+}
+#undersong-root .us-bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px 16px; cursor: grab; }
+#undersong-root .us-logo { background: linear-gradient(90deg, #ffa83d, #f25c85); -webkit-background-clip: text; color: transparent; font-weight: 800; }
+#undersong-root .us-title { flex: 1; font-size: 12px; font-weight: 600; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#undersong-root .us-badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,0.1); opacity: 0.75; }
+#undersong-root .us-badge:empty { display: none; }
+#undersong-root .us-btn { all: unset; cursor: pointer; width: 22px; text-align: center; font-size: 16px; opacity: 0.6; }
+#undersong-root .us-btn:hover { opacity: 1; }
+#undersong-root .us-body { padding: 4px 18px 10px; text-align: center; }
+#undersong-root .us-line { margin: 4px 0; }
+#undersong-root .us-original { font-size: 22px; font-weight: 650; line-height: 1.5; }
+#undersong-root .us-original:lang(ur), #undersong-root .us-original[dir="rtl"] { font-family: "Noto Nastaliq Urdu", "Geeza Pro", serif; line-height: 1.9; }
+#undersong-root .us-translit { font-size: 15px; font-weight: 600; background: linear-gradient(90deg, #ffa83d, #f25c85); -webkit-background-clip: text; color: transparent; }
+#undersong-root .us-translation { font-size: 16px; opacity: 0.9; }
+#undersong-root .us-next { font-size: 13px; opacity: 0.45; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#undersong-root .us-status { font-size: 12px; opacity: 0.7; margin-top: 6px; }
+#undersong-root .us-status:empty, #undersong-root .us-line:empty, #undersong-root .us-next:empty { display: none; }
+#undersong-root .us-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 12px 12px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 12px; }
+#undersong-root .us-controls label { display: flex; align-items: center; gap: 4px; opacity: 0.8; }
+#undersong-root .us-opacity { width: 80px; accent-color: #ffa83d; }
+#undersong-root .us-chip { all: unset; cursor: pointer; padding: 3px 9px; border-radius: 99px; background: rgba(255,255,255,0.08); font-size: 11px; font-weight: 600; opacity: 0.6; }
+#undersong-root .us-chip.on { background: linear-gradient(90deg, #ffa83d, #f25c85); color: #121029; opacity: 1; }
+#undersong-root .us-card.collapsed .us-controls, #undersong-root .us-card.collapsed .us-next,
+#undersong-root .us-card.collapsed .us-translit, #undersong-root .us-card.collapsed .us-status { display: none; }
+#undersong-root .us-card.collapsed .us-original { font-size: 16px; }
+@media (max-width: 600px) { #undersong-root .us-card { right: 12px; left: 12px; width: auto !important; bottom: 80px; } }

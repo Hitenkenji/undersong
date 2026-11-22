@@ -1,0 +1,167 @@
+import AVFoundation
+import AVKit
+import Observation
+import SwiftUI
+import UIKit
+import UndersongCore
+
+/// The floating lyrics window on iPhone.
+///
+/// iOS doesn't let apps draw over other apps, but it does allow Picture in Picture. We
+/// render the lyrics card into video frames and feed them to an
+/// `AVSampleBufferDisplayLayer`, so the card floats over Safari, Instagram, YouTube and
+/// everything else, and the user can drag, resize and park it like any PiP video.
+/// Apple controls the window's size and chrome, and it can't be see-through, so the card
+/// offers Glass, Night and Daylight looks instead of a transparency slider.
+@MainActor
+@Observable
+final class LyricsPiPController: NSObject {
+    private(set) var isActive = false
+    private(set) var isPossible = false
+
+    let displayLayer = AVSampleBufferDisplayLayer()
+    private var controller: AVPictureInPictureController?
+    private var possibleObservation: NSKeyValueObservation?
+    private var lastFrameKey: String?
+    private var lastRender: TimeInterval = 0
+    /// Frame size in points; PiP keeps this aspect ratio.
+    let frameSize = CGSize(width: 360, height: 200)
+
+    override init() {
+        super.init()
+        displayLayer.videoGravity = .resizeAspect
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: displayLayer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.delegate = self
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.requiresLinearPlayback = true
+        self.controller = controller
+        possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
+            Task { @MainActor in self?.isPossible = c.isPictureInPicturePossible }
+        }
+    }
+
+    /// Must be called from a user tap while the app is in the foreground.
+    func start() {
+        guard let controller else { return }
+        if controller.isPictureInPictureActive { controller.stopPictureInPicture() } else { controller.startPictureInPicture() }
+    }
+
+    func stop() {
+        controller?.stopPictureInPicture()
+    }
+
+    /// Renders a new frame when the visible content changed (line, word or style).
+    /// Called from the session's 10 Hz loop; cheap when nothing changed.
+    func render(session: LyricsSession, settings: UserSettings) {
+        let now = SessionClock.now
+        let key = "\(session.position?.lineIndex ?? -1)-\(session.position?.wordIndex ?? -1)-\(session.currentLine?.translation ?? "")-\(settings.cardStyle.rawValue)-\(session.phase)"
+        // Repaint at least every second so the layer never starves (PiP shows a spinner).
+        guard key != lastFrameKey || now - lastRender > 1 else { return }
+        lastFrameKey = key
+        lastRender = now
+
+        let card = PiPCardView(title: session.song?.title ?? "Undersong",
+                               current: session.currentLine,
+                               next: session.nextLine,
+                               position: session.position,
+                               script: session.script,
+                               phase: session.phase,
+                               settings: settings)
+            .frame(width: frameSize.width, height: frameSize.height)
+
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        guard let image = renderer.cgImage, let buffer = Self.sampleBuffer(from: image) else { return }
+        if displayLayer.sampleBufferRenderer.status == .failed { displayLayer.sampleBufferRenderer.flush() }
+        displayLayer.sampleBufferRenderer.enqueue(buffer)
+    }
+
+    private static func sampleBuffer(from image: CGImage) -> CMSampleBuffer? {
+        let width = image.width, height = image.height
+        var pixelBuffer: CVPixelBuffer?
+        let attrs = [kCVPixelBufferCGImageCompatibilityKey: true,
+                     kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+                     kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs, &pixelBuffer) == kCVReturnSuccess,
+              let pixelBuffer else { return nil }
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(pixelBuffer),
+                                      width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescriptionOut: &format)
+        guard let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid,
+                                        presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer,
+                                                 formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
+        if let sample, let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        return sample
+    }
+}
+
+extension LyricsPiPController: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in self.isActive = true }
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in self.isActive = false }
+    }
+}
+
+extension LyricsPiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}
+
+    /// A live, unbounded stream: PiP hides the scrubber.
+    nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    }
+
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
+
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
+
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {}
+}
+
+/// Hosts the display layer in the app's UI. PiP can only start from a layer that's on screen,
+/// so this doubles as the inline preview of the floating card.
+struct PiPLayerView: UIViewRepresentable {
+    let controller: LyricsPiPController
+
+    func makeUIView(context: Context) -> LayerHostView {
+        let view = LayerHostView()
+        view.hostedLayer = controller.displayLayer
+        return view
+    }
+
+    func updateUIView(_ uiView: LayerHostView, context: Context) {}
+
+    final class LayerHostView: UIView {
+        var hostedLayer: CALayer? {
+            didSet {
+                oldValue?.removeFromSuperlayer()
+                if let hostedLayer { layer.addSublayer(hostedLayer) }
+            }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            hostedLayer?.frame = bounds
+        }
+    }
+}

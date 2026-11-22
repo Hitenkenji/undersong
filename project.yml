@@ -1,0 +1,107 @@
+# Generate the Xcode project on a Mac with:  brew install xcodegen && xcodegen
+name: Undersong
+options:
+  bundleIdPrefix: com.undersong
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""            # set your Apple team ID here or in Xcode > Signing
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
+packages:
+  UndersongCore:
+    path: Packages/UndersongCore
+targets:
+  Undersong:
+    type: application
+    platform: iOS
+    sources:
+      - Undersong
+      - Shared
+    dependencies:
+      - package: UndersongCore
+      - target: UndersongWidgets
+      - target: UndersongSafari
+      - sdk: ShazamKit.framework
+    entitlements:
+      path: Undersong/Resources/Undersong.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: Undersong/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Undersong
+        LSApplicationCategoryType: public.app-category.music
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: "Undersong listens to the music playing around you to find the song and keep its lyrics in time. Audio is processed on your iPhone and never stored."
+        NSSpeechRecognitionUsageDescription: "Undersong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
+        NSAppleMusicUsageDescription: "Undersong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
+        UndersongAPIBase: $(UNDERSONG_API_BASE)
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme:
+      storeKitConfiguration: Undersong/Resources/Products.storekit
+
+  UndersongWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongWidgets
+      - Shared
+    dependencies:
+      - package: UndersongCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    entitlements:
+      path: UndersongWidgets/UndersongWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Undersong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.widgets
+
+  UndersongSafari:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UndersongSafari
+        excludes: [Resources/**]
+      - path: UndersongSafari/Resources
+        type: folder
+        buildPhase: resources
+      - path: Shared/SharedStore.swift
+    dependencies:
+      - package: UndersongCore
+    entitlements:
+      path: UndersongSafari/UndersongSafari.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongSafari/Info.plist
+      properties:
+        CFBundleDisplayName: Undersong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.safari

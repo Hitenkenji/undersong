@@ -1,0 +1,43 @@
+import Foundation
+import Observation
+import UndersongCore
+
+/// User preferences, persisted to the shared App Group so the Safari extension and
+/// widgets see the same choices.
+@Observable
+final class UserSettings {
+    private let store = SharedStore.defaults
+
+    var hasOnboarded: Bool { didSet { store.set(hasOnboarded, forKey: "hasOnboarded") } }
+    /// Languages the user mostly listens to, in priority order (first is tried first by speech).
+    var listeningLanguages: [SongLanguage] { didSet { store.set(listeningLanguages.map(\.rawValue), forKey: "listeningLanguages") } }
+    var targetLanguage: SongLanguage { didSet { store.set(targetLanguage.rawValue, forKey: SharedStore.Key.targetLanguage) } }
+    var romanizationStyle: RomanizationStyle { didSet { store.set(romanizationStyle.rawValue, forKey: SharedStore.Key.romanizationStyle) } }
+    var showOriginal: Bool { didSet { store.set(showOriginal, forKey: "showOriginal") } }
+    var showTranslation: Bool { didSet { store.set(showTranslation, forKey: "showTranslation") } }
+    var showKaraoke: Bool { didSet { store.set(showKaraoke, forKey: "showKaraoke") } }
+    /// Opt-in per the free lyrics strategy: fetch synced lyrics from LRCLIB on this device.
+    var useCommunityLyrics: Bool { didSet { store.set(useCommunityLyrics, forKey: SharedStore.Key.communityLyrics) } }
+    var cardStyle: CardStyle { didSet { store.set(cardStyle.rawValue, forKey: "cardStyle") } }
+    var textScale: Double { didSet { store.set(textScale, forKey: "textScale") } }
+    var slowMode: Bool { didSet { store.set(slowMode, forKey: "slowMode") } }
+    var liveActivityEnabled: Bool { didSet { store.set(liveActivityEnabled, forKey: "liveActivityEnabled") } }
+
+    init() {
+        let d = SharedStore.defaults
+        hasOnboarded = d.bool(forKey: "hasOnboarded")
+        let saved = (d.stringArray(forKey: "listeningLanguages") ?? []).compactMap(SongLanguage.init(rawValue:))
+        listeningLanguages = saved.isEmpty ? [.urdu, .hindi] : saved
+        targetLanguage = d.string(forKey: SharedStore.Key.targetLanguage).flatMap(SongLanguage.init(rawValue:))
+            ?? SongLanguage(rawValue: Locale.current.language.languageCode?.identifier ?? "en") ?? .english
+        romanizationStyle = d.string(forKey: SharedStore.Key.romanizationStyle).flatMap(RomanizationStyle.init(rawValue:)) ?? .casual
+        showOriginal = d.object(forKey: "showOriginal") as? Bool ?? true
+        showTranslation = d.object(forKey: "showTranslation") as? Bool ?? true
+        showKaraoke = d.object(forKey: "showKaraoke") as? Bool ?? true
+        useCommunityLyrics = d.bool(forKey: SharedStore.Key.communityLyrics)
+        cardStyle = d.string(forKey: "cardStyle").flatMap(CardStyle.init(rawValue:)) ?? .glass
+        textScale = d.object(forKey: "textScale") as? Double ?? 1
+        slowMode = d.bool(forKey: "slowMode")
+        liveActivityEnabled = d.object(forKey: "liveActivityEnabled") as? Bool ?? true
+    }
+}

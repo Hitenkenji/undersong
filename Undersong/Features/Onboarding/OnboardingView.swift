@@ -1,0 +1,187 @@
+import SwiftUI
+import UndersongCore
+
+/// Four screens: languages, a live demo, microphone permission, then the trial offer.
+struct OnboardingView: View {
+    @Environment(UserSettings.self) private var settings
+    @State private var page = 0
+    @State private var showPaywall = false
+
+    var body: some View {
+        ZStack {
+            GlowBackground()
+            TabView(selection: $page) {
+                welcome.tag(0)
+                LanguagesStep(onNext: { page = 2 }).tag(1)
+                DemoStep(onNext: { page = 3 }).tag(2)
+                MicrophoneStep(onNext: { showPaywall = true }).tag(3)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .animation(.easeInOut, value: page)
+        }
+        .sheet(isPresented: $showPaywall, onDismiss: { settings.hasOnboarded = true }) {
+            PaywallView(reason: .onboarding)
+        }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            Image(systemName: "waveform.circle.fill")
+                .font(.system(size: 96))
+                .foregroundStyle(Theme.accent)
+                .shadow(color: Theme.rose.opacity(0.6), radius: 30)
+            Text("Undersong").font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(Theme.ink)
+            Text("Understand every word you sing.")
+                .font(.title3).foregroundStyle(Theme.softInk)
+            Text("Translations and karaoke for songs in Urdu, Hindi, Spanish, Arabic, Farsi and more, floating over the apps you already use.")
+                .font(.body).foregroundStyle(Theme.softInk).multilineTextAlignment(.center).padding(.horizontal, 32)
+            Spacer()
+            Button("Get started") { page = 1 }.buttonStyle(PrimaryButtonStyle()).padding(.horizontal, 32)
+            Spacer().frame(height: 60)
+        }
+    }
+}
+
+private struct LanguagesStep: View {
+    @Environment(UserSettings.self) private var settings
+    let onNext: () -> Void
+
+    var body: some View {
+        @Bindable var settings = settings
+        VStack(alignment: .leading, spacing: 20) {
+            Spacer().frame(height: 40)
+            Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
+            Text("Pick the languages of your music. Undersong listens for these first.")
+                .foregroundStyle(Theme.softInk)
+            FlowChips(all: SongLanguage.allCases.filter { $0 != settings.targetLanguage },
+                      selected: settings.listeningLanguages) { lang in
+                if let i = settings.listeningLanguages.firstIndex(of: lang) {
+                    settings.listeningLanguages.remove(at: i)
+                } else {
+                    settings.listeningLanguages.append(lang)
+                }
+            }
+            Text("Translate into").font(.headline).foregroundStyle(Theme.ink).padding(.top, 8)
+            Picker("Translate into", selection: $settings.targetLanguage) {
+                ForEach(SongLanguage.allCases) { Text("\($0.displayName) · \($0.nativeName)").tag($0) }
+            }
+            .pickerStyle(.menu)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            Spacer()
+            Button("Continue", action: onNext).buttonStyle(PrimaryButtonStyle())
+                .disabled(settings.listeningLanguages.isEmpty)
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
+    }
+}
+
+struct FlowChips: View {
+    let all: [SongLanguage]
+    let selected: [SongLanguage]
+    let toggle: (SongLanguage) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+            ForEach(all) { lang in
+                let on = selected.contains(lang)
+                Button { toggle(lang) } label: {
+                    VStack(spacing: 2) {
+                        Text(lang.nativeName).font(.headline)
+                        Text(lang.displayName).font(.caption)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .foregroundStyle(on ? Theme.midnight : Theme.ink)
+                    .background {
+                        if on { Capsule().fill(Theme.accent) } else { Capsule().fill(.ultraThinMaterial) }
+                    }
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: on)
+            }
+        }
+    }
+}
+
+/// A short original demo verse (written for Undersong, so it's free to bundle) that
+/// plays through the card to show what the app does before asking for anything.
+private struct DemoStep: View {
+    let onNext: () -> Void
+    @State private var index = 0
+    private let demo: [(String, String, String)] = [
+        ("چاندنی رات میں تیری یاد آئی", "chaandni raat mein teri yaad aayi", "In the moonlit night, I thought of you"),
+        ("دل نے کہا اب لوٹ آ", "dil ne kaha ab laut aa", "My heart said: come back now"),
+        ("ہوا میں تیری خوشبو ہے", "hawa mein teri khushboo hai", "Your fragrance is in the air"),
+    ]
+    private let timer = Timer.publish(every: 2.6, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            Text("See it in action").font(.title.bold()).foregroundStyle(Theme.ink)
+            VStack(spacing: 12) {
+                let line = demo[index]
+                Text(line.0).font(Theme.lyricFont(.nastaliq, size: 28, weight: .semibold))
+                    .lineSpacing(Theme.lineSpacing(.nastaliq, size: 28))
+                    .foregroundStyle(Theme.ink)
+                Text(line.1).font(.system(.title3, design: .rounded).weight(.medium)).foregroundStyle(Theme.accent)
+                Text(line.2).font(.system(.body, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.85))
+            }
+            .id(index)
+            .transition(.push(from: .bottom))
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner))
+            Text("Original · Karaoke · Translation. Turn any layer on or off.")
+                .font(.footnote).foregroundStyle(Theme.softInk)
+            Spacer()
+            Button("Continue", action: onNext).buttonStyle(PrimaryButtonStyle())
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
+        .onReceive(timer) { _ in withAnimation(.spring(duration: 0.6)) { index = (index + 1) % demo.count } }
+    }
+}
+
+private struct MicrophoneStep: View {
+    let onNext: () -> Void
+    @State private var asked = false
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Image(systemName: "mic.circle.fill").font(.system(size: 80)).foregroundStyle(Theme.accent)
+            Text("Undersong listens to the music").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 14) {
+                point("waveform", "It hears the song through the microphone to find it and keep the words in time.")
+                point("lock.shield", "Audio is processed on your iPhone and never stored or uploaded.")
+                point("stop.circle", "It only listens while you ask it to, and stops when the music stops.")
+                point("headphones", "With headphones the mic can't hear the song. Use Apple Music or paste the lyrics instead.")
+            }
+            Spacer()
+            Button(asked ? "Continue" : "Allow microphone") {
+                if asked { onNext(); return }
+                Task {
+                    _ = await AudioListener.requestPermission()
+                    _ = await LiveTranscriber.requestPermission()
+                    _ = await NowPlayingService.requestPermission()
+                    asked = true
+                    onNext()
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func point(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
+            Text(text).foregroundStyle(Theme.softInk)
+        }
+    }
+}

@@ -1,0 +1,135 @@
+import SwiftUI
+import UndersongCore
+
+/// The in-app lyrics card: current line large, translation and karaoke under it, next
+/// line smaller. Tap a line for actions; long-press to share it as an image.
+struct LyricsCardView: View {
+    @Environment(UserSettings.self) private var settings
+    @Environment(LyricsSession.self) private var session
+    @State private var shareLine: LyricLine?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            header
+            if let line = session.currentLine {
+                VStack(spacing: 10) {
+                    if settings.showOriginal {
+                        KaraokeText(line: line, wordIndex: session.position?.wordIndex ?? -1, script: session.script,
+                                    size: 28 * settings.textScale)
+                    }
+                    if settings.showKaraoke, let t = line.transliteration, t != line.text {
+                        Text(t)
+                            .font(.system(size: 18 * settings.textScale, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.accent)
+                    }
+                    if settings.showTranslation {
+                        if let tr = line.translation {
+                            Text(tr)
+                                .font(.system(size: 19 * settings.textScale, weight: .regular, design: .rounded))
+                                .foregroundStyle(Theme.ink.opacity(0.88))
+                        } else if session.isTranslating {
+                            ProgressView().tint(Theme.saffron)
+                        }
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .contentTransition(.opacity)
+                .id(line.id)
+                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                        removal: .move(edge: .top).combined(with: .opacity)))
+                .contextMenu {
+                    Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = line }
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = [line.text, line.transliteration, line.translation].compactMap { $0 }.joined(separator: "\n")
+                    }
+                }
+                if let next = session.nextLine, !next.text.isEmpty {
+                    Text(next.text)
+                        .font(Theme.lyricFont(session.script, size: 17 * settings.textScale))
+                        .foregroundStyle(Theme.softInk.opacity(0.7))
+                        .lineLimit(1)
+                        .environment(\.layoutDirection, session.script.isRightToLeft ? .rightToLeft : .leftToRight)
+                }
+            } else {
+                placeholder
+            }
+            if let note = session.syncNote {
+                Label(note, systemImage: "scissors")
+                    .font(.caption)
+                    .foregroundStyle(Theme.softInk)
+                    .transition(.opacity)
+            }
+            if let error = session.translationError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.saffron)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .animation(.spring(duration: 0.45), value: session.position?.lineIndex)
+        .sheet(item: $shareLine) { line in ShareCardSheet(line: line, song: session.song, script: session.script) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            AsyncImage(url: session.artworkURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
+                    .overlay(Image(systemName: "music.note").foregroundStyle(Theme.ink))
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.song?.title ?? "Listening…").font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
+            }
+            Spacer()
+            if let source = session.lyrics?.source { SourceBadge(source: source) }
+        }
+    }
+
+    private var placeholder: some View {
+        VStack(spacing: 8) {
+            Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
+            if session.phase == .transcribing {
+                Text("No lyrics found, so Undersong is translating what it hears.")
+                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+            }
+        }
+        .frame(minHeight: 120)
+    }
+
+    private var placeholderText: String {
+        switch session.phase {
+        case .listening: "Listening for the song…"
+        case .loadingLyrics: "Finding the words…"
+        case .transcribing: "Waiting for the singing…"
+        default: "♪"
+        }
+    }
+}
+
+struct SourceBadge: View {
+    let source: LyricsSource
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.white.opacity(0.1), in: Capsule())
+            .foregroundStyle(Theme.softInk)
+    }
+    private var label: String {
+        switch source {
+        case .community: "Community lyrics"
+        case .captions: "Captions"
+        case .audio: "From audio"
+        case .user: "Your lyrics"
+        }
+    }
+}

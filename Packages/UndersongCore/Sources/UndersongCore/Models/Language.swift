@@ -1,0 +1,147 @@
+import Foundation
+
+/// Languages Undersong understands. `rawValue` is a BCP-47 code.
+public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable {
+    case urdu = "ur"
+    case hindi = "hi"
+    case punjabi = "pa"
+    case spanish = "es"
+    case arabic = "ar"
+    case persian = "fa"
+    case english = "en"
+    case portuguese = "pt"
+    case turkish = "tr"
+    case korean = "ko"
+    case french = "fr"
+
+    public var id: String { rawValue }
+
+    /// Launch languages from the product plan.
+    public static let launchSet: [SongLanguage] = [.urdu, .hindi, .spanish, .arabic, .persian]
+
+    public var displayName: String {
+        switch self {
+        case .urdu: "Urdu"
+        case .hindi: "Hindi"
+        case .punjabi: "Punjabi"
+        case .spanish: "Spanish"
+        case .arabic: "Arabic"
+        case .persian: "Farsi"
+        case .english: "English"
+        case .portuguese: "Portuguese"
+        case .turkish: "Turkish"
+        case .korean: "Korean"
+        case .french: "French"
+        }
+    }
+
+    /// Name in the language itself, for pickers.
+    public var nativeName: String {
+        switch self {
+        case .urdu: "اردو"
+        case .hindi: "हिन्दी"
+        case .punjabi: "ਪੰਜਾਬੀ"
+        case .spanish: "Español"
+        case .arabic: "العربية"
+        case .persian: "فارسی"
+        case .english: "English"
+        case .portuguese: "Português"
+        case .turkish: "Türkçe"
+        case .korean: "한국어"
+        case .french: "Français"
+        }
+    }
+
+    /// The script lyrics in this language are normally written in.
+    public var script: Script {
+        switch self {
+        case .urdu: .nastaliq
+        case .arabic: .arabic
+        case .persian: .persian
+        case .hindi: .devanagari
+        case .punjabi: .gurmukhi
+        case .korean: .hangul
+        case .spanish, .english, .portuguese, .turkish, .french: .latin
+        }
+    }
+
+    /// Locale identifier used for on-device speech recognition.
+    public var speechLocaleIdentifier: String {
+        switch self {
+        case .urdu: "ur-PK"
+        case .hindi: "hi-IN"
+        case .punjabi: "pa-IN"
+        case .spanish: "es-ES"
+        case .arabic: "ar-SA"
+        case .persian: "fa-IR"
+        case .english: "en-US"
+        case .portuguese: "pt-BR"
+        case .turkish: "tr-TR"
+        case .korean: "ko-KR"
+        case .french: "fr-FR"
+        }
+    }
+}
+
+/// Writing systems, with the layout facts the lyrics card needs.
+public enum Script: String, Codable, CaseIterable, Sendable {
+    case latin, devanagari, gurmukhi, arabic, persian, nastaliq, hangul
+
+    public var isRightToLeft: Bool {
+        switch self {
+        case .arabic, .persian, .nastaliq: true
+        default: false
+        }
+    }
+
+    /// Nastaliq stacks diagonally and needs far more line height than Latin.
+    public var lineHeightMultiplier: Double {
+        switch self {
+        case .nastaliq: 1.9
+        case .arabic, .persian: 1.45
+        case .devanagari, .gurmukhi: 1.35
+        default: 1.2
+        }
+    }
+
+    /// Preferred font. Nastaliq, Kohinoor, Geeza Pro and Mukta Mahee ship with iOS;
+    /// Vazirmatn is bundled for Farsi. `Font.custom` falls back to the system font.
+    public var preferredFontName: String? {
+        switch self {
+        case .nastaliq: "NotoNastaliqUrdu"
+        case .arabic: "GeezaPro"
+        case .persian: "Vazirmatn-Regular"
+        case .devanagari: "KohinoorDevanagari-Regular"
+        case .gurmukhi: "MuktaMahee-Regular"
+        case .hangul, .latin: nil
+        }
+    }
+
+    /// Detects the dominant script of a string by counting letters per Unicode block.
+    public static func detect(in text: String) -> Script {
+        var counts: [Script: Int] = [:]
+        var sawPersianLetter = false
+        var sawUrduLetter = false
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            switch v {
+            case 0x0900...0x097F: counts[.devanagari, default: 0] += 1
+            case 0x0A00...0x0A7F: counts[.gurmukhi, default: 0] += 1
+            case 0xAC00...0xD7AF, 0x1100...0x11FF: counts[.hangul, default: 0] += 1
+            case 0x0600...0x06FF, 0x0750...0x077F, 0xFB50...0xFDFF, 0xFE70...0xFEFF:
+                counts[.arabic, default: 0] += 1
+                // ٹ ڈ ڑ ں ے ہ ھ are Urdu-only; پ چ ژ گ ک ی are shared by Urdu and Farsi.
+                if [0x0679, 0x0688, 0x0691, 0x06BA, 0x06D2, 0x06C1, 0x06BE].contains(v) { sawUrduLetter = true }
+                if [0x067E, 0x0686, 0x0698, 0x06AF, 0x06A9, 0x06CC].contains(v) { sawPersianLetter = true }
+            case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F: counts[.latin, default: 0] += 1
+            default: break
+            }
+        }
+        guard let top = counts.max(by: { $0.value < $1.value })?.key else { return .latin }
+        if top == .arabic {
+            if sawUrduLetter { return .nastaliq }
+            if sawPersianLetter { return .persian }
+        }
+        return top
+    }
+}

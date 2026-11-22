@@ -1,0 +1,112 @@
+import AVFoundation
+import Speech
+import UndersongCore
+
+/// On-device speech recognition of the singing, in the song's language.
+///
+/// Used two ways: as the "referee" that keeps published lyrics aligned with what is
+/// actually sung, and as the lyrics source itself when no lyrics or captions exist.
+/// Recognition requests are recycled every 50 s because iOS caps a request at about a minute.
+final class LiveTranscriber {
+    /// Rolling window of recently heard words, stamped on the session clock.
+    private(set) var recentWords: [HeardWord] = []
+    /// Finished phrases, for building lyrics when none exist ("from audio" lines).
+    var onPhrase: (@Sendable (String, TimeInterval) -> Void)?
+
+    private var recognizer: SFSpeechRecognizer?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var requestStartedAt: TimeInterval = 0
+    private var lastCommittedSegment = 0
+    private let lock = NSLock()
+    private(set) var language: SongLanguage?
+
+    static func requestPermission() async -> Bool {
+        await withCheckedContinuation { cont in
+            SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0 == .authorized) }
+        }
+    }
+
+    static func isSupported(_ language: SongLanguage) -> Bool {
+        SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleIdentifier))?.isAvailable ?? false
+    }
+
+    func start(language: SongLanguage) {
+        stop()
+        self.language = language
+        recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleIdentifier))
+        beginRequest()
+    }
+
+    func stop() {
+        task?.cancel()
+        request?.endAudio()
+        task = nil
+        request = nil
+        lock.withLock { recentWords.removeAll() }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        request?.append(buffer)
+        if SessionClock.now - requestStartedAt > 50 { beginRequest() }
+    }
+
+    /// Heard words from the last `seconds`.
+    func window(seconds: TimeInterval = 10) -> [HeardWord] {
+        let cutoff = SessionClock.now - seconds
+        return lock.withLock { recentWords.filter { $0.time >= cutoff } }
+    }
+
+    private func beginRequest() {
+        task?.finish()
+        request?.endAudio()
+        guard let recognizer, recognizer.isAvailable else { return }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        if recognizer.supportsOnDeviceRecognition {
+            // Keeps audio on the phone, as promised in onboarding.
+            request.requiresOnDeviceRecognition = true
+        }
+        self.request = request
+        requestStartedAt = SessionClock.now
+        lastCommittedSegment = 0
+        let startedAt = requestStartedAt
+
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self, let result else { return }
+            let segments = result.bestTranscription.segments
+            let words = segments.map { HeardWord(text: $0.substring, time: startedAt + $0.timestamp) }
+            self.lock.withLock {
+                self.recentWords.removeAll { $0.time >= startedAt }
+                self.recentWords.append(contentsOf: words)
+                let cutoff = SessionClock.now - 30
+                self.recentWords.removeAll { $0.time < cutoff }
+            }
+            // Commit a phrase whenever the singer pauses for ~0.8 s.
+            self.commitPhrases(segments, startedAt: startedAt, final: result.isFinal)
+            if error != nil || result.isFinal { return }
+        }
+    }
+
+    private func commitPhrases(_ segments: [SFTranscriptionSegment], startedAt: TimeInterval, final: Bool) {
+        guard lastCommittedSegment < segments.count else { return }
+        var phraseStart = lastCommittedSegment
+        for i in lastCommittedSegment..<segments.count {
+            let isLast = i == segments.count - 1
+            let gapAfter = isLast ? 0 : segments[i + 1].timestamp - (segments[i].timestamp + segments[i].duration)
+            if gapAfter > 0.8 || (isLast && final) || i - phraseStart >= 9 {
+                let text = segments[phraseStart...i].map(\.substring).joined(separator: " ")
+                onPhrase?(text, startedAt + segments[phraseStart].timestamp)
+                phraseStart = i + 1
+                lastCommittedSegment = i + 1
+            }
+        }
+    }
+}
+
+/// Monotonic clock shared by every part of a listening session.
+enum SessionClock {
+    static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+}
