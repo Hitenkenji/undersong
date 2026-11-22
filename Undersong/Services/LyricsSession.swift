@@ -44,6 +44,8 @@ final class LyricsSession {
     private(set) var hearsPhoneSound = false
     /// The pause to show: none while the phone's own sound keeps Undersong listening.
     var shownPause: MicPause? { hearsPhoneSound ? nil : micPause }
+    /// How old the sound we hear is, from whichever source is in use.
+    private var soundLatency: TimeInterval { hearsPhoneSound ? appAudio.latency : audio.inputLatency }
     /// Whether anything is being heard: the mic, or the phone's own sound.
     private var hearing: Bool { micPause == nil || hearsPhoneSound }
     var showPaywall = false
@@ -510,9 +512,9 @@ final class LyricsSession {
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
         let key = identity.stableKey
         let now = SessionClock.now
-        // Where the song is *now*: it kept playing since the match, and the sound took the
-        // mic's input latency to reach us.
-        let songTime = rawSongTime + (now - clock)
+        // Where the song is *now*: it kept playing since the match, and the sound took a
+        // moment to reach us (the mic's input latency, or screen reading's delivery).
+        let songTime = rawSongTime + (now - clock) + (viaMic ? soundLatency : 0)
         print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
         // Shazam sometimes knows the mashup video itself ("90s Love Mashup"). That has no
@@ -991,9 +993,12 @@ final class LyricsSession {
         // wrong song early.
         let shown = shownSince.map { now - $0 } ?? .infinity
         let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
-        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck
+        // A song found from its title has no position until its words are heard.
+        let unplaced = phase == .following && medley.activeTracker?.status == .searching
+        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
+        singing.latency = soundLatency
         let language = songLanguage ?? settings.listeningLanguages.first
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
     }

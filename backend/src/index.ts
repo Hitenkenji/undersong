@@ -404,7 +404,21 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe" };
     if (/^[a-z]{2}$/.test(language)) input.language = language;
     const out = (await env.AI.run(WHISPER_MODEL as any, input as any)) as any;
-    return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null });
+    // When each word (or at least each phrase) was sung, in seconds into the clip: the app
+    // lines the lyrics up with these, so they matter for sync.
+    const words: { w: string; s: number; e: number }[] = [];
+    const segments: { t: string; s: number; e: number }[] = [];
+    for (const seg of Array.isArray(out?.segments) ? out.segments : []) {
+      if (typeof seg?.start === "number" && typeof seg?.text === "string" && seg.text.trim()) {
+        segments.push({ t: seg.text.trim(), s: seg.start, e: typeof seg.end === "number" ? seg.end : seg.start });
+      }
+      for (const w of Array.isArray(seg?.words) ? seg.words : []) {
+        if (typeof w?.word === "string" && w.word.trim() && typeof w.start === "number") {
+          words.push({ w: w.word.trim(), s: w.start, e: typeof w.end === "number" ? w.end : w.start });
+        }
+      }
+    }
+    return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null, words, segments });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);

@@ -19,6 +19,10 @@ final class AppAudioFeed: @unchecked Sendable {
 
     /// True while the phone is playing something audible through screen reading.
     var isFlowing: Bool { lock.withLock { flowing } }
+    /// How old the sound is when it reaches recognition: ReplayKit's delivery plus the wait
+    /// for the next read.
+    var latency: TimeInterval { lock.withLock { delay } }
+    private var delay: TimeInterval = 0.25
 
     func start() {
         lock.withLock {
@@ -50,6 +54,9 @@ final class AppAudioFeed: @unchecked Sendable {
             return
         }
         if restarted { sampleTime = 0 }
+        // The newest sample was written `age` ago; ReplayKit takes about 0.15 s to deliver it.
+        let estimate = 0.15 + age
+        lock.withLock { delay = delay * 0.8 + estimate * 0.2 }
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return }
         var level: Float = 0
         var start = 0

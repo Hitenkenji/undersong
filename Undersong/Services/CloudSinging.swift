@@ -14,6 +14,8 @@ final class CloudSinging: @unchecked Sendable {
     /// Set by the session: true while a song needs naming and the listener allowed it.
     var isWanted = false
     var language: String?
+    /// How long the sound took to reach us (mic or the phone's own sound), set by the session.
+    var latency: TimeInterval = 0
 
     static let sampleRate = 16_000.0
     private let clipSeconds = 8.0
@@ -80,7 +82,7 @@ final class CloudSinging: @unchecked Sendable {
         for sample in clip { let x = Double(sample); sum += x * x }
         let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
-        let start = end - Double(clip.count) / Self.sampleRate
+        let start = end - latency - Double(clip.count) / Self.sampleRate
         Task { [weak self] in
             defer { self?.lock.withLock { self?.inFlight = false } }
             guard let (data, response) = try? await URLSession.shared.data(for: request) else {
@@ -95,9 +97,30 @@ final class CloudSinging: @unchecked Sendable {
             self?.lock.withLock { self?.failures = 0 }
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["language"] as? String ?? "?")): \(text.prefix(80))")
-            let words = OnDeviceSpeechWords.spread(text, from: start, to: end)
+            let words = Self.words(in: body, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
             if !words.isEmpty { self?.onWords?(words) }
         }
+    }
+
+    /// The heard words with their times: Whisper's own word times when it gave them, else
+    /// its phrase times, else spread evenly over the clip.
+    static func words(in body: [String: Any], text: String, clipStart: TimeInterval, clipEnd: TimeInterval) -> [HeardWord] {
+        if let timed = body["words"] as? [[String: Any]], !timed.isEmpty {
+            let words = timed.compactMap { w -> HeardWord? in
+                guard let text = w["w"] as? String, let s = (w["s"] as? NSNumber)?.doubleValue else { return nil }
+                return HeardWord(text: text, time: clipStart + s)
+            }
+            if !words.isEmpty { return words }
+        }
+        if let segments = body["segments"] as? [[String: Any]], !segments.isEmpty {
+            let words = segments.flatMap { seg -> [HeardWord] in
+                guard let t = seg["t"] as? String, let s = (seg["s"] as? NSNumber)?.doubleValue else { return [] }
+                let e = (seg["e"] as? NSNumber)?.doubleValue ?? s
+                return OnDeviceSpeechWords.spread(t, from: clipStart + s, to: clipStart + max(s, e))
+            }
+            if !words.isEmpty { return words }
+        }
+        return OnDeviceSpeechWords.spread(text, from: clipStart, to: clipEnd)
     }
 
     private func noteFailure(_ why: String) {
