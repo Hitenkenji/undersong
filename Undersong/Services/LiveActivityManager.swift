@@ -21,7 +21,7 @@ final class LiveActivityManager {
 
     func update(line: LyricLine, script: Script, listening: Bool) {
         guard let activity else { return }
-        let state = LyricsActivityAttributes.ContentState(line: line.text.isEmpty ? "♪" : line.text,
+        let state = LyricsActivityAttributes.ContentState(line: line.text.isEmpty ? "♪ \(MusicBreakView.label)" : line.text,
                                                           translation: line.translation,
                                                           transliteration: line.transliteration,
                                                           isRightToLeft: script.isRightToLeft,

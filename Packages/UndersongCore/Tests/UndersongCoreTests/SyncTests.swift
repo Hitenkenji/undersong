@@ -54,4 +54,14 @@ final class SyncTests: XCTestCase {
         XCTAssertGreaterThan(big, 10)
         XCTAssertEqual(t2.lyricTime(atClock: 11) ?? 0, 50, accuracy: 0.001)
     }
+
+    func testHoldKeepsThePausedSpot() {
+        let lyrics = Lyrics(lines: [LyricLine(id: 0, start: 10, text: "one", source: .community),
+                                    LyricLine(id: 1, start: 20, text: "two", source: .community)], source: .community)
+        var tracker = LyricsTracker(lyrics: lyrics)
+        tracker.seed(songTime: 15, atClock: 100)
+        // Paused at clock 102 (song 17) for 30 s: it carries on from 17.
+        tracker.hold(for: 30)
+        XCTAssertEqual(tracker.lyricTime(atClock: 132) ?? 0, 17, accuracy: 0.01)
+    }
 }

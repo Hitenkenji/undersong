@@ -74,6 +74,12 @@ public struct MedleyTracker: Sendable {
         trackers[songKey]?.seed(songTime: songTime, atClock: clock)
     }
 
+    /// Playback of the active song was paused for `seconds` (see `LyricsTracker.hold`).
+    public mutating func hold(for seconds: TimeInterval) {
+        guard let activeKey else { return }
+        trackers[activeKey]?.hold(for: seconds)
+    }
+
     public mutating func updateAnnotations(songKey: String, from lyrics: Lyrics) {
         trackers[songKey]?.updateAnnotations(from: lyrics)
     }

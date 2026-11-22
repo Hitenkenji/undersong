@@ -18,6 +18,23 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(reader.read(youtube).title, "Main Hoon Na - Full Song | Shah Rukh Khan Sushmita Sen | Sonu Nigam")
     }
 
+    func testCommentsAreNotTheTitle() {
+        var reader = ScreenTextInterpreter()
+        // A big comment under the video's info lines isn't its title.
+        let comment = Item(text: "This song takes me back to my childhood every time", x: 0.04, y: 0.55, w: 0.9, h: 0.04)
+        _ = reader.read(youtube + [comment])
+        XCTAssertEqual(reader.read(youtube + [comment]).title, "Main Hoon Na - Full Song | Shah Rukh Khan Sushmita Sen | Sonu Nigam")
+        // The comments sheet covers the title: its comments aren't titles either.
+        var sheet = ScreenTextInterpreter()
+        let open: [Item] = [
+            Item(text: "Comments 2.1K", x: 0.04, y: 0.32, w: 0.4, h: 0.02),
+            Item(text: "Shah Rukh at his best in this one", x: 0.12, y: 0.38, w: 0.8, h: 0.03),
+            Item(text: "@someone · 3 days ago", x: 0.12, y: 0.42, w: 0.4, h: 0.015),
+        ]
+        _ = sheet.read(open)
+        XCTAssertNil(sheet.read(open).title)
+    }
+
     func testCaptionsAreNewLinesAndOwnTextIsIgnored() {
         var reader = ScreenTextInterpreter()
         _ = reader.read(youtube)

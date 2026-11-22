@@ -193,15 +193,24 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let format = CVPixelBufferGetPixelFormatType(pixels)
         let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
         guard width > 100, height > 100 else { return nil }
+        // YouTube draws the played part of the bar red (or pink), or white/light grey in
+        // some versions and themes, with a dimmer grey track after it.
         let red: (Int, Int) -> Bool
-        // The unplayed part of the bar: grey or white, no colour.
+        let white: (Int, Int) -> Bool
+        // The unplayed part of a red bar: grey or white, no colour.
         let grey: (Int, Int) -> Bool
+        // The unplayed part of a white bar: grey, clearly dimmer than the played part.
+        let dimGrey: (Int, Int) -> Bool
         switch format {
         case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
             guard let lumaBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
                   let chromaBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 1) else { return nil }
             let luma = lumaBase.assumingMemoryBound(to: UInt8.self), chroma = chromaBase.assumingMemoryBound(to: UInt8.self)
             let lumaRow = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)
+            let neutral: (Int, Int) -> Bool = { x, y in
+                let c = (y / 2) * chromaRow + (x / 2) * 2
+                return abs(Int(chroma[c]) - 128) < 28 && abs(Int(chroma[c + 1]) - 128) < 28
+            }
             // YouTube red (#FF0000) to its pink (#FF2791): strong red chroma, weak blue.
             red = { x, y in
                 let c = (y / 2) * chromaRow + (x / 2) * 2
@@ -210,9 +219,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 // which dilutes it: a lower bar than a solid red area would need.
                 return cr > 165 && cb < 170 && l > 35
             }
-            grey = { x, y in
-                let c = (y / 2) * chromaRow + (x / 2) * 2
-                return abs(Int(chroma[c]) - 128) < 28 && abs(Int(chroma[c + 1]) - 128) < 28
+            white = { x, y in Int(luma[y * lumaRow + x]) > 190 && neutral(x, y) }
+            grey = neutral
+            dimGrey = { x, y in
+                let l = Int(luma[y * lumaRow + x])
+                return l >= 40 && l <= 170 && neutral(x, y)
             }
         case kCVPixelFormatType_32BGRA:
             guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
@@ -222,10 +233,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
                 return r > 180 && g < 100 && b < 180 && r - g > 120
             }
+            white = { x, y in
+                let i = y * row + x * 4
+                let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
+                return min(r, g, b) > 190 && max(r, g, b) - min(r, g, b) < 30
+            }
             grey = { x, y in
                 let i = y * row + x * 4
                 let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
                 return max(r, g, b) - min(r, g, b) < 30 && g > 60
+            }
+            dimGrey = { x, y in
+                let i = y * row + x * 4
+                let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
+                return max(r, g, b) - min(r, g, b) < 30 && g >= 40 && g <= 170
             }
         default:
             return nil
@@ -234,27 +255,41 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let edge = max(4, width / 100)
         let thin = max(6, height / 200)   // a bar is at most a few points tall
         var best: (end: Int, y: Int)?
-        var y = thin
-        // The video sits in the top part of the screen in portrait. Every row: the bar
-        // is only a few pixels tall.
-        while y < height * 3 / 4 - thin {
-            defer { y += 1 }
-            guard red(edge, y), red(edge / 2, y), !red(edge, y - thin), !red(edge, y + thin) else { continue }
-            // Follow the red to the right, allowing tiny gaps.
-            var x = edge, misses = 0, end = edge
-            while x < width - 1, misses < 3 {
-                if red(x, y) { end = x; misses = 0 } else { misses += 1 }
-                x += step
+        // The longest thin line of `played` from the left edge, followed by `track`.
+        func scan(_ played: (Int, Int) -> Bool, then track: (Int, Int) -> Bool, mayFinish: Bool) {
+            var y = thin
+            // The video sits in the top part of the screen in portrait. Every row: the bar
+            // is only a few pixels tall.
+            while y < height * 3 / 4 - thin {
+                defer { y += 1 }
+                guard played(edge, y), played(edge / 2, y), !played(edge, y - thin), !played(edge, y + thin) else { continue }
+                // Follow the bar to the right, allowing tiny gaps.
+                var x = edge, misses = 0, end = edge
+                while x < width - 1, misses < 3 {
+                    if played(x, y) { end = x; misses = 0 } else { misses += 1 }
+                    x += step
+                }
+                // Very short runs are an icon, not a bar.
+                guard end - edge >= width / 50 else { continue }
+                // A bar is a thin line all along (not video content), and the rest of the
+                // track after it is grey, unless it's played to the end.
+                let along = [1, 2, 3].map { edge + (end - edge) * $0 / 4 }
+                guard along.allSatisfy({ played($0, y) && !played($0, y - thin) && !played($0, y + thin) }) else { continue }
+                let finished = end >= width - step * 3
+                if finished {
+                    guard mayFinish else { continue }
+                } else {
+                    // The track carries on for a while after the played part.
+                    let after = [3, 6, 10].map { min(width - 1, end + step * $0) }
+                    guard after.allSatisfy({ track($0, y) }) else { continue }
+                }
+                if end > (best?.end ?? -1) { best = (end, y) }
             }
-            // Very short runs are a red icon, not a bar.
-            guard end - edge >= width / 50 else { continue }
-            // A bar is a thin line all along (not red video content), and the rest of the
-            // track after it is grey, unless it's played to the end.
-            let along = [1, 2, 3].map { edge + (end - edge) * $0 / 4 }
-            guard along.allSatisfy({ red($0, y) && !red($0, y - thin) && !red($0, y + thin) }) else { continue }
-            let finished = end >= width - step * 3
-            guard finished || grey(min(width - 1, end + step * 3), y) else { continue }
-            if end > (best?.end ?? -1) { best = (end, y) }
+        }
+        scan(red, then: grey, mayFinish: true)
+        if best == nil {
+            // A full-width white line is a divider, not a finished bar.
+            scan(white, then: dimGrey, mayFinish: false)
         }
         guard let best else { return nil }
         return (min(1, Double(best.end + 1) / Double(width)), Double(step) / Double(width), Double(best.y) / Double(height))

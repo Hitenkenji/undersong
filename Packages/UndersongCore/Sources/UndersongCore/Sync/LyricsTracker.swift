@@ -123,6 +123,14 @@ public struct LyricsTracker: Sendable {
         return error
     }
 
+    /// Playback was paused for `seconds`: the song didn't move on meanwhile, so it carries
+    /// on from where it stopped.
+    public mutating func hold(for seconds: TimeInterval) {
+        guard seconds > 0, anchorLyricTime != nil else { return }
+        anchorClock += seconds
+        lastPreciseSeed = lastPreciseSeed.map { $0 + seconds }
+    }
+
     /// Feeds a recent window of recognised words. Call every few seconds.
     @discardableResult
     public mutating func ingest(_ heard: [HeardWord]) -> Status {

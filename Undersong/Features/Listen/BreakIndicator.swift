@@ -4,6 +4,7 @@ import UndersongCore
 /// Intros and instrumental breaks: three dots that fill one by one as the next line nears,
 /// breathing softly, with that line faintly underneath.
 struct MusicBreakView: View {
+    static let label = "(music playing)"
     let countdown: TimeInterval?
     /// How long the whole break is, so the dots fill across it.
     var length: TimeInterval?
@@ -31,6 +32,13 @@ struct MusicBreakView: View {
                     dot(fill: min(1, max(0, progress * 3 - Double(i))), breathe: 1 + 0.14 * sin((t / 1.4 + Double(i) * 0.22) * 2 * .pi))
                 }
             }
+            // Say it in words too: dots alone read as "loading" (Shan's test).
+            Text(MusicBreakView.label)
+                .font(.system(size: size * 0.8, weight: .medium, design: .rounded))
+                .italic()
+                .foregroundStyle(color.opacity(0.75))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             if let next, !next.text.isEmpty, (countdown ?? 0) < 10 {
                 Text(next.text)
                     .font(Theme.lyricFont(script, size: size))

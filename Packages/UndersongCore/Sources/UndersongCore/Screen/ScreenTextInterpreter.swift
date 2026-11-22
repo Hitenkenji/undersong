@@ -81,6 +81,17 @@ public struct ScreenTextInterpreter: Sendable {
         return adMarkers.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
     }
 
+    /// The line under a YouTube title: views, age, or the channel's Subscribe row.
+    static func isVideoInfoLine(_ text: String) -> Bool {
+        text.range(of: #"\b\d[\d.,]*\s*[KMB]?\s+views?\b|\b\d+\s*(second|minute|hour|day|week|month|year)s?\s+ago\b|^subscribe$|\bsubscribers\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The header of YouTube's comments sheet.
+    static func isCommentsHeader(_ text: String) -> Bool {
+        text.range(of: #"^comments\b|^add a comment"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func isUI(_ text: String) -> Bool {
         uiWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
             || text.range(of: #"^\d{1,2}:\d{2}(\s*/\s*\d{1,2}:\d{2})?$"#, options: .regularExpression) != nil
@@ -116,7 +127,21 @@ public struct ScreenTextInterpreter: Sendable {
         // Title: the largest multi-word text in the middle band (below the player in
         // portrait), merged with the line under it when the title wraps.
         var title: String?
-        let band = usable.filter { $0.y > 0.12 && $0.y < 0.62 && $0.text.split(separator: " ").count >= 2 && !Self.isUI($0.text) }
+        let titleLike: (Item) -> Bool = { $0.text.split(separator: " ").count >= 2 && $0.text.count <= 150 && !Self.isUI($0.text) }
+        let band: [Item]
+        let anchor = landscape ? nil : usable.filter({ $0.y > 0.28 && $0.y < 0.55 && Self.isVideoInfoLine($0.text) }).min(by: { $0.y < $1.y })
+        let commentsHeader = landscape ? nil : usable.filter({ $0.y > 0.26 && $0.y < 0.5 && Self.isCommentsHeader($0.text) }).min(by: { $0.y < $1.y })
+        if let commentsHeader, commentsHeader.y < (anchor?.y ?? 1) {
+            // YouTube's comments sheet covers the title (its "3 days ago" lines are
+            // comments, not the video's): nothing there names the song.
+            band = []
+        } else if let anchor {
+            // YouTube under the player: the title is the row just above "1.2M views · 3y
+            // ago" / the channel's Subscribe line. Comments further down are not titles.
+            band = usable.filter { $0.y > 0.26 && $0.y < anchor.y && anchor.y - $0.y < 0.1 && titleLike($0) }
+        } else {
+            band = usable.filter { $0.y > 0.12 && $0.y < 0.62 && titleLike($0) }
+        }
         if let biggest = band.max(by: { $0.h < $1.h }) {
             let heights = usable.map(\.h).sorted()
             let median = heights.isEmpty ? 0 : heights[heights.count / 2]

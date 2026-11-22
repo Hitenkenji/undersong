@@ -19,6 +19,9 @@ final class AppAudioFeed: @unchecked Sendable {
 
     /// True while the phone is playing something audible through screen reading.
     var isFlowing: Bool { lock.withLock { flowing } }
+    /// When the phone last played something audible (0: never). Pausing the video goes
+    /// silent at once, so this marks the moment playback stopped.
+    var lastSoundAt: TimeInterval { lock.withLock { lastSound } }
     /// Set while an ad plays: its sound isn't the song, so nothing is passed on.
     var isPaused: Bool {
         get { lock.withLock { paused } }
@@ -83,7 +86,7 @@ final class AppAudioFeed: @unchecked Sendable {
         var sum: Float = 0
         for x in samples { let f = Float(x) / 32768; sum += f * f }
         let level = (sum / Float(max(1, samples.count))).squareRoot()
-        if level > 0.003 { lastSound = now }
+        if level > 0.003 { lock.withLock { lastSound = now } }
         setFlowing(now - lastSound < 3)
         if isFlowing { keepForChecks(samples, rate: rate, now: now) }
         guard isFlowing, !isPaused, !isYielding else { return }

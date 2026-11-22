@@ -133,6 +133,7 @@ final class LyricsSession {
         if check != lyricsCheck { lyricsCheck = check }
 
         var time: String?
+        let playAt = heldAt ?? now
         if !songUnplaced {
             func clock(_ t: TimeInterval) -> String {
                 let s = max(0, Int(t))
@@ -141,14 +142,108 @@ final class LyricsSession {
             if let range = playerOffset, playerOffsetSong == song.stableKey, now - lastCurrentMatchAt > 30 {
                 // Following the video's own clock.
                 let total = playerDuration.flatMap { $0.title == lastScreenTitle ? $0.length : nil }
-                time = clock((range.lowerBound + range.upperBound) / 2 + now) + (total.map { " / " + clock($0) } ?? "")
-            } else if let t = tracker.lyricTime(atClock: now) {
+                time = clock((range.lowerBound + range.upperBound) / 2 + playAt) + (total.map { " / " + clock($0) } ?? "")
+            } else if let t = tracker.lyricTime(atClock: playAt) {
                 // The song's own timeline (recognition or the words).
                 let t = t - medley.versionOffset(songKey: song.stableKey)
                 time = clock(t) + (song.duration.map { " / " + clock($0) } ?? "")
             }
         }
+        if let shown = time, playbackStop == .paused { time = "⏸ " + shown }
         if time != shownTime { shownTime = time }
+    }
+
+    // MARK: Pause and end
+
+    enum PlaybackStop { case paused, ended }
+    /// The music or video stopped: the lyrics stop with it. A pause carries on from the
+    /// same spot when the sound comes back; an end waits for the next song.
+    private(set) var playbackStop: PlaybackStop?
+    /// The moment playback stopped: the lyrics are shown as they were then.
+    private var heldAt: TimeInterval?
+
+    /// When the sound went quiet, if it's quiet now. The phone's own sound goes silent
+    /// the moment a video is paused; the mic only hears it as a clear drop in level.
+    private func silenceStart(at now: TimeInterval) -> TimeInterval? {
+        // A mid-roll ad pauses the video: the song carries on after it.
+        if adShowing { return adStartedAt }
+        let lastSound = appAudio.lastSoundAt
+        // Recognition still placing the song after the phone went quiet: it's playing
+        // somewhere the mic hears (another speaker), so go by the mic's level instead.
+        if isScreenReading, lastSound > 0, now - lastSound < 600, lastCurrentMatchAt < lastSound + 3 {
+            // Vocals-only versions go silent between lines.
+            return now - lastSound > (isVocalsOnly ? 12 : 1.5) ? lastSound : nil
+        }
+        guard let since = boundaryQuietSince, now - since > (isVocalsOnly ? 12 : 2.5) else { return nil }
+        return since
+    }
+
+    /// The song's position is past the end of the video it's from (its own clock), or of
+    /// the recording while the sound has stopped.
+    private func playedToEnd(at now: TimeInterval, quiet: Bool) -> Bool {
+        guard let song, let tracker = medley.activeTracker, !songUnplaced else { return false }
+        if let range = playerOffset, playerOffsetSong == song.stableKey,
+           let total = playerDuration.flatMap({ $0.title == lastScreenTitle ? $0.length : nil }),
+           range.lowerBound + now > total + 0.5 {
+            return true
+        }
+        // A recording's listed length can differ from the video's: only with the sound gone.
+        guard quiet, let total = song.duration, let t = tracker.lyricTime(atClock: now) else { return false }
+        return t - medley.versionOffset(songKey: song.stableKey) > total - 3
+    }
+    /// The song that ended and where its lyrics were then.
+    private var ended: (key: String, lyricTime: TimeInterval)?
+
+    private func markEnded(at now: TimeInterval) {
+        playbackStop = .ended
+        ended = song.flatMap { s in medley.activeTracker?.lyricTime(atClock: now).map { (key: s.stableKey, lyricTime: $0) } }
+        print("[Undersong] the song played to its end: lyrics stopped")
+    }
+
+    private func updatePlayback(at now: TimeInterval) {
+        guard phase == .following, medley.activeTracker != nil else {
+            if playbackStop != nil { playbackStop = nil; heldAt = nil; ended = nil }
+            return
+        }
+        let quiet = silenceStart(at: now)
+        switch playbackStop {
+        case nil:
+            if playedToEnd(at: now, quiet: quiet != nil) {
+                heldAt = quiet ?? now
+                markEnded(at: now)
+            } else if let quiet {
+                playbackStop = .paused
+                heldAt = quiet
+                print("[Undersong] the music stopped \(String(format: "%.1f", now - quiet)) s ago: lyrics paused there")
+            }
+        case .paused:
+            // Paused at the very end: the video finished.
+            if playedToEnd(at: now, quiet: quiet != nil) { markEnded(at: now); return }
+            // Recognition placing the song again means it's playing (heard by the mic,
+            // if the phone itself went quiet).
+            let placedSince = heldAt.map { lastCurrentMatchAt > $0 } ?? false
+            guard quiet == nil || placedSince, let since = heldAt else { return }
+            // Carry on from the same spot: the song didn't move while it was paused. A
+            // fresh match already says where it is.
+            let held = now - since
+            if !placedSince {
+                medley.hold(for: held)
+                if let range = playerOffset { playerOffset = (range.lowerBound - held)...(range.upperBound - held) }
+            }
+            playbackStop = nil
+            heldAt = nil
+            print("[Undersong] the music is back after \(String(format: "%.1f", held)) s: lyrics carry on")
+        case .ended:
+            // Another song, or this one started again (a replay, a seek back: recognition
+            // or the video's time moved it back inside the song).
+            let t = medley.activeTracker?.lyricTime(atClock: now)
+            if song?.stableKey != ended?.key || (t.map { $0 < (ended?.lyricTime ?? 0) - 5 } ?? false) {
+                playbackStop = nil
+                heldAt = nil
+                ended = nil
+                print("[Undersong] a song is playing again: lyrics carry on")
+            }
+        }
     }
 
     var isMusicBreak: Bool { phase == .following && position?.isBreak == true }
@@ -181,6 +276,8 @@ final class LyricsSession {
         case .loadingLyrics:
             return "Loading the lyrics…"
         case .following:
+            if playbackStop == .ended { return "Song ended" }
+            if playbackStop == .paused { return "Paused: the lyrics carry on with the music" }
             if pendingVerification != nil { return "Checking it's the right song…" }
             // The video's time ("1:23") places the song exactly, but YouTube hides it while
             // playing: ask for a tap once the song has waited a while.
@@ -629,6 +726,32 @@ final class LyricsSession {
         return short.count >= 3 && long.hasPrefix(short)
     }
 
+    /// Whether a matched title is sung inside these lyrics, so recognition named a part of
+    /// the song (its opening chant, a hook) rather than another song; `opens` when the
+    /// lyrics start with it. Compared by consonants, as romanised Hindi spells vowels
+    /// freely ("chak dum dum", "चक-दूम-दूम" → "chak doom doom"). nil: not part of it.
+    static func aliasPlace(of identity: SongIdentity, in lyrics: Lyrics, current: SongIdentity) -> Bool? {
+        func skeleton(_ text: String) -> String {
+            let roman = Transliterator.romanize(text.replacingOccurrences(of: "-", with: " "), language: lyrics.language, style: .casual).text
+            return String(TextNormalizer.normalize(roman).filter { !"aeiouy ".contains($0) })
+        }
+        let base = identity.title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+        let cleaned = LRCLIBClient.cleanTitle(base)
+        let name = skeleton(cleaned)
+        guard TextNormalizer.tokens(cleaned).count >= 2, name.count >= 5 else { return nil }
+        let sung = lyrics.lines.filter { !$0.text.isEmpty }
+        guard let at = sung.firstIndex(where: { skeleton($0.text).contains(name) }) else { return nil }
+        let opens = at < 2
+        // Sung later in the song: only with a singer in common, so a phrase that happens to
+        // be another song's title doesn't count.
+        func names(_ s: String) -> Set<String> {
+            Set(s.components(separatedBy: CharacterSet(charactersIn: ",&/;")).flatMap { $0.components(separatedBy: " feat") }
+                .map { TextNormalizer.normalize($0).trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 4 })
+        }
+        guard opens || !names(identity.artist).isDisjoint(with: names(current.artist)) else { return nil }
+        return opens
+    }
+
     static func songGroup(_ identity: SongIdentity) -> String {
         let base = identity.title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
         return TextNormalizer.normalize(LRCLIBClient.cleanTitle(base)).replacingOccurrences(of: " ", with: "")
@@ -767,6 +890,22 @@ final class LyricsSession {
         let group = matchingGroup(for: identity)
         if viaMic, let rejectedAt = rejectedGroups[group], now - rejectedAt < 300 {
             print("[Undersong] match \(identity.title): ignored, its lyrics didn't match the singing")
+            return
+        }
+        // Recognition names a part of the song on screen as its own track: the film
+        // version of Koi Ladki Hai opens with the "Chak Dum Dum" chant, which Shazam
+        // knows separately. That's the same song, not a rival.
+        if viaMic, let song, song.stableKey != key, Self.songGroup(song) != group, let lyrics,
+           let opens = Self.aliasPlace(of: identity, in: lyrics, current: song) {
+            lastCurrentMatchAt = now
+            tentativeSong = nil
+            // Its timeline is the version's only when these lyrics start with it.
+            if opens {
+                let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
+                print("[Undersong] \(identity.title) is how \(song.title) opens: following it, error \(String(format: "%+.2f", error))")
+            } else {
+                print("[Undersong] \(identity.title) is part of \(song.title): counted as hearing it")
+            }
             return
         }
         if viaMic {
@@ -1023,7 +1162,7 @@ final class LyricsSession {
     static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
                              "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
                              "Paused for your call", "Waiting for the microphone…", "Undersong",
-                             "Lyrics matched", "Checking…", "Not confirmed"]
+                             "Lyrics matched", "Checking…", "Not confirmed", "(music playing)", "Song ended"]
 
     #if DEBUG
     private var lastDebugCopy: TimeInterval = 0
@@ -1060,11 +1199,14 @@ final class LyricsSession {
     private(set) var adShowing = false
 
     private var lastAdReadingAt: TimeInterval = -.infinity
+    private var adStartedAt: TimeInterval = 0
 
     private func updateAdState() {
         let showing = isScreenReading && SessionClock.now - adSeenAt < 4
         guard showing != adShowing else { return }
         adShowing = showing
+        // The ad's labels are seen a moment after it starts: the song stopped about then.
+        if showing { adStartedAt = min(SessionClock.now, adSeenAt + 0.5) - 1 }
         appAudio.isPaused = showing
         if !showing { print("[Undersong] ad over: listening again") }
     }
@@ -1690,6 +1832,9 @@ final class LyricsSession {
 
     private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
         let now = SessionClock.now
+        // A paused video shows its time standing still: the pause already holds the lyrics
+        // there, and they carry on from it.
+        guard playbackStop == nil else { return }
         // Screen frames reach the extension a little after they're shown.
         let shownAt = clock - 0.15
         let reading = (shown.lowerBound - shownAt)...(shown.upperBound - shownAt)
@@ -1964,6 +2109,7 @@ final class LyricsSession {
         // Music if it's playing, and quietly check every few seconds for the mic.
         updateAdState()
         updateMicTrial(at: now)
+        updatePlayback(at: now)
         let phoneSound = appAudio.isFeeding
         if phoneSound != hearsPhoneSound {
             hearsPhoneSound = phoneSound
@@ -2049,7 +2195,8 @@ final class LyricsSession {
             let lead = settings.slowMode ? 1.5 : 0
             // Published line times usually mark the very start of the first syllable (or a
             // little before it): show each line a moment later so it lands on the singing.
-            position = medley.position(atClock: now + lead + syncNudge - Self.displayDelay)
+            // Stopped: hold the line that was showing when it paused; nothing after the end.
+            position = playbackStop == .ended ? nil : medley.position(atClock: (heldAt ?? now) + lead + syncNudge - Self.displayDelay)
             if let p = position, p.isBreak {
                 if currentBreak == nil || currentBreak?.next != p.upcomingLineIndex {
                     currentBreak = (p.upcomingLineIndex, max(1, p.upcomingIn ?? 6))
@@ -2124,6 +2271,9 @@ final class LyricsSession {
         micTrialUntil = 0
         playerOffset = nil
         playerOffsetSong = nil
+        playbackStop = nil
+        heldAt = nil
+        ended = nil
         playerDuration = nil
         videoLengthLookups = []
         lastBar = nil

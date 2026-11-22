@@ -123,6 +123,9 @@ struct PiPCardView: View {
                     if let next, !next.text.isEmpty, (breakCountdown ?? 0) < 8 {
                         Text(next.text).font(Theme.lyricFont(script, size: 13 * scale)).lineLimit(1).minimumScaleFactor(0.5)
                             .opacity(0.45)
+                    } else {
+                        Text(MusicBreakView.label).font(.system(size: 12 * scale, weight: .medium, design: .rounded)).italic()
+                            .lineLimit(1).minimumScaleFactor(0.5)
                     }
                 }
                 .foregroundStyle(textColor.opacity(0.8))
