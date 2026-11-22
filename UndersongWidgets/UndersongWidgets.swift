@@ -1,3 +1,4 @@
+import AppIntents
 import ActivityKit
 import SwiftUI
 import WidgetKit
@@ -7,6 +8,20 @@ struct UndersongWidgetsBundle: WidgetBundle {
     var body: some Widget {
         LyricsLiveActivity()
         LastSongWidget()
+        StartListeningControl()
+    }
+}
+
+/// Control Center and Lock Screen button: one tap starts listening.
+struct StartListeningControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.undersong.app.start") {
+            ControlWidgetButton(action: StartListeningIntent()) {
+                Label("Undersong", systemImage: "waveform")
+            }
+        }
+        .displayName("Start Undersong")
+        .description("Start listening for the song that's playing.")
     }
 }
 

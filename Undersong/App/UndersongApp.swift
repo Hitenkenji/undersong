@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftData
 import SwiftUI
 import UndersongCore
@@ -33,7 +34,14 @@ struct UndersongApp: App {
             // Share to Undersong opens undersong://lyrics after leaving a title in the App Group.
             .onOpenURL { _ in session?.checkTitleHint() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { session?.checkTitleHint() }
+                guard phase == .active, let session else { return }
+                session.checkTitleHint()
+                // "Start Undersong" from Control Center, Shortcuts or Back Tap.
+                let asked = SharedStore.defaults.double(forKey: SharedStore.Key.startListeningAt)
+                if asked > 0, Date().timeIntervalSince1970 - asked < 30 {
+                    SharedStore.defaults.removeObject(forKey: SharedStore.Key.startListeningAt)
+                    if settings.hasOnboarded, !session.isActive { Task { await session.start() } }
+                }
             }
             .task {
                 if session == nil {
@@ -44,6 +52,15 @@ struct UndersongApp: App {
             }
         }
         .modelContainer(for: SavedSong.self)
+    }
+}
+
+/// Makes "Start Undersong" show up in Shortcuts and Siri (and so in Back Tap) without setup.
+struct UndersongShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: StartListeningIntent(),
+                    phrases: ["Start \(.applicationName)", "What's this song in \(.applicationName)"],
+                    shortTitle: "Start listening", systemImageName: "waveform")
     }
 }
 

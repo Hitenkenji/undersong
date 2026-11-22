@@ -5,6 +5,8 @@ import SwiftUI
 /// it helps with the YouTube app.
 struct ScreenReadingCard: View {
     @Environment(LyricsSession.self) private var session
+    /// Shown because the mic couldn't tell which song this is.
+    var prompt = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -14,11 +16,11 @@ struct ScreenReadingCard: View {
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.isScreenReading ? "Reading the screen" : "Using the YouTube app?")
+                Text(session.isScreenReading ? "Reading the screen" : prompt ? "Can't tell which song?" : "Using the YouTube app?")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 Text(session.isScreenReading
                      ? "Undersong reads the title and captions. Stop it from the red indicator."
-                     : "Tap the icon, then Start Broadcast. Turn on CC (or Auto-translate › English) for exact timing.")
+                     : "Tap here, then Start Broadcast, and Undersong reads the title on screen. Or use Share › Undersong on the video.")
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
             Spacer(minLength: 0)

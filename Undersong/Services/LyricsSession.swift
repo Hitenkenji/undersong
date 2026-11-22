@@ -525,6 +525,14 @@ final class LyricsSession {
     private var triedScreenTitles: Set<String> = []
     /// True while the user has screen reading (Screen Recording › Undersong) running.
     private(set) var isScreenReading = false
+    /// The mic hasn't settled on a song for a while, or keeps hearing different ones:
+    /// time to offer screen reading or Share.
+    var needsHelpIdentifying: Bool {
+        guard isActive, !isResolvingTitle else { return false }
+        if phase == .listening, SessionClock.now - listeningSince > 15 { return true }
+        if let pendingMatch, pendingMatch.key != song?.stableKey, song != nil { return true }
+        return phase == .transcribing && song == nil
+    }
 
     /// Reads what the broadcast extension last saw: the title finds the song, captions
     /// and transcript lines line the lyrics up like words the mic heard, and English

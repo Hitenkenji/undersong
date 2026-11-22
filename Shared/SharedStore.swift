@@ -20,6 +20,8 @@ enum SharedStore {
         /// Screen reading (broadcast extension): whether it's on, and the latest text seen.
         static let screenReading = "screenReading"
         static let screenText = "screenText"
+        /// Set by "Start Undersong" (Control Center, Shortcuts, Back Tap).
+        static let startListeningAt = "startListeningAt"
     }
 
     /// Hands a title to the app, which looks up its lyrics (see `LyricsSession.checkTitleHint`).

@@ -18,7 +18,8 @@ struct ListenView: View {
                 ScrollView {
                     VStack(spacing: 22) {
                         if session.isActive || session.lyrics != nil {
-                            if !session.isScreenReading { ScreenReadingCard() }
+                            // Screen reading is optional: offered only when the mic is unsure.
+                            if !session.isScreenReading, session.needsHelpIdentifying { ScreenReadingCard(prompt: true) }
                             LyricsCardView()
                             controls
                             if session.isScreenReading { ScreenReadingCard() }
@@ -65,7 +66,6 @@ struct ListenView: View {
                 Text("Play a song out loud, then tap to listen.\nWith headphones, use Apple Music or paste the lyrics.")
                     .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
             }
-            ScreenReadingCard()
             if !subscriptions.entitlement.isPro {
                 let left = usage.freeSongsLeft()
                 Text(left > 0 ? "1 free song today" : "Today's free song is used. Songs in your library are always free.")
