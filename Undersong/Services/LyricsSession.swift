@@ -92,10 +92,21 @@ final class LyricsSession {
         _ = await LiveTranscriber.requestPermission()
 
         songLanguage = settings.listeningLanguages.first
-        do {
-            try audio.start()
-        } catch {
-            phase = .failed(error.localizedDescription)
+        // Right after the permission alerts the app may not be fully active yet, and a
+        // call or another recorder can briefly hold the mic ('!pri'), so retry a few times.
+        var startError: Error?
+        for attempt in 0..<4 {
+            do {
+                try audio.start()
+                startError = nil
+                break
+            } catch {
+                startError = error
+                try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
+            }
+        }
+        if let startError {
+            phase = .failed(startError.localizedDescription)
             return
         }
         if let language = songLanguage { transcriber.start(language: language) }
