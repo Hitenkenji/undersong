@@ -27,6 +27,8 @@ export interface Env {
   TRANSLATIONS?: KVNamespace;
   /** YouTube Data API v3 key (free, Google Cloud console), for mashup song lists. */
   YOUTUBE_API_KEY?: string;
+  /** Genius API client access token (free): its search matches lyrics text. */
+  GENIUS_TOKEN?: string;
 }
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -461,15 +463,39 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
     } as any)) as { response?: unknown };
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
-    const songs = ((parsed as { songs?: unknown[] })?.songs ?? [])
+    const fromModel = ((parsed as { songs?: unknown[] })?.songs ?? [])
       .filter((s: any) => s && typeof s.title === "string" && s.title.trim())
       .slice(0, 3)
-      .map((s: any) => ({ title: String(s.title).trim(), artist: String(s.artist || "").trim(), film: String(s.film || "").trim() }));
+      .map((s: any) => ({ title: String(s.title).trim(), artist: String(s.artist || "").trim(), film: String(s.film || "").trim(), source: "ai" }));
+    // Genius searches lyrics text too; its hits come first when there are any.
+    const fromGenius = await geniusSearch(text, env);
+    const seen = new Set<string>();
+    const songs = [...fromGenius, ...fromModel].filter((s) => {
+      const k = s.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return k && !seen.has(k) && (seen.add(k), true);
+    }).slice(0, 5);
     const out = { songs };
     if (env.TRANSLATIONS && songs.length) await env.TRANSLATIONS.put(cacheKey, JSON.stringify(out), { expirationTtl: CACHE_TTL });
     return json(out);
   } catch (e) {
     const message = e instanceof Error ? e.message : "Identify failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
+  }
+}
+
+async function geniusSearch(text: string, env: Env): Promise<{ title: string; artist: string; film: string; source: string }[]> {
+  if (!env.GENIUS_TOKEN) return [];
+  try {
+    const u = new URL("https://api.genius.com/search");
+    u.searchParams.set("q", text.split(/\s+/).slice(0, 12).join(" "));
+    const r = await fetch(u.toString(), { headers: { Authorization: `Bearer ${env.GENIUS_TOKEN}` } });
+    if (!r.ok) return [];
+    const data = (await r.json()) as any;
+    return (data?.response?.hits || [])
+      .filter((h: any) => h?.type === "song" && h?.result?.title)
+      .slice(0, 3)
+      .map((h: any) => ({ title: String(h.result.title), artist: String(h.result.primary_artist?.name || ""), film: "", source: "genius" }));
+  } catch {
+    return [];
   }
 }

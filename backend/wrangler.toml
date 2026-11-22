@@ -31,3 +31,6 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 # Sung words (POST /v1/transcribe) use Whisper on Workers AI through the same [ai] binding:
 # no extra setup. It is used only when the listener turns on "Recognise singing online".
+
+# Optional: a free Genius API token (genius.com/api-clients › New API Client › Generate
+# Access Token) lets /v1/identify search lyrics text too:  npx wrangler secret put GENIUS_TOKEN
