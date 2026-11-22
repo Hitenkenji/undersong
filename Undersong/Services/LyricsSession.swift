@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import SwiftData
@@ -244,6 +245,8 @@ final class LyricsSession {
     func start() async {
         guard !isActive else { return }
         reset()
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
+        print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
         guard await AudioListener.requestPermission() else {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
@@ -468,7 +471,8 @@ final class LyricsSession {
         // On a call the mic belongs to the call; during an ad there's nothing to match.
         let micUsable = micPause == nil && !adShowing
         let unplaced = phase == .following && medley.activeTracker?.status == .searching
-        let stuck = phase == .listening || phase == .transcribing || unplaced
+        let unconfirmed = phase == .following && now - lastMatchAt > 30 && !singingMatchesCurrentSong()
+        let stuck = phase == .listening || phase == .transcribing || unplaced || unconfirmed
         var yield = micUsable && phoneSound && micPreferred
         if micUsable, phoneSound, !micPreferred {
             if now < micTrialUntil {
@@ -1016,12 +1020,9 @@ final class LyricsSession {
         }
         let clock = SessionClock.now - age
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
-        // hasn't: a start the sung words then refine.
-        if let t = reading.playerTime, let song, phase == .following, isTitleSongShown,
-           medley.activeTracker?.status == .searching {
-            let songTime = t + (SessionClock.now - clock)
-            print("[Undersong] placing \(song.title) from the player's time: \(Int(t)) s")
-            medley.seed(songKey: song.stableKey, songTime: songTime, atClock: SessionClock.now)
+        // hasn't, and keeps it in time while recognition can't (see `followPlayerTime`).
+        if let t = reading.playerTime, let song, phase == .following, isTitleSongShown {
+            followPlayerTime(t, seenAt: clock, song: song)
         }
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
         // only real captions, in the caption spot of the video, are ever shown.
@@ -1504,6 +1505,51 @@ final class LyricsSession {
         return words.intersection(common).count >= 3
     }
 
+    /// What the player's clock says about the song's position: the song time minus the
+    /// session clock lies in this range. The clock shows whole seconds, so one reading only
+    /// says "somewhere in this second"; readings over time narrow that to a fraction.
+    private var playerOffset: ClosedRange<TimeInterval>?
+    private var playerOffsetSong: String?
+    private var lastPlayerSeed: TimeInterval = 0
+    private var playerOffsetSettled = false
+
+    private func followPlayerTime(_ shown: TimeInterval, seenAt clock: TimeInterval, song: SongIdentity) {
+        let now = SessionClock.now
+        // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
+        let reading = (shown - clock)...(shown + 1 - clock)
+        if playerOffsetSong != song.stableKey { playerOffset = nil; playerOffsetSettled = false; playerOffsetSong = song.stableKey }
+        if let known = playerOffset, known.overlaps(reading) {
+            playerOffset = max(known.lowerBound, reading.lowerBound)...min(known.upperBound, reading.upperBound)
+        } else {
+            // First reading, or the video was moved (a seek): start again.
+            if playerOffset != nil { print("[Undersong] the player's time jumped: following it") }
+            playerOffset = reading
+            playerOffsetSettled = false
+        }
+        guard let range = playerOffset else { return }
+        // Song recognition is more precise: only lead while it hasn't matched lately. The
+        // video's clock can differ a little from the lyrics' (a longer intro), so after the
+        // first placing, only follow it when it moves a lot (a seek) or has narrowed down,
+        // and let the sung words fine-tune in between.
+        let searching = medley.activeTracker?.status == .searching
+        guard searching || now - lastCurrentMatchAt > 30 else { return }
+        let offset = (range.lowerBound + range.upperBound) / 2
+        if !searching {
+            guard now - lastPlayerSeed > 3, let current = medley.activeTracker?.lyricTime(atClock: now) else { return }
+            let gap = abs(current - (offset + now + medley.versionOffset(songKey: song.stableKey)))
+            let narrowed = range.upperBound - range.lowerBound < 0.3 && !playerOffsetSettled
+            guard gap > 2.5 || (narrowed && gap > 0.15) else { return }
+            if narrowed { playerOffsetSettled = true }
+        }
+        lastPlayerSeed = now
+        if searching {
+            print("[Undersong] placing \(song.title) from the player's time: \(Int(shown)) s")
+        } else {
+            print("[Undersong] player's time: offset known to \(String(format: "%.2f", range.upperBound - range.lowerBound)) s")
+        }
+        medley.seed(songKey: song.stableKey, songTime: offset + now, atClock: now)
+    }
+
     /// Whether the words heard online in the last 20 s line up with the song on screen.
     private func singingMatchesCurrentSong() -> Bool {
         guard let lyrics, phase == .following else { return false }
@@ -1899,6 +1945,8 @@ final class LyricsSession {
         mashupMode = false
         micPreferred = false
         micTrialUntil = 0
+        playerOffset = nil
+        playerOffsetSong = nil
         lastMatchAt = 0
         appAudio.isYielding = false
         cloudWords = []

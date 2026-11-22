@@ -71,6 +71,8 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     }
 
     func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: (any Error)?) {
+        // An error (not just "no match") means the matcher couldn't use the sound at all.
+        if let error { print("[Undersong] Shazam error: \(error) (signature \(String(format: "%.1f", signature.duration)) s)") }
         onNoMatch?()
     }
 }
