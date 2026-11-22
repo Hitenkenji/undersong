@@ -473,9 +473,14 @@ const THIRD_IDENTIFY_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 
 type Suggestion = { title: string; artist: string; film: string; source: string };
 
+/** Gives up on a slow model after `ms`, so one model can't hold up the answer. */
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out`)), ms))]);
+}
+
 async function askModel(model: string, text: string, language: string, env: Env, source: string, structured = true): Promise<Suggestion[]> {
   try {
-    const result = (await env.AI!.run(model as any, {
+    const result = (await withTimeout(env.AI!.run(model as any, {
       messages: [
         {
           role: "system",
@@ -491,7 +496,7 @@ async function askModel(model: string, text: string, language: string, env: Env,
       ...(structured ? { response_format: { type: "json_schema", json_schema: IDENTIFY_SCHEMA } } : {}),
       max_tokens: 300,
       temperature: 0,
-    } as any)) as { response?: unknown };
+    } as any), structured ? 9000 : 6000, model)) as { response?: unknown };
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
     const list = (parsed as { songs?: unknown[] })?.songs;
@@ -510,7 +515,8 @@ async function askModel(model: string, text: string, language: string, env: Env,
   } catch (e) {
     console.log(`identify: ${model}${structured ? "" : " (plain)"} failed: ${e instanceof Error ? e.message : e}`);
     // Some models reject or ignore the JSON schema: ask once more for plain JSON.
-    return structured ? askModel(model, text, language, env, source, false) : [];
+    const timedOut = e instanceof Error && /timed out/.test(e.message);
+    return structured && !timedOut ? askModel(model, text, language, env, source, false) : [];
   }
 }
 

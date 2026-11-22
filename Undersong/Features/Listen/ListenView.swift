@@ -24,7 +24,8 @@ struct ListenView: View {
                             if !session.isScreenReading, session.needsHelpIdentifying || session.micPause != nil { ScreenReadingCard(prompt: true) }
                             LyricsCardView()
                             controls
-                            if session.isScreenReading { ScreenReadingCard() }
+                            // Always within reach: it also hears the phone's own sound (calls, headphones).
+                            if session.isScreenReading || !(session.needsHelpIdentifying || session.micPause != nil) { ScreenReadingCard() }
                             floatingPreview
                         } else {
                             idle

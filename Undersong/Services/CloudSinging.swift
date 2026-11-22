@@ -136,16 +136,20 @@ enum OnDeviceSpeechWords {
 enum SongSuggester {
     static func suggest(text: String, language: String?) async -> [SongIdentity] {
         guard let base = CloudConfig.baseURL else { return [] }
-        var request = URLRequest(url: base.appendingPathComponent("v1/identify"), timeoutInterval: 15)
+        var request = URLRequest(url: base.appendingPathComponent("v1/identify"), timeoutInterval: 25)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "language": language ?? ""])
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request) } catch {
+            print("[Undersong] song suggestions failed: \(error.localizedDescription)")
+            return []
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let songs = body["songs"] as? [[String: Any]] else {
-            print("[Undersong] song suggestions failed")
+            print("[Undersong] song suggestions failed: HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(120) ?? "")")
             return []
         }
         let found = songs.compactMap { s -> SongIdentity? in
