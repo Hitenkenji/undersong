@@ -486,6 +486,32 @@ final class LyricsSession {
     private var lastTitleTrustLog: TimeInterval = 0
 
     private var triedVersionsAt: [String: TimeInterval] = [:]
+    private var lastPlaceLog: TimeInterval = 0
+
+    /// A song with no position yet (found from a title, and recognition hasn't placed it):
+    /// line the last ~25 s of heard words (Whisper's, with their own times) up with its
+    /// lyrics and start the clock from where they land.
+    private func placeByWords() {
+        guard phase == .following, let song, let tracker = medley.activeTracker, tracker.status == .searching,
+              tracker.lyrics.isSynced else { return }
+        let now = SessionClock.now
+        let language = songLanguage ?? settings.listeningLanguages.first
+        let heard = (cloudWords.filter { $0.time >= now - 25 } + transcriber.window(seconds: 15)).sorted { $0.time < $1.time }
+        guard Self.distinctWords(heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }) >= 5 else { return }
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        let aligner = LyricAligner(lyrics: tracker.lyrics)
+        let best = [aligner.align(heard), aligner.align(roman)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+        guard let best, best.matchedWords >= 5, best.confidence >= 0.55, let lyricTime = best.lyricTime else {
+            if now - lastPlaceLog > 10 {
+                lastPlaceLog = now
+                print("[Undersong] placing \(song.title) by its words: not yet (best \(Int((best?.confidence ?? 0) * 100))%, \(best?.matchedWords ?? 0) words)")
+            }
+            return
+        }
+        let songTime = lyricTime + (now - best.heardAt)
+        print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", songTime)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
+        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
+    }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
     /// switches to it (same song, the right version's words and timing).
@@ -501,6 +527,15 @@ final class LyricsSession {
               song?.stableKey == key else {
             print("[Undersong] no other version of \(current.title) matches the singing")
             return
+        }
+        // Copies of the same lyrics differ by a few words: switch only for a clearly better fit.
+        if let lyrics = songLyrics[key] {
+            let aligner = LyricAligner(lyrics: lyrics)
+            let mine = [aligner.align(roman), aligner.align(heard)].compactMap { $0?.confidence }.max() ?? 0
+            guard found.confidence >= mine + 0.1, found.identity.stableKey != key else {
+                print("[Undersong] \(current.title): this version fits as well (\(Int(mine * 100))% vs \(Int(found.confidence * 100))%), keeping it")
+                return
+            }
         }
         print("[Undersong] the singing matches another version: \(found.identity.title) / \(found.identity.artist), \(Int(found.confidence * 100))%")
         titleSong = (found.identity, SessionClock.now)
@@ -1635,6 +1670,7 @@ final class LyricsSession {
         // this also notices when the singing moves to another song.
         if hearing, !medley.trackers.isEmpty, now - lastIngest > 3 {
             lastIngest = now
+            placeByWords()
             switch medley.ingest(heardWindow(), atClock: now) {
             case .switched(_, let to):
                 songStartedAt = now
