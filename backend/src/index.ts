@@ -440,19 +440,45 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 600) : "";
   if (text.split(/\s+/).length < 4) return json({ error: "Need a few sung words" }, 400);
   const language = typeof body?.language === "string" ? body.language.slice(0, 20) : "";
-  const cacheKey = "id1:" + text.toLowerCase().replace(/\s+/g, " ");
+  const cacheKey = "id2:" + text.toLowerCase().replace(/\s+/g, " ");
   if (env.TRANSLATIONS) {
     const hit = await env.TRANSLATIONS.get(cacheKey);
     if (hit) return json(JSON.parse(hit));
   }
   try {
-    const result = (await env.AI.run((env.AI_MODEL || DEFAULT_AI_MODEL) as any, {
+    // Two free models in parallel: each knows songs the other misses. Plus Genius search.
+    const [first, second, fromGenius] = await Promise.all([
+      askModel(env.AI_MODEL || DEFAULT_AI_MODEL, text, language, env),
+      askModel(SECOND_IDENTIFY_MODEL, text, language, env),
+      geniusSearch(text, env),
+    ]);
+    const seen = new Set<string>();
+    const songs = [...first.slice(0, 1), ...second.slice(0, 1), ...first, ...second, ...fromGenius].filter((s) => {
+      const k = s.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return k && !seen.has(k) && (seen.add(k), true);
+    }).slice(0, 6);
+    const out = { songs };
+    if (env.TRANSLATIONS && songs.length) await env.TRANSLATIONS.put(cacheKey, JSON.stringify(out), { expirationTtl: CACHE_TTL });
+    return json(out);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Identify failed";
+    return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
+  }
+}
+
+const SECOND_IDENTIFY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+
+type Suggestion = { title: string; artist: string; film: string; source: string };
+
+async function askModel(model: string, text: string, language: string, env: Env): Promise<Suggestion[]> {
+  try {
+    const result = (await env.AI!.run(model as any, {
       messages: [
         {
           role: "system",
           content:
             "You identify songs from a few lines of their lyrics, as heard by speech recognition (so words may be misheard or spelled loosely). " +
-            "Reply with up to 3 real songs whose lyrics most likely contain these lines, best guess first: the song's usual title (as it is commonly written in English letters), the main singers, and the film or album. " +
+            "Reply with up to 3 real songs whose lyrics most likely contain these lines, best guess first: the song's usual short title (as it is commonly written in English letters, without the film or singers in it), the main singers, and the film or album. " +
             "Often a phrase from the lines is itself the song's title or its hook. Give your best guesses even when unsure: every guess is checked against the real lyrics, so a wrong guess costs nothing, but an empty list loses the song. " +
             "Leave the list empty only when the text isn't song lyrics at all.",
         },
@@ -464,27 +490,28 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
     } as any)) as { response?: unknown };
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
-    const fromModel = ((parsed as { songs?: unknown[] })?.songs ?? [])
+    return ((parsed as { songs?: unknown[] })?.songs ?? [])
       .filter((s: any) => s && typeof s.title === "string" && s.title.trim())
       .slice(0, 3)
-      .map((s: any) => ({ title: String(s.title).trim(), artist: String(s.artist || "").trim(), film: String(s.film || "").trim(), source: "ai" }));
-    // Genius searches lyrics text too; its hits come first when there are any.
-    const fromGenius = await geniusSearch(text, env);
-    const seen = new Set<string>();
-    const songs = [...fromGenius, ...fromModel].filter((s) => {
-      const k = s.title.toLowerCase().replace(/[^a-z0-9]/g, "");
-      return k && !seen.has(k) && (seen.add(k), true);
-    }).slice(0, 5);
-    const out = { songs };
-    if (env.TRANSLATIONS && songs.length) await env.TRANSLATIONS.put(cacheKey, JSON.stringify(out), { expirationTtl: CACHE_TTL });
-    return json(out);
+      .map((s: any) => ({
+        title: shortTitle(String(s.title)),
+        artist: String(s.artist || "").trim(),
+        film: String(s.film || "").trim(),
+        source: model === SECOND_IDENTIFY_MODEL ? "ai2" : "ai",
+      }))
+      .filter((s: Suggestion) => s.title.length >= 2 && s.title.length <= 60);
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Identify failed";
-    return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
+    console.log(`identify: ${model} failed: ${e instanceof Error ? e.message : e}`);
+    return [];
   }
 }
 
-async function geniusSearch(text: string, env: Env): Promise<{ title: string; artist: string; film: string; source: string }[]> {
+/** "Koi Ladki Hai (from Dil To Pagal Hai)" → "Koi Ladki Hai". */
+function shortTitle(title: string): string {
+  return title.replace(/\s*[(\[].*$/, "").replace(/\s+-\s+.*$/, "").trim() || title.trim();
+}
+
+async function geniusSearch(text: string, env: Env): Promise<Suggestion[]> {
   if (!env.GENIUS_TOKEN) return [];
   try {
     const u = new URL("https://api.genius.com/search");
@@ -492,10 +519,26 @@ async function geniusSearch(text: string, env: Env): Promise<{ title: string; ar
     const r = await fetch(u.toString(), { headers: { Authorization: `Bearer ${env.GENIUS_TOKEN}` } });
     if (!r.ok) return [];
     const data = (await r.json()) as any;
-    return (data?.response?.hits || [])
-      .filter((h: any) => h?.type === "song" && h?.result?.title)
-      .slice(0, 3)
-      .map((h: any) => ({ title: String(h.result.title), artist: String(h.result.primary_artist?.name || ""), film: "", source: "genius" }));
+    const out: Suggestion[] = [];
+    for (const h of data?.response?.hits || []) {
+      if (h?.type !== "song" || !h?.result?.title) continue;
+      let title = String(h.result.title);
+      let artist = String(h.result.primary_artist?.name || "");
+      // Genius's own transliteration pages: "Udit Narayan - Koi Ladki Hai (Romanized)".
+      if (/^genius\b/i.test(artist)) {
+        if (!/romani[sz]ed/i.test(title)) continue; // translations etc.
+        const m = title.match(/^(.+?)\s+[-–]\s+(.+)$/);
+        if (!m) continue;
+        artist = m[1].trim();
+        title = m[2];
+      }
+      title = title.replace(/\s*\((?:romani[sz]ed|english translation)\)\s*/gi, " ").trim();
+      // Only Latin or Indic/Arabic script: Japanese, Korean etc. pages are noise here.
+      if (/[^\p{Script=Latin}\p{Script=Devanagari}\p{Script=Gurmukhi}\p{Script=Arabic}\p{N}\p{P}\p{Zs}\p{S}\p{M}]/u.test(title + artist)) continue;
+      out.push({ title, artist, film: "", source: "genius" });
+      if (out.length >= 3) break;
+    }
+    return out;
   } catch {
     return [];
   }
