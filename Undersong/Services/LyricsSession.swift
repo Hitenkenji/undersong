@@ -371,6 +371,8 @@ final class LyricsSession {
     private var songBoundaryAt: TimeInterval = -.infinity
     private var boundaryQuietSince: TimeInterval?
     private var loudLevel: Float = 0.05
+    /// Songs whose lyrics didn't match what was sung, and when.
+    private var rejectedGroups: [String: TimeInterval] = [:]
 
     /// A second or more of near-silence usually means one video ended and another is
     /// starting: the next song is then accepted on the first two matching guesses.
@@ -468,6 +470,10 @@ final class LyricsSession {
             return
         }
         let group = matchingGroup(for: identity)
+        if viaMic, let rejectedAt = rejectedGroups[group], now - rejectedAt < 300 {
+            print("[Undersong] match \(identity.title): ignored, its lyrics didn't match the singing")
+            return
+        }
         if viaMic {
             recentMatches.append((group, identity, songTime - now, now))
             recentMatches.removeAll { $0.clock < now - 90 }
@@ -1216,6 +1222,13 @@ final class LyricsSession {
             case .jumped(_, let by) where phase == .following:
                 syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
             case .unknownSegment where phase == .following:
+                // The singing doesn't match this song's lyrics. When song recognition named
+                // it (its catalogue sometimes mislabels a recording), stop trusting that
+                // name for a while, or it would keep switching back.
+                if let song, !mashupMode, songLyrics.count <= 1 {
+                    rejectedGroups[Self.songGroup(song)] = now
+                    print("[Undersong] lyrics don't match the singing: not trusting \(song.title) for 5 min")
+                }
                 // Try to name the new part from its words before falling back.
                 Task { await identifyByWords() }
                 syncNote = songLyrics.count > 1 || medley.isMashup
