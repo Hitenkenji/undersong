@@ -116,14 +116,27 @@ enum YouTubeTimeline {
     #if DEBUG
     private static func fetch(_ url: URL) async -> String? {
         var request = URLRequest(url: url, timeoutInterval: 12)
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+        // A desktop browser: the mobile site embeds its data differently.
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         // Skips the cookie consent page shown in some regions.
         request.setValue("CONSENT=YES+1; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return String(data: data, encoding: .utf8)
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request) } catch {
+            print("[Undersong] youtube page \(url.path): \(error.localizedDescription)")
+            return nil
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let final = response.url?.host ?? "?"
+        guard status == 200, var page = String(data: data, encoding: .utf8) else {
+            print("[Undersong] youtube page \(url.path): HTTP \(status) from \(final), \(data.count) bytes")
+            return nil
+        }
+        // m.youtube.com escapes its embedded JSON quotes as \x22.
+        if page.contains("\\x22") { page = page.replacingOccurrences(of: "\\x22", with: "\"") }
+        print("[Undersong] youtube page \(url.path): \(data.count) bytes from \(final), videoIds: \(page.components(separatedBy: "\"videoId\"").count - 1), description: \(page.contains("shortDescription"))")
+        return page
     }
     #endif
 

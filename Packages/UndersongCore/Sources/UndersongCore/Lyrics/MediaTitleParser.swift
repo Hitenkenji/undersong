@@ -21,7 +21,8 @@ public enum MediaTitleParser {
         "slowed + reverb", "slowed reverb", "sped up", "lofi", "lo-fi",
     ]
 
-    public static let mashupWords = ["mashup", "medley", "mash-up", "mash up", "megamix", "nonstop", "non-stop", "non stop"]
+    public static let mashupWords = ["mashup", "medley", "mash-up", "mash up", "megamix", "nonstop", "non-stop", "non stop",
+                                     "jukebox", "back to back", "back2back", "songs collection", "hits collection"]
 
     public static func parse(_ raw: String) -> Result {
         var text = raw.replacingOccurrences(of: "\n", with: " ")

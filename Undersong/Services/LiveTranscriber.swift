@@ -23,6 +23,12 @@ final class LiveTranscriber {
     private var failures = 0
     private let lock = NSLock()
     private(set) var language: SongLanguage?
+    /// iOS 26's on-device recognizer (`OnDeviceSpeech`), once it's running; typed `Any`
+    /// so this class still builds for iOS 18.
+    private var onDevice: AnyObject?
+    private var onDeviceFinal: [HeardWord] = []
+    private var onDeviceVolatile: [HeardWord] = []
+    private var generation = 0
 
     static func requestPermission() async -> Bool {
         await withCheckedContinuation { cont in
@@ -45,9 +51,64 @@ final class LiveTranscriber {
         }
         print("[Undersong] speech for \(language.rawValue): \(recognizer.map { $0.locale.identifier } ?? "unavailable")")
         beginRequest()
+        startOnDevice(language)
+    }
+
+    /// Moves to iOS 26's on-device recognizer when it knows the language (Hindi is tried
+    /// for Urdu and Punjabi too). The older recognizer keeps listening until it's ready.
+    private func startOnDevice(_ language: SongLanguage) {
+        #if compiler(>=6.2)
+        guard #available(iOS 26.0, *) else { return }
+        generation += 1
+        let mine = generation
+        let identifiers = [language.speechLocaleIdentifier] + ([.urdu, .punjabi].contains(language) ? [SongLanguage.hindi.speechLocaleIdentifier] : [])
+        Task { [weak self] in
+            for identifier in identifiers {
+                let speech = OnDeviceSpeech()
+                speech.onWords = { [weak self] words, final in self?.heardOnDevice(words, final: final) }
+                guard await speech.start(localeIdentifier: identifier) else { continue }
+                guard let self, self.generation == mine else { speech.stop(); return }
+                // Hand over: stop the older recognizer.
+                self.task?.cancel()
+                self.request?.endAudio()
+                self.task = nil
+                self.request = nil
+                self.lock.withLock { self.onDevice = speech }
+                return
+            }
+        }
+        #endif
+    }
+
+    private func heardOnDevice(_ words: [HeardWord], final: Bool) {
+        let all: [HeardWord] = lock.withLock {
+            if final {
+                onDeviceFinal.append(contentsOf: words)
+                onDeviceVolatile = []
+            } else {
+                onDeviceVolatile = words
+            }
+            let cutoff = SessionClock.now - 30
+            onDeviceFinal.removeAll { $0.time < cutoff }
+            recentWords = onDeviceFinal + onDeviceVolatile
+            return recentWords
+        }
+        if final, let first = words.first {
+            onPhrase?(words.map(\.text).joined(separator: " "), first.time)
+            print("[Undersong] heard: \(all.suffix(8).map(\.text).joined(separator: " "))")
+        }
     }
 
     func stop() {
+        generation += 1
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), let speech = lock.withLock({ onDevice }) as? OnDeviceSpeech { speech.stop() }
+        #endif
+        lock.withLock {
+            onDevice = nil
+            onDeviceFinal = []
+            onDeviceVolatile = []
+        }
         task?.cancel()
         request?.endAudio()
         task = nil
@@ -56,6 +117,12 @@ final class LiveTranscriber {
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), let speech = lock.withLock({ onDevice }) as? OnDeviceSpeech {
+            speech.append(buffer)
+            return
+        }
+        #endif
         request?.append(buffer)
         let now = SessionClock.now
         if let retryAt, now >= retryAt {

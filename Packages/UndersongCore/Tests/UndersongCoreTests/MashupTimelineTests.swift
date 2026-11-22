@@ -46,6 +46,32 @@ final class MashupTimelineTests: XCTestCase {
         XCTAssertEqual(t.entry(at: 1262)?.entry.title, "Yeh Jo Teri Payalon Ki Chhan Chhan")
     }
 
+    func testNumberedList() throws {
+        let text = """
+        Pehli Baar Dil Yun Bekaraar (0:23)
+        2.  Humko Humise Chura Lo (1:27)
+        9.  Yeh Jo Teri Payalon Ki Chhan Chhan (10:38)
+        14. Dil Ne Yeh Kaha Hai Dil Se (21:58)
+        17. Sajan Teri Dulhan (27:08)
+        """
+        let t = try XCTUnwrap(MashupTimeline.parse(text))
+        XCTAssertEqual(t.entries.map(\.title), ["Pehli Baar Dil Yun Bekaraar", "Humko Humise Chura Lo", "Yeh Jo Teri Payalon Ki Chhan Chhan",
+                                                 "Dil Ne Yeh Kaha Hai Dil Se", "Sajan Teri Dulhan"])
+        XCTAssertEqual(t.entry(at: 1263)?.entry.title, "Yeh Jo Teri Payalon Ki Chhan Chhan")
+    }
+
+    func testBracketsHoursAndFilms() throws {
+        let text = """
+        Tracklist:
+        [00:00] Kesariya – Brahmastra
+        [3:45] Tum Hi Ho - Aashiqui 2
+        [1:02:03] Raataan Lambiyan – Shershaah
+        """
+        let t = try XCTUnwrap(MashupTimeline.parse(text))
+        XCTAssertEqual(t.entries.map(\.start), [0, 225, 3723])
+        XCTAssertEqual(t.entries.map { $0.candidates.first?.title }, ["Kesariya", "Tum Hi Ho", "Raataan Lambiyan"])
+    }
+
     func testNeedsTwoSongs() {
         XCTAssertNil(MashupTimeline.parse("Uploaded 3:45 ago"))
         XCTAssertNil(MashupTimeline.parse("No times here"))
