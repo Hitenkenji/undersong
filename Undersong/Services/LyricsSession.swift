@@ -120,6 +120,12 @@ final class LyricsSession {
             return "Loading the lyrics…"
         case .following:
             if pendingVerification != nil { return "Checking it's the right song…" }
+            // The video's time ("1:23") places the song exactly, but YouTube hides it while
+            // playing: ask for a tap once the song has waited a while.
+            if isScreenReading, isTitleSongShown, medley.activeTracker?.status == .searching,
+               let since = shownSince, SessionClock.now - since > 12 {
+                return "Tap the video once to show its time, so Undersong can line up the lyrics"
+            }
             return nil   // the lyrics (or the "finding your place" wave) say enough
         case .transcribing:
             return "No lyrics found: translating what it hears"
@@ -456,6 +462,8 @@ final class LyricsSession {
     /// now and then. If it matches, it stays the source for this session.
     private var micTrialUntil: TimeInterval = 0
     private var micPreferred = false
+    private var micTrialPeak: Float = 0
+    private var micTrialReported = true
 
     private func matchHeard(at clock: TimeInterval) {
         lastMatchAt = clock
@@ -474,11 +482,19 @@ final class LyricsSession {
         let unconfirmed = phase == .following && now - lastMatchAt > 30 && !singingMatchesCurrentSong()
         let stuck = phase == .listening || phase == .transcribing || unplaced || unconfirmed
         var yield = micUsable && phoneSound && micPreferred
+        if now >= micTrialUntil, !micTrialReported {
+            micTrialReported = true
+            // A mic started while the app was in the background (the floating window's ▶)
+            // can hear nothing at all.
+            print("[Undersong] mic turn over: loudest \(String(format: "%.3f", micTrialPeak))\(micTrialPeak < 0.003 ? " (the mic heard nothing)" : "")")
+        }
         if micUsable, phoneSound, !micPreferred {
             if now < micTrialUntil {
                 yield = true
             } else if stuck, let since = phoneSoundSince, now - max(since, lastMatchAt, micTrialUntil) > 30 {
                 micTrialUntil = now + 20
+                micTrialPeak = 0
+                micTrialReported = false
                 yield = true
                 print("[Undersong] no matches from the phone's sound in 30 s: trying the mic for 20 s")
             }
@@ -501,6 +517,7 @@ final class LyricsSession {
     private func heardLevel(_ value: Float) {
         level = value
         let now = SessionClock.now
+        if now < micTrialUntil { micTrialPeak = max(micTrialPeak, value) }
         // How loud the music usually is here (speaker distance and volume vary a lot):
         // a pause is a real drop from that, not just a soft passage.
         if value >= 0.03 { loudLevel = loudLevel * 0.98 + value * 0.02 }

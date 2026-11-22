@@ -183,7 +183,7 @@ struct LyricsCardView: View {
 
     private var placeholder: some View {
         VStack(spacing: 8) {
-            if session.phase == .following {
+            if session.phase == .following, session.statusLine == nil {
                 FindingPlaceView(size: 17 * settings.textScale)
             } else {
                 Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
