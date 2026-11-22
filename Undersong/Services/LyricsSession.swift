@@ -513,7 +513,13 @@ final class LyricsSession {
                 // track while a Hindi song plays): say "Checking the song…" instead.
                 let plausible = recentMatches.filter { !looksForeign($0.identity) }
                 let leader = Set(plausible.map(\.group)).max { playbackChain($0) < playbackChain($1) }
-                tentativeSong = plausible.last { $0.group == leader }?.identity
+                // Only a song heard at least twice.
+                var guess: SongIdentity?
+                if let leader {
+                    let hits = plausible.filter { $0.group == leader }
+                    if playbackChain(leader) >= 2 || hits.count >= 2 { guess = hits.last?.identity }
+                }
+                tentativeSong = guess
             }
             // Mashups and remixes cut a song up, so its matches don't stay in step. The same
             // song heard again and again, far more than anything else, is real anyway.
@@ -920,12 +926,24 @@ final class LyricsSession {
         defer { isIdentifyingByWords = false }
         let language = songLanguage ?? settings.listeningLanguages.first
         let roman = Transliterator.romanize(text, language: language, style: .casual).text
-        let queries = Array(NSOrderedSet(array: [roman, text]).compactMap { $0 as? String })
-        // Line the heard words up in the lyrics' own script too (English letters).
+        // LRCLIB keeps most Bollywood lyrics in English letters: line the heard words up,
+        // and search, in that script too.
         let heardRoman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         print("[Undersong] identifying by words: \(roman)")
-        var found = await lyricsFinder.identify(byWords: heard, queries: queries)
-        if found == nil { found = await lyricsFinder.identify(byWords: heardRoman, queries: [roman]) }
+        var found = await matchCandidates(heard: heard, heardRoman: heardRoman)
+        if found == nil {
+            // Short runs of words find a song better than a long, partly misheard stretch.
+            let tokens = TextNormalizer.tokens(roman).filter { $0.count >= 2 }
+            var queries: [String] = []
+            var end = tokens.count
+            while end >= 5, queries.count < 4 {
+                queries.append(tokens[max(0, end - 6)..<end].joined(separator: " "))
+                end -= 4
+            }
+            if tokens.count > 6 { queries.append(tokens.suffix(12).joined(separator: " ")) }
+            found = await lyricsFinder.identify(byWords: heardRoman, queries: queries)
+        }
+        if found == nil, text != roman { found = await lyricsFinder.identify(byWords: heard, queries: [text]) }
         guard let found, phase == .listening || phase == .transcribing || medley.isMashup || mashupMode else { return }
         print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
         let identity = found.identity
@@ -1096,6 +1114,34 @@ final class LyricsSession {
             return true
         }
         return false
+    }
+
+    /// Lyrics of songs recognition suggested, by group, for checking against the words.
+    private var candidateLyrics: [String: Lyrics?] = [:]
+
+    /// Checks the heard words against the songs recognition has suggested: when it can't
+    /// decide (a mislabelled recording, a mashup), the singing can.
+    private func matchCandidates(heard: [HeardWord], heardRoman: [HeardWord]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        let now = SessionClock.now
+        var candidates: [String: SongIdentity] = [:]
+        for m in recentMatches where rejectedGroups[m.group].map({ now - $0 > 300 }) ?? true {
+            if let current = song, Self.songGroup(current) == m.group { continue }
+            // Prefer the fullest title of each group.
+            if (candidates[m.group]?.title.count ?? 0) < m.identity.title.count { candidates[m.group] = m.identity }
+        }
+        var best: (identity: SongIdentity, lyrics: Lyrics, confidence: Double)?
+        for (group, identity) in candidates.prefix(5) {
+            if candidateLyrics[group] == nil { candidateLyrics[group] = .some(await lyricsFinder.find(identity)?.lyrics) }
+            guard let lyrics = candidateLyrics[group] ?? nil else { continue }
+            let aligner = LyricAligner(lyrics: lyrics)
+            let match = [aligner.align(heardRoman), aligner.align(heard)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+            guard let match else { continue }
+            print("[Undersong] words vs \(identity.title): \(match.matchedWords) words, \(Int(match.confidence * 100))%")
+            if match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.confidence ?? 0) {
+                best = (identity, lyrics, match.confidence)
+            }
+        }
+        return best
     }
 
     private func appendHeardLine(_ text: String) {
@@ -1311,6 +1357,7 @@ final class LyricsSession {
     private func reset() {
         mashupMode = false
         cloudWords = []
+        candidateLyrics = [:]
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil
