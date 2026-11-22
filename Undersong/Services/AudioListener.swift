@@ -13,6 +13,8 @@ final class AudioListener {
     private(set) var isRunning = false
     /// Rough input level (0…1) for the listening orb and the "no music" auto-stop.
     var onLevel: (@Sendable (Float) -> Void)?
+    /// True while another source (the phone's own sound) is used instead of the mic.
+    var isSuppressed: (@Sendable () -> Bool)?
 
     /// true when a phone or FaceTime call (or another recorder) takes the mic away,
     /// false when iOS hands it back.
@@ -71,7 +73,7 @@ final class AudioListener {
         }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, time in
-            guard let self else { return }
+            guard let self, self.isSuppressed?() != true else { return }
             for consumer in self.consumers { consumer(buffer, time) }
             if let onLevel = self.onLevel { onLevel(Self.level(of: buffer)) }
         }

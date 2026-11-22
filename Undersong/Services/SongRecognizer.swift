@@ -14,7 +14,11 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         var artworkURL: URL?
     }
 
-    private let session = SHSession()
+    private var session = SHSession()
+    /// The mic and the phone's own sound (screen reading) come in different formats, and
+    /// from different threads: one stream at a time, restarted when the format changes.
+    private let appendLock = NSLock()
+    private var lastFormat: AVAudioFormat?
     var onMatch: (@Sendable (Match) -> Void)?
     var onNoMatch: (@Sendable () -> Void)?
 
@@ -30,6 +34,15 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     private var generatorStart: TimeInterval = 0
 
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
+        appendLock.lock()
+        defer { appendLock.unlock() }
+        if let lastFormat, lastFormat != buffer.format {
+            print("[Undersong] Shazam: audio now \(Int(buffer.format.sampleRate)) Hz, restarting the matcher")
+            session = SHSession()
+            session.delegate = self
+            generator = nil
+        }
+        lastFormat = buffer.format
         session.matchStreamingBuffer(buffer, at: time)
         guard shortWindows else { generator = nil; return }
         let now = SessionClock.now

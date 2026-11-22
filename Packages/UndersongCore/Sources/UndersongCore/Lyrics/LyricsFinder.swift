@@ -92,6 +92,35 @@ public struct LyricsFinder: Sendable {
         return best.map { (identity: $0.0, lyrics: $0.1, confidence: $0.2) }
     }
 
+    /// Checks a suggested title (from the backend, whose artist and film are often wrong)
+    /// against the heard words: every LRCLIB song with a title like it is aligned with
+    /// the singing, and the best one that really matches wins. `heard` holds the words in
+    /// each script worth trying.
+    public func check(title: String, heard: [[HeardWord]]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        let clean = LRCLIBClient.cleanTitle(title)
+        let words = clean.split(separator: " ")
+        var queries: [[URLQueryItem]] = [[URLQueryItem(name: "track_name", value: clean)], [URLQueryItem(name: "q", value: clean)]]
+        // A half-remembered title ("Are Re Yeh Kya Hua" for "Are Re Are"): its opening words.
+        if words.count > 3 { queries.append([URLQueryItem(name: "q", value: words.prefix(3).joined(separator: " "))]) }
+        var best: (SongIdentity, Lyrics, Double)?
+        var seen = Set<Int>()
+        for query in queries {
+            guard let records = try? await lrclib.search(query) else { continue }
+            for record in records.prefix(8) where seen.insert(record.id).inserted && record.instrumental != true {
+                guard let lyrics = try? LRCLIBClient.lyrics(from: record) else { continue }
+                let aligner = LyricAligner(lyrics: lyrics)
+                guard let match = heard.compactMap({ aligner.align($0) }).max(by: { $0.confidence < $1.confidence }),
+                      match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.2 ?? 0) else { continue }
+                let identity = SongIdentity(title: record.trackName ?? title, artist: record.artistName ?? "",
+                                            album: record.albumName, duration: record.duration)
+                best = (identity, lyrics, match.confidence)
+            }
+            onSearch?("title: \(query.first?.value ?? "")", records.prefix(3).map { "\($0.trackName ?? "?") / \($0.artistName ?? "?")" })
+            if best != nil { break }
+        }
+        return best.map { (identity: $0.0, lyrics: $0.1, confidence: $0.2) }
+    }
+
     /// Tries each guess from a title (see `MediaTitleParser`) until one has lyrics.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
         for candidate in candidates.prefix(6) {

@@ -40,6 +40,12 @@ final class LyricsSession {
     /// Lyrics keep running on their timing (and Apple Music) and listening resumes by itself.
     private(set) var micPause: MicPause?
     enum MicPause: Equatable { case onCall, busy }
+    /// True while screen reading hands over the phone's own sound (used instead of the mic).
+    private(set) var hearsPhoneSound = false
+    /// The pause to show: none while the phone's own sound keeps Undersong listening.
+    var shownPause: MicPause? { hearsPhoneSound ? nil : micPause }
+    /// Whether anything is being heard: the mic, or the phone's own sound.
+    private var hearing: Bool { micPause == nil || hearsPhoneSound }
     var showPaywall = false
     private(set) var paywallReason: PaywallView.Reason = .upgrade
 
@@ -144,6 +150,7 @@ final class LyricsSession {
     private var modelContext: ModelContext?
 
     private let audio = AudioListener()
+    private let appAudio = AppAudioFeed()
     private let recognizer = SongRecognizer()
     private let transcriber = LiveTranscriber()
     private let lyricsFinder: LyricsFinder = {
@@ -278,6 +285,8 @@ final class LyricsSession {
     func stop() {
         loop?.cancel()
         loop = nil
+        appAudio.stop()
+        hearsPhoneSound = false
         audio.stop()
         transcriber.stop()
         liveActivity.end()
@@ -326,6 +335,14 @@ final class LyricsSession {
             recognizer.append(buffer, at: time)
             transcriber.append(buffer)
             singing.append(buffer)
+        }
+        // The phone's own sound, from screen reading, replaces the mic while it plays.
+        audio.isSuppressed = { [appAudio] in appAudio.isFlowing }
+        appAudio.onBuffer = { [weak self, recognizer, singing] buffer, time in
+            recognizer.append(buffer, at: time)
+            singing.append(buffer)
+            let level = AudioListener.level(of: buffer)
+            Task { @MainActor in self?.heardLevel(level) }
         }
         singing.onWords = { [weak self] words in
             Task { @MainActor in
@@ -934,7 +951,7 @@ final class LyricsSession {
         let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck
             || (phase == .listening && now - listeningSince > 4)
-        singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && micPause == nil && isActive && needsNaming
+        singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         let language = songLanguage ?? settings.listeningLanguages.first
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
     }
@@ -1223,18 +1240,29 @@ final class LyricsSession {
     /// The suggested song whose real lyrics best match what was sung, if any matches well.
     private func check(_ songs: [SongIdentity], heard: [HeardWord], heardRoman: [HeardWord]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
         var best: (identity: SongIdentity, lyrics: Lyrics, confidence: Double)?
-        for identity in songs.prefix(3) {
+        var tried = Set<String>()
+        for identity in songs.prefix(6) where tried.insert(TextNormalizer.normalize(identity.title)).inserted {
             let group = Self.songGroup(identity)
             if candidateLyrics[group] == nil { candidateLyrics[group] = .some(await lyricsFinder.find(identity)?.lyrics) }
-            guard let lyrics = candidateLyrics[group] ?? nil else {
+            if let lyrics = candidateLyrics[group] ?? nil {
+                let aligner = LyricAligner(lyrics: lyrics)
+                let match = [aligner.align(heardRoman), aligner.align(heard)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+                if let match {
+                    print("[Undersong] words vs \(identity.title) (suggested): \(match.matchedWords) words, \(Int(match.confidence * 100))%")
+                    if match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.confidence ?? 0) {
+                        best = (identity, lyrics, match.confidence)
+                    }
+                }
+            } else {
                 print("[Undersong] words vs \(identity.title): no lyrics found")
-                continue
             }
-            let aligner = LyricAligner(lyrics: lyrics)
-            guard let match = [aligner.align(heardRoman), aligner.align(heard)].compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }) else { continue }
-            print("[Undersong] words vs \(identity.title) (suggested): \(match.matchedWords) words, \(Int(match.confidence * 100))%")
-            if match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.confidence ?? 0) {
-                best = (identity, lyrics, match.confidence)
+            if best != nil { break }
+            // The suggested artist or film is often wrong, and the title only half right:
+            // try every song with a title like it.
+            if let found = await lyricsFinder.check(title: identity.title, heard: [heardRoman, heard]) {
+                print("[Undersong] words vs songs titled like \(identity.title): \(found.identity.title) / \(found.identity.artist), \(Int(found.confidence * 100))%")
+                best = found
+                break
             }
         }
         return best
@@ -1352,6 +1380,7 @@ final class LyricsSession {
     // MARK: - Loop
 
     private func startLoop() {
+        appAudio.start()
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -1370,13 +1399,19 @@ final class LyricsSession {
 
         // While the mic is taken (a call), keep the lyrics on their timing, follow Apple
         // Music if it's playing, and quietly check every few seconds for the mic.
+        let phoneSound = appAudio.isFlowing
+        if phoneSound != hearsPhoneSound {
+            hearsPhoneSound = phoneSound
+            print("[Undersong] listening to \(phoneSound ? "the phone's own sound" : "the mic")\(micPause == .onCall ? " (on a call)" : "")")
+        }
         if micPause != nil {
-            if now - lastMicRetry > 4 { resumeMic() }
+            // During a call the mic comes back when it ends (CallKit says so): don't keep asking.
+            if now - lastMicRetry > (micPause == .onCall && calls.isOnCall ? 30 : 4) { resumeMic() }
             if now - lastAppleMusicSync > 5 { lastAppleMusicSync = now; Task { await syncWithAppleMusic() } }
         }
 
         // No song yet, or a mashup: keep trying to name what's sung from its words.
-        if micPause == nil, (phase == .listening && now - listeningSince > 12) || mashupMode || phase == .transcribing {
+        if hearing, (phase == .listening && now - listeningSince > 12) || mashupMode || phase == .transcribing {
             Task { await identifyByWords() }
         }
 
@@ -1390,7 +1425,7 @@ final class LyricsSession {
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
         // this also notices when the singing moves to another song.
-        if micPause == nil, !medley.trackers.isEmpty, now - lastIngest > 3 {
+        if hearing, !medley.trackers.isEmpty, now - lastIngest > 3 {
             lastIngest = now
             switch medley.ingest(heardWindow(), atClock: now) {
             case .switched(_, let to):
@@ -1443,7 +1478,7 @@ final class LyricsSession {
         }
 
         // Never keep listening when nothing is playing (the mic is silent during a call, so skip then).
-        if micPause == nil, level < 0.02 {
+        if hearing, level < 0.02 {
             if quietSince == nil { quietSince = now }
             // With the floating window or screen reading on, the user is clearly in the
             // middle of something (choosing the next video, an ad): wait much longer.

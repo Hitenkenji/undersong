@@ -25,8 +25,12 @@ final class CloudSinging: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var failures = 0
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: CloudSinging.sampleRate, channels: 1, interleaved: true)!
+    /// The mic and the phone's own sound arrive on different threads.
+    private let appendLock = NSLock()
 
     func append(_ buffer: AVAudioPCMBuffer) {
+        appendLock.lock()
+        defer { appendLock.unlock() }
         guard isWanted else {
             lock.withLock { samples.removeAll(keepingCapacity: true) }
             return

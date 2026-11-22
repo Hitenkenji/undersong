@@ -20,8 +20,8 @@ struct LyricsCardView: View {
                     .foregroundStyle(Theme.ink)
                     .help(session.mashupTitles.joined(separator: " · "))
             }
-            if let pause = session.micPause {
-                Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends."
+            if let pause = session.shownPause {
+                Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends, or start screen reading to keep going with your iPhone's sound."
                                        : "Another app is using the microphone. Undersong will start listening when it's free.",
                       systemImage: pause == .onCall ? "phone.fill" : "mic.slash")
                     .font(.caption)
@@ -197,7 +197,7 @@ struct LyricsCardView: View {
     }
 
     private var placeholderText: String {
-        if session.micPause != nil, session.phase == .listening {
+        if session.shownPause != nil, session.phase == .listening {
             return "Paused for now"
         }
         return switch session.phase {

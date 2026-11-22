@@ -1,3 +1,4 @@
+import AudioToolbox
 import CoreMedia
 import ReplayKit
 import Vision
@@ -14,6 +15,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastFrame: CFTimeInterval = 0
     private var busy = false
     private let interval: CFTimeInterval = 1.2
+    /// The phone's own sound, for the app to recognise (see `AppAudioPipe`).
+    private let audioOut = AppAudioPipe.Writer()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         SharedStore.defaults.set(true, forKey: SharedStore.Key.screenReading)
@@ -21,6 +24,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         SharedStore.defaults.set(false, forKey: SharedStore.Key.screenReading)
+        audioOut.finish()
     }
 
     override func broadcastPaused() {
@@ -32,6 +36,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+        if sampleBufferType == .audioApp {
+            if let (samples, rate) = Self.mono16(sampleBuffer) { audioOut.write(samples, rate: rate) }
+            return
+        }
         guard sampleBufferType == .video else { return }
         let now = CACurrentMediaTime()
         guard !busy, now - lastFrame >= interval, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -65,6 +73,59 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
             }
         }
+    }
+
+    /// The buffer's sound as 16-bit mono samples, whatever ReplayKit's format (16-bit or
+    /// float, interleaved or not, either byte order).
+    static func mono16(_ sampleBuffer: CMSampleBuffer) -> ([Int16], Double)? {
+        guard let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+              asbd.mFormatID == kAudioFormatLinearPCM, asbd.mSampleRate > 0 else { return nil }
+        let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+        let channels = max(1, Int(asbd.mChannelsPerFrame))
+        guard frames > 0 else { return nil }
+        var needed = 0
+        CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, bufferListSizeNeededOut: &needed, bufferListOut: nil, bufferListSize: 0,
+                                                                blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil)
+        guard needed > 0 else { return nil }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: needed, alignment: 16)
+        defer { raw.deallocate() }
+        let list = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+        var block: CMBlockBuffer?
+        guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: needed,
+                                                                      blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
+                                                                      flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+                                                                      blockBufferOut: &block) == noErr else { return nil }
+        let buffers = UnsafeMutableAudioBufferListPointer(list)
+        let flags = asbd.mFormatFlags
+        let isFloat = flags & kAudioFormatFlagIsFloat != 0
+        let bigEndian = flags & kAudioFormatFlagIsBigEndian != 0
+        let separate = flags & kAudioFormatFlagIsNonInterleaved != 0
+        let bits = Int(asbd.mBitsPerChannel)
+        guard (isFloat && bits == 32) || (!isFloat && (bits == 16 || bits == 32)) else { return nil }
+
+        func sample(_ frame: Int, _ channel: Int) -> Float {
+            let buffer = separate ? buffers[min(channel, buffers.count - 1)] : buffers[0]
+            guard let data = buffer.mData else { return 0 }
+            let index = separate ? frame : frame * channels + channel
+            guard (index + 1) * bits / 8 <= Int(buffer.mDataByteSize) else { return 0 }
+            if bits == 16 {
+                let v = data.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)
+                return Float(bigEndian ? Int16(bigEndian: v) : v) / 32768
+            }
+            let v = data.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)
+            let bitsValue = bigEndian ? UInt32(bigEndian: v) : v
+            return isFloat ? Float(bitPattern: bitsValue) : Float(Int32(bitPattern: bitsValue)) / 2_147_483_648
+        }
+
+        var out = [Int16](repeating: 0, count: frames)
+        let used = separate ? min(channels, buffers.count) : channels
+        for f in 0..<frames {
+            var sum: Float = 0
+            for c in 0..<used { sum += sample(f, c) }
+            out[f] = Int16(max(-1, min(1, sum / Float(used))) * 32767)
+        }
+        return (out, asbd.mSampleRate)
     }
 
     private static func orientation(of sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {

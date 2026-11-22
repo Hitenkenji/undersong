@@ -162,9 +162,11 @@ targets:
     sources:
       - UndersongBroadcast
       - path: Shared/SharedStore.swift
+      - path: Shared/AppAudioPipe.swift
     dependencies:
       - sdk: ReplayKit.framework
       - sdk: Vision.framework
+      - sdk: AudioToolbox.framework
     entitlements:
       path: UndersongBroadcast/UndersongBroadcast.entitlements
       properties:

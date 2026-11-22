@@ -19,8 +19,8 @@ struct ScreenReadingCard: View {
                 Text(session.isScreenReading ? "Reading the screen" : prompt ? "Can't tell which song?" : "Using the YouTube app?")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 Text(session.isScreenReading
-                     ? "Undersong reads the title and captions. Stop it from the red indicator."
-                     : "Tap here, then Start Broadcast, and Undersong reads the title on screen. Or use Share › Undersong on the video.")
+                     ? "Undersong hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
+                     : "Tap here, then Start Broadcast. Undersong hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen.")
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
             Spacer(minLength: 0)

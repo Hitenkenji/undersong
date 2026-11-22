@@ -62,7 +62,7 @@ final class LyricsPiPController: NSObject {
             "\(session.position?.lineIndex ?? -1)", "\(session.position?.wordIndex ?? -1)",
             current?.text ?? "", current?.translation ?? "", settings.cardStyle.rawValue, "\(session.phase)",
             settings.pipLayout.rawValue, "\(settings.pipBackground)", "\(settings.pipTextScale)",
-            "\(String(describing: session.micPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
+            "\(String(describing: session.shownPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
             "\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)",
             "\(session.isMusicBreak)", session.sourceChip ?? "", "\(Int(session.breakCountdown ?? -1))", session.nextLine?.text ?? "",
         ].joined(separator: "|")
@@ -79,7 +79,7 @@ final class LyricsPiPController: NSObject {
                                position: session.position,
                                script: session.script,
                                phase: session.phase,
-                               micPause: session.micPause,
+                               micPause: session.shownPause,
                                isBreak: session.isMusicBreak,
                                sourceChip: session.sourceChip,
                                breakCountdown: session.breakCountdown,
