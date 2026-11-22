@@ -14,6 +14,8 @@ enum AppAudioPipe {
         /// Changes each time the extension starts a new file.
         static let generation = "appAudioGeneration"
         static let sampleRate = "appAudioRate"
+        /// The extension's latest counts, for the app's log.
+        static let status = "appAudioStatus"
     }
 
     static var fileURL: URL? {
@@ -60,6 +62,16 @@ enum AppAudioPipe {
     final class Reader {
         private var generation: Double = -1
         private var offset: UInt64 = 0
+
+        /// For the log: the extension's status and the file's age and size.
+        var diagnostics: String {
+            let status = SharedStore.defaults.string(forKey: Key.status) ?? "no status"
+            guard let url = AppAudioPipe.fileURL else { return "no App Group container; extension: \(status)" }
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attributes?[.size] as? NSNumber)?.intValue ?? -1
+            let age = (attributes?[.modificationDate] as? Date).map { Int(Date().timeIntervalSince($0)) } ?? -1
+            return "file age \(age) s, size \(size); extension: \(status)"
+        }
 
         /// Seconds since the extension last wrote, or nil when there's no file.
         var age: TimeInterval? {

@@ -15,6 +15,7 @@ final class AppAudioFeed: @unchecked Sendable {
     private var lastSound: TimeInterval = 0
     private var sampleTime: AVAudioFramePosition = 0
     private var fed = 0
+    private var lastDiagnostics: TimeInterval = 0
 
     /// True while the phone is playing something audible through screen reading.
     var isFlowing: Bool { lock.withLock { flowing } }
@@ -40,6 +41,10 @@ final class AppAudioFeed: @unchecked Sendable {
 
     private func poll() {
         let now = SessionClock.now
+        if now - lastDiagnostics > 10 {
+            lastDiagnostics = now
+            print("[Undersong] phone sound check (flowing \(isFlowing)): \(reader.diagnostics)")
+        }
         guard let age = reader.age, age < 1.5, let (samples, rate, restarted) = reader.read() else {
             setFlowing(lock.withLock { flowing } && now - lastSound < 3)
             return

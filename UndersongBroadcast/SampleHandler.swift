@@ -17,9 +17,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let interval: CFTimeInterval = 1.2
     /// The phone's own sound, for the app to recognise (see `AppAudioPipe`).
     private let audioOut = AppAudioPipe.Writer()
+    private var counts = [0, 0, 0]   // video, app sound, mic
+    private var lastStatus: CFTimeInterval = 0
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         SharedStore.defaults.set(true, forKey: SharedStore.Key.screenReading)
+        SharedStore.defaults.set("started at \(Date())", forKey: AppAudioPipe.Key.status)
     }
 
     override func broadcastFinished() {
@@ -36,6 +39,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+        switch sampleBufferType {
+        case .video: counts[0] += 1
+        case .audioApp: counts[1] += 1
+        case .audioMic: counts[2] += 1
+        @unknown default: break
+        }
+        let now = CACurrentMediaTime()
+        if now - lastStatus > 5 {
+            lastStatus = now
+            var format = "?"
+            if sampleBufferType == .audioApp, let d = CMSampleBufferGetFormatDescription(sampleBuffer),
+               let a = CMAudioFormatDescriptionGetStreamBasicDescription(d)?.pointee {
+                format = "\(Int(a.mSampleRate)) Hz \(a.mChannelsPerFrame) ch \(a.mBitsPerChannel) bit flags \(a.mFormatFlags)"
+            }
+            SharedStore.defaults.set("at \(Date()): video \(counts[0]), app sound \(counts[1]), mic \(counts[2]); last \(sampleBufferType.rawValue) \(format)",
+                                     forKey: AppAudioPipe.Key.status)
+        }
         if sampleBufferType == .audioApp {
             if let (samples, rate) = Self.mono16(sampleBuffer) { audioOut.write(samples, rate: rate) }
             return
