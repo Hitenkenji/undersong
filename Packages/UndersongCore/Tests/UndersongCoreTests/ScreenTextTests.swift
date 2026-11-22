@@ -53,6 +53,8 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(ScreenTextInterpreter.playerTime(in: "1:23 / 4:56"), 83)
         XCTAssertEqual(ScreenTextInterpreter.playerTime(in: "1:02:03 / 1:30:00"), 3723)
         XCTAssertNil(ScreenTextInterpreter.playerTime(in: "1:23"))
+        XCTAssertEqual(ScreenTextInterpreter.playerDuration(in: "1:23 / 4:56"), 296)
+        XCTAssertNil(ScreenTextInterpreter.playerDuration(in: "4:56"))
     }
 
     func testCommentsAreNotCaptions() {

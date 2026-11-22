@@ -73,6 +73,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         queue.async { [weak self] in
             defer { self?.busy = false }
             autoreleasepool {
+                // YouTube's thin red progress bar stays on screen while the video plays,
+                // when its time label is hidden: how far along it is gives the position.
+                let bar = orientation == .up ? Self.progressBar(in: pixels) : nil
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
                 // Romanised Hindi/Urdu isn't a dictionary language: don't "correct" it.
@@ -88,7 +91,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     let box = observation.boundingBox   // normalised, origin bottom-left
                     return ["t": text, "x": box.minX, "y": 1 - box.maxY, "w": box.width, "h": box.height]
                 }
-                guard let data = try? JSONSerialization.data(withJSONObject: ["at": capturedAt, "items": items, "landscape": landscape]) else { return }
+                var body: [String: Any] = ["at": capturedAt, "items": items, "landscape": landscape]
+                if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step }
+                guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
             }
         }
@@ -145,6 +150,61 @@ final class SampleHandler: RPBroadcastSampleHandler {
             out[f] = Int16(max(-1, min(1, sum / Float(used))) * 32767)
         }
         return (out, asbd.mSampleRate)
+    }
+
+    /// Finds a thin red line that starts at the screen's left edge (YouTube's progress bar
+    /// across the bottom of the video) and returns how far across it reaches, and the
+    /// fraction one step of the scan covers. Nil when there's no such line.
+    static func progressBar(in pixels: CVPixelBuffer) -> (fraction: Double, step: Double)? {
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let format = CVPixelBufferGetPixelFormatType(pixels)
+        let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
+        guard width > 100, height > 100 else { return nil }
+        let red: (Int, Int) -> Bool
+        switch format {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+            guard let lumaBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
+                  let chromaBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 1) else { return nil }
+            let luma = lumaBase.assumingMemoryBound(to: UInt8.self), chroma = chromaBase.assumingMemoryBound(to: UInt8.self)
+            let lumaRow = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)
+            // YouTube red (#FF0000) to its pink (#FF2791): strong red chroma, weak blue.
+            red = { x, y in
+                let c = (y / 2) * chromaRow + (x / 2) * 2
+                let cb = Int(chroma[c]), cr = Int(chroma[c + 1]), l = Int(luma[y * lumaRow + x])
+                return cr > 185 && cb < 165 && l > 40
+            }
+        case kCVPixelFormatType_32BGRA:
+            guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+            let p = base.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(pixels)
+            red = { x, y in
+                let i = y * row + x * 4
+                let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
+                return r > 180 && g < 100 && b < 180 && r - g > 120
+            }
+        default:
+            return nil
+        }
+        let step = 2
+        let edge = max(4, width / 100)
+        let thin = max(6, height / 200)   // a bar is at most a few points tall
+        var best: Int?
+        var y = thin
+        // The video sits in the top part of the screen in portrait.
+        while y < height * 3 / 4 - thin {
+            defer { y += step }
+            guard red(edge, y), red(edge / 2, y), !red(edge, y - thin), !red(edge, y + thin) else { continue }
+            // Follow the red to the right, allowing tiny gaps.
+            var x = edge, misses = 0, end = edge
+            while x < width - 1, misses < 3 {
+                if red(x, y) { end = x; misses = 0 } else { misses += 1 }
+                x += step
+            }
+            // Very short runs are a red icon, not a bar.
+            if end - edge >= width / 50 || end >= width - step * 3 { best = max(best ?? 0, end) }
+        }
+        guard let best else { return nil }
+        return (min(1, Double(best + 1) / Double(width)), Double(step) / Double(width))
     }
 
     private static func orientation(of sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {

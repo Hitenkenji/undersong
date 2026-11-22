@@ -122,7 +122,7 @@ final class LyricsSession {
             if pendingVerification != nil { return "Checking it's the right song…" }
             // The video's time ("1:23") places the song exactly, but YouTube hides it while
             // playing: ask for a tap once the song has waited a while.
-            if isScreenReading, isTitleSongShown, medley.activeTracker?.status == .searching,
+            if isScreenReading, isTitleSongShown, medley.activeTracker?.status == .searching, playerDuration?.title != lastScreenTitle,
                let since = shownSince, SessionClock.now - since > 12 {
                 return "Tap the video once to show its time, so Undersong can line up the lyrics"
             }
@@ -1038,8 +1038,18 @@ final class LyricsSession {
         let clock = SessionClock.now - age
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
         // hasn't, and keeps it in time while recognition can't (see `followPlayerTime`).
-        if let t = reading.playerTime, let song, phase == .following, isTitleSongShown {
-            followPlayerTime(t, seenAt: clock, song: song)
+        if let total = reading.playerDuration, total > 20 { playerDuration = (total, lastScreenTitle) }
+        if let song, phase == .following, isTitleSongShown {
+            if let t = reading.playerTime {
+                // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
+                followPlayerTime(t...(t + 1), seenAt: clock, song: song, from: "the player's time")
+            } else if let bar = body["bar"] as? Double, let step = body["barStep"] as? Double,
+                      let total = playerDuration, total.title == lastScreenTitle {
+                // The red progress bar, measured to a few pixels. YouTube may only move it
+                // once a second, so the reading can be up to a second old.
+                let t = bar * total.length, slack = step * total.length
+                followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
+            }
         }
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
         // only real captions, in the caption spot of the video, are ever shown.
@@ -1530,10 +1540,12 @@ final class LyricsSession {
     private var lastPlayerSeed: TimeInterval = 0
     private var playerOffsetSettled = false
 
-    private func followPlayerTime(_ shown: TimeInterval, seenAt clock: TimeInterval, song: SongIdentity) {
+    /// The video's length from its time label, and the title it was read under.
+    private var playerDuration: (length: TimeInterval, title: String?)?
+
+    private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
         let now = SessionClock.now
-        // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
-        let reading = (shown - clock)...(shown + 1 - clock)
+        let reading = (shown.lowerBound - clock)...(shown.upperBound - clock)
         if playerOffsetSong != song.stableKey { playerOffset = nil; playerOffsetSettled = false; playerOffsetSong = song.stableKey }
         if let known = playerOffset, known.overlaps(reading) {
             playerOffset = max(known.lowerBound, reading.lowerBound)...min(known.upperBound, reading.upperBound)
@@ -1560,9 +1572,9 @@ final class LyricsSession {
         }
         lastPlayerSeed = now
         if searching {
-            print("[Undersong] placing \(song.title) from the player's time: \(Int(shown)) s")
+            print("[Undersong] placing \(song.title) from \(source): \(Int(shown.lowerBound)) s")
         } else {
-            print("[Undersong] player's time: offset known to \(String(format: "%.2f", range.upperBound - range.lowerBound)) s")
+            print("[Undersong] \(source): offset known to \(String(format: "%.2f", range.upperBound - range.lowerBound)) s")
         }
         medley.seed(songKey: song.stableKey, songTime: offset + now, atClock: now)
     }
@@ -1964,6 +1976,7 @@ final class LyricsSession {
         micTrialUntil = 0
         playerOffset = nil
         playerOffsetSong = nil
+        playerDuration = nil
         lastMatchAt = 0
         appAudio.isYielding = false
         cloudWords = []

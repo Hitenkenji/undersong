@@ -27,6 +27,8 @@ public struct ScreenTextInterpreter: Sendable {
         public var isAd = false
         /// The player's elapsed time when its controls show ("1:23 / 4:56"), in seconds.
         public var playerTime: TimeInterval?
+        /// The video's length from the same label ("4:56"), in seconds.
+        public var playerDuration: TimeInterval?
     }
 
     /// "1:23 / 4:56" → 83.
@@ -35,6 +37,14 @@ public struct ScreenTextInterpreter: Sendable {
         guard t.range(of: #"^(\d{1,2}:)?\d{1,2}:\d{2}\s*/\s*(\d{1,2}:)?\d{1,2}:\d{2}$"#, options: .regularExpression) != nil,
               let elapsed = t.split(separator: "/").first else { return nil }
         let parts = elapsed.trimmingCharacters(in: .whitespaces).split(separator: ":").compactMap { Double($0) }
+        guard parts.count >= 2 else { return nil }
+        return parts.reduce(0) { $0 * 60 + $1 }
+    }
+
+    /// "1:23 / 4:56" → 296.
+    public static func playerDuration(in text: String) -> TimeInterval? {
+        guard playerTime(in: text) != nil, let total = text.split(separator: "/").last else { return nil }
+        let parts = total.trimmingCharacters(in: .whitespaces).split(separator: ":").compactMap { Double($0) }
         guard parts.count >= 2 else { return nil }
         return parts.reduce(0) { $0 * 60 + $1 }
     }
@@ -118,8 +128,9 @@ public struct ScreenTextInterpreter: Sendable {
         previousTexts = Set(texts)
         let freshSet = Set(fresh)
         let captions = usable.filter { freshSet.contains($0.text) && Self.isCaptionPlace($0, landscape: landscape) }.map(\.text)
-        let time = usable.lazy.compactMap { Self.playerTime(in: $0.text) }.first
-        return Reading(title: confirmedTitle, newLines: fresh, captions: captions, playerTime: time)
+        let label = usable.first { Self.playerTime(in: $0.text) != nil }?.text
+        return Reading(title: confirmedTitle, newLines: fresh, captions: captions,
+                       playerTime: label.flatMap(Self.playerTime(in:)), playerDuration: label.flatMap(Self.playerDuration(in:)))
     }
 
     static let englishWords: Set<String> = [
