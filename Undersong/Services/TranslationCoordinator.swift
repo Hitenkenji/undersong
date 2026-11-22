@@ -38,8 +38,34 @@ final class TranslationCoordinator {
         }
     }
 
-    /// Translates a song's lines. Falls back from on-device to cloud if the former fails.
+    /// Translates a song's lines with the best translator available, all free except the
+    /// optional online service:
+    /// 1. Undersong's online service, when this build has one configured.
+    /// 2. Apple Intelligence's on-device model (iPhone 15 Pro and newer): reads the song as
+    ///    a whole, so it handles poetry and idioms far better than a phrase translator.
+    /// 3. Apple's Translation framework, fed verse by verse so each line has context.
     func translate(_ request: TranslationRequest) async throws -> [TranslatedLine] {
+        if hasCloud, let lines = try? await cloud.translate(request), !lines.isEmpty {
+            return lines
+        }
+        if var lines = await AppleIntelligenceTranslator.translate(request), !lines.isEmpty {
+            print("[Undersong] translated \(lines.count)/\(request.lines.count) lines with Apple Intelligence")
+            // Fill any line the model skipped with Apple's translator.
+            let done = Set(lines.map(\.index))
+            let missing = request.lines.indices.filter { !done.contains($0) && !request.lines[$0].isEmpty }
+            if !missing.isEmpty {
+                var rest = request
+                rest.lines = missing.map { request.lines[$0] }
+                if let filled = try? await translateWithAppleTranslation(rest) {
+                    lines += filled.map { TranslatedLine(index: missing[$0.index], meaning: $0.meaning) }
+                }
+            }
+            return lines
+        }
+        return try await translateWithAppleTranslation(request)
+    }
+
+    private func translateWithAppleTranslation(_ request: TranslationRequest) async throws -> [TranslatedLine] {
         let route = await route(from: request.source, to: request.target)
         print("[Undersong] translation route \(request.source?.rawValue ?? "?") → \(request.target.rawValue): \(route)")
         if route == .onDevice {
@@ -50,10 +76,10 @@ final class TranslationCoordinator {
                 return out.enumerated().map { TranslatedLine(index: $0.offset, meaning: $0.element) }
             } catch {
                 print("[Undersong] on-device translation failed: \(error)")
-                if !hasCloud { throw error }
+                throw error
             }
         }
-        return try await cloud.translate(request)
+        throw CloudTranslator.Failure.notConfigured
     }
 
     private func onDevice(_ lines: [String], source: Locale.Language?, target: Locale.Language) async throws -> [String] {
@@ -72,19 +98,52 @@ final class TranslationCoordinator {
         while let index = pending.firstIndex(where: { $0.source == configuration?.source && $0.target == configuration?.target }) {
             let job = pending.remove(at: index)
             do {
-                let requests = job.lines.enumerated().map {
-                    TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset))
-                }
-                let responses = try await session.translations(from: requests)
-                var out = Array(repeating: "", count: job.lines.count)
-                for r in responses {
-                    if let id = r.clientIdentifier, let i = Int(id), i < out.count { out[i] = r.targetText }
-                }
-                job.continuation.resume(returning: out)
+                job.continuation.resume(returning: try await Self.translateInVerses(job.lines, session: session))
             } catch {
                 job.continuation.resume(throwing: error)
             }
         }
+    }
+}
+
+extension TranslationCoordinator {
+    /// Sends a few lines at a time as one text, so the translator sees each line in the
+    /// context of its verse, then splits the result back into lines. If the line breaks
+    /// don't survive, that verse is translated line by line instead.
+    static func translateInVerses(_ lines: [String], session: TranslationSession) async throws -> [String] {
+        var verses: [[Int]] = []
+        var current: [Int] = []
+        for (i, line) in lines.enumerated() {
+            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            if blank || current.count == 4 {
+                if !current.isEmpty { verses.append(current) }
+                current = []
+            }
+            if !blank { current.append(i) }
+        }
+        if !current.isEmpty { verses.append(current) }
+
+        var out = Array(repeating: "", count: lines.count)
+        let requests = verses.enumerated().map { v, indices in
+            TranslationSession.Request(sourceText: indices.map { lines[$0] }.joined(separator: "\n"), clientIdentifier: String(v))
+        }
+        var leftovers: [Int] = []
+        for r in try await session.translations(from: requests) {
+            guard let id = r.clientIdentifier, let v = Int(id), v < verses.count else { continue }
+            let parts = r.targetText.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if parts.count == verses[v].count {
+                for (k, i) in verses[v].enumerated() { out[i] = parts[k] }
+            } else {
+                leftovers += verses[v]
+            }
+        }
+        if !leftovers.isEmpty {
+            let single = leftovers.map { TranslationSession.Request(sourceText: lines[$0], clientIdentifier: String($0)) }
+            for r in try await session.translations(from: single) {
+                if let id = r.clientIdentifier, let i = Int(id), i < out.count { out[i] = r.targetText }
+            }
+        }
+        return out
     }
 }
 

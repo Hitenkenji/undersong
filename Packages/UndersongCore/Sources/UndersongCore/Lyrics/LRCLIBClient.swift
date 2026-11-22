@@ -131,6 +131,9 @@ public struct LRCLIBClient: Sendable {
                 if diff > 10 { s -= 3 } else { s += 1 - diff / 10 }
             }
             if r.instrumental == true { s -= 5 }
+            // Prefer lyrics in the song's own script (Devanagari, Urdu, Arabic…) over a
+            // version in English letters: they translate far better.
+            if let text = r.syncedLyrics ?? r.plainLyrics, Script.detect(in: String(text.prefix(400))) != .latin { s += 1.5 }
             return s
         }
         return records.max { score($0) < score($1) }.flatMap { score($0) > 0 ? $0 : nil }
