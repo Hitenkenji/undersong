@@ -70,7 +70,10 @@ final class AppAudioFeed: @unchecked Sendable {
             setFlowing(lock.withLock { flowing } && now - lastSound < 3)
             return
         }
-        if restarted { sampleTime = 0 }
+        // Song recognition needs a timeline that only moves forward: after a gap (skipped
+        // backlog, an ad, the mic's turn) jump ahead by the time that passed, never back.
+        let wallStart = AVAudioFramePosition(max(0, now - age - Double(samples.count) / rate) * rate)
+        if restarted || wallStart - sampleTime > AVAudioFramePosition(rate * 0.25) { sampleTime = max(sampleTime, wallStart) }
         // The newest sample was written `age` ago; ReplayKit takes about 0.15 s to deliver it.
         let estimate = 0.15 + age
         lock.withLock { delay = delay * 0.8 + estimate * 0.2 }

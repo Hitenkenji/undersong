@@ -89,6 +89,14 @@ final class LyricsSession {
         return [lyricsSource.kind.short, translationEngine?.short].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// The song on screen has no position yet: nothing has placed it (a song found from its
+    /// title starts like this), or the words never lined up.
+    private var songUnplaced: Bool {
+        guard let tracker = medley.activeTracker else { return true }
+        // Plain (untimed) lyrics never get a clock: the words place them line by line.
+        return tracker.status == .searching || (tracker.lyrics.isSynced && tracker.lyricTime(atClock: SessionClock.now) == nil)
+    }
+
     /// Whether the lyrics on screen are known to be this recording's.
     enum LyricsCheck: String { case matched, checking, unconfirmed }
     /// Where Undersong thinks the video (or song) is, "2:04 / 5:33", to compare with the player.
@@ -111,7 +119,7 @@ final class LyricsSession {
         let check: LyricsCheck
         if now - lastCurrentMatchAt < 90 || now - lyricsMatchedAt < 60 {
             check = .matched
-        } else if pendingVerification != nil || tracker.status == .searching || now - (shownSince ?? now) < 30 {
+        } else if pendingVerification != nil || songUnplaced || now - (shownSince ?? now) < 30 {
             check = .checking
         } else {
             check = .unconfirmed
@@ -119,7 +127,7 @@ final class LyricsSession {
         if check != lyricsCheck { lyricsCheck = check }
 
         var time: String?
-        if tracker.status != .searching {
+        if !songUnplaced {
             func clock(_ t: TimeInterval) -> String {
                 let s = max(0, Int(t))
                 return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
@@ -170,7 +178,7 @@ final class LyricsSession {
             if pendingVerification != nil { return "Checking it's the right song…" }
             // The video's time ("1:23") places the song exactly, but YouTube hides it while
             // playing: ask for a tap once the song has waited a while.
-            if isScreenReading, isTitleSongShown, medley.activeTracker?.status == .searching, playerDuration?.title != lastScreenTitle,
+            if isScreenReading, isTitleSongShown, songUnplaced, playerDuration?.title != lastScreenTitle,
                let since = shownSince, SessionClock.now - since > 12 {
                 return "Tap the video once to show its time, so Undersong can line up the lyrics"
             }
@@ -526,7 +534,7 @@ final class LyricsSession {
         if !phoneSound { phoneSoundSince = nil } else if phoneSoundSince == nil { phoneSoundSince = now }
         // On a call the mic belongs to the call; during an ad there's nothing to match.
         let micUsable = micPause == nil && !adShowing
-        let unplaced = phase == .following && medley.activeTracker?.status == .searching
+        let unplaced = phase == .following && songUnplaced
         let unconfirmed = phase == .following && now - lastMatchAt > 30 && !singingMatchesCurrentSong()
         let stuck = phase == .listening || phase == .transcribing || unplaced || unconfirmed
         var yield = micUsable && phoneSound && micPreferred
@@ -642,7 +650,7 @@ final class LyricsSession {
     /// line the last ~25 s of heard words (Whisper's, with their own times) up with its
     /// lyrics and start the clock from where they land.
     private func placeByWords() {
-        guard phase == .following, let song, let tracker = medley.activeTracker, tracker.status == .searching,
+        guard phase == .following, let song, let tracker = medley.activeTracker, songUnplaced,
               tracker.lyrics.isSynced else { return }
         let now = SessionClock.now
         let language = songLanguage ?? settings.listeningLanguages.first
@@ -1020,6 +1028,8 @@ final class LyricsSession {
     private var adSeenAt: TimeInterval = -1000
     private(set) var adShowing = false
 
+    private var lastAdReadingAt: TimeInterval = -.infinity
+
     private func updateAdState() {
         let showing = isScreenReading && SessionClock.now - adSeenAt < 4
         guard showing != adShowing else { return }
@@ -1065,8 +1075,17 @@ final class LyricsSession {
             + [song?.title, song?.artist, syncNote, waitingTitle].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
         if reading.isAd {
+            // Twice in a row (a label flashing past isn't an ad), and not while song
+            // recognition keeps hearing the song itself.
+            let now = SessionClock.now
+            defer { lastAdReadingAt = now }
+            guard now - lastAdReadingAt < 3.5 else { return }
+            if song != nil, now - lastCurrentMatchAt < 15 {
+                if !adShowing { print("[Undersong] ad label on screen, but the song is still heard: ignoring it") }
+                return
+            }
             if !adShowing { print("[Undersong] ad on screen: not listening until it ends") }
-            adSeenAt = SessionClock.now
+            adSeenAt = now
             updateAdState()
             return
         }
@@ -1094,12 +1113,19 @@ final class LyricsSession {
             if let t = reading.playerTime {
                 // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
                 followPlayerTime(t...(t + 1), seenAt: clock, song: song, from: "the player's time")
-            } else if let bar = body["bar"] as? Double, let step = body["barStep"] as? Double,
+            } else if let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double,
                       let total = playerDuration, total.title == lastScreenTitle {
                 // The red progress bar, measured to a few pixels. YouTube may only move it
-                // once a second, so the reading can be up to a second old.
+                // once a second, so the reading can be up to a second old. Only trust it when
+                // it was in the same place last time and moved on with the clock.
                 let t = bar * total.length, slack = step * total.length
-                followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
+                if let last = lastBar, abs(last.y - barY) < 0.004, t >= last.time - slack - 0.5,
+                   t <= last.time + (clock - last.clock) + slack + 1.5 {
+                    followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
+                } else if let last = lastBar {
+                    print("[Undersong] progress bar: \(String(format: "%.1f", t)) s at \(String(format: "%.3f", barY)), last \(String(format: "%.1f", last.time)) s at \(String(format: "%.3f", last.y)): waiting for a steady reading")
+                }
+                lastBar = (t, barY, clock)
             }
         }
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
@@ -1273,7 +1299,7 @@ final class LyricsSession {
         let shown = shownSince.map { now - $0 } ?? .infinity
         let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
         // A song found from its title has no position until its words are heard.
-        let unplaced = phase == .following && medley.activeTracker?.status == .searching
+        let unplaced = phase == .following && songUnplaced
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
@@ -1594,6 +1620,7 @@ final class LyricsSession {
     /// The video's length from its time label, and the title it was read under.
     private var playerDuration: (length: TimeInterval, title: String?)?
     private var videoLengthLookups: Set<String> = []
+    private var lastBar: (time: TimeInterval, y: Double, clock: TimeInterval)?
 
     /// Without its time label on screen, the video's length comes from YouTube (the official
     /// API, through Undersong's backend), so the progress bar alone gives the position.
@@ -1636,7 +1663,7 @@ final class LyricsSession {
         // video's clock can differ a little from the lyrics' (a longer intro), so after the
         // first placing, only follow it when it moves a lot (a seek) or has narrowed down,
         // and let the sung words fine-tune in between.
-        let searching = medley.activeTracker?.status == .searching
+        let searching = songUnplaced
         guard searching || now - lastCurrentMatchAt > 30 else { return }
         let offset = (range.lowerBound + range.upperBound) / 2
         if !searching {
@@ -2055,6 +2082,7 @@ final class LyricsSession {
         playerOffsetSong = nil
         playerDuration = nil
         videoLengthLookups = []
+        lastBar = nil
         lastMatchAt = 0
         appAudio.isYielding = false
         cloudWords = []

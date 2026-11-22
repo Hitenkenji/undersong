@@ -43,6 +43,9 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertNil(r.title)
         XCTAssertEqual(r.newLines, [])
         XCTAssertFalse(reader.read(youtube).isAd)
+        // A sponsored card under the player isn't an ad playing.
+        let card = [Item(text: "Sponsored", x: 0.04, y: 0.7, w: 0.2, h: 0.015)]
+        XCTAssertFalse(reader.read(card).isAd)
         XCTAssertTrue(ScreenTextInterpreter.isAdMarker("Sponsored"))
         XCTAssertTrue(ScreenTextInterpreter.isAdMarker("Ad 1 of 2"))
         XCTAssertFalse(ScreenTextInterpreter.isAdMarker("Adhoore Khwab"))

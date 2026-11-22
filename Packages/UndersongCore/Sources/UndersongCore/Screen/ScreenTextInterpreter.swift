@@ -93,7 +93,10 @@ public struct ScreenTextInterpreter: Sendable {
         let usable = items.filter { !isOwn($0.text) }
 
         // During an ad nothing on screen is about the song: forget the title guess too.
-        if usable.contains(where: { Self.isAdMarker($0.text) }) {
+        // Only labels on the video itself count: "Sponsored" cards and promoted videos
+        // below the player show while the song plays.
+        let inPlayer: (Item) -> Bool = { landscape || $0.y + $0.h < 0.42 }
+        if usable.contains(where: { Self.isAdMarker($0.text) && inPlayer($0) }) {
             lastTitleGuess = nil
             return Reading(title: nil, newLines: [], captions: [], isAd: true)
         }

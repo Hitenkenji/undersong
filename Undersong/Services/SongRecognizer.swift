@@ -19,6 +19,9 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     /// from different threads: one stream at a time, restarted when the format changes.
     private let appendLock = NSLock()
     private var lastFormat: AVAudioFormat?
+    /// Where the last buffer ended, to notice gaps: a matcher fed a broken timeline makes
+    /// signatures of impossible lengths ("signature duration is outside the valid range").
+    private var expectedSampleTime: AVAudioFramePosition?
     var onMatch: (@Sendable (Match) -> Void)?
     var onNoMatch: (@Sendable () -> Void)?
 
@@ -36,14 +39,24 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         appendLock.lock()
         defer { appendLock.unlock() }
+        let rate = buffer.format.sampleRate
+        var restart = false
         if let lastFormat, lastFormat != buffer.format {
-            print("[Undersong] Shazam: audio now \(Int(buffer.format.sampleRate)) Hz, restarting the matcher")
+            print("[Undersong] Shazam: audio now \(Int(rate)) Hz, restarting the matcher")
+            restart = true
+        } else if time.isSampleTimeValid, let expected = expectedSampleTime,
+                  abs(time.sampleTime - expected) > AVAudioFramePosition(rate * 0.3) {
+            print("[Undersong] Shazam: gap of \(String(format: "%.1f", Double(time.sampleTime - expected) / rate)) s in the sound, restarting the matcher")
+            restart = true
+        }
+        if restart {
             session = SHSession()
             session.delegate = self
             generator = nil
         }
         lastFormat = buffer.format
-        session.matchStreamingBuffer(buffer, at: time)
+        expectedSampleTime = time.isSampleTimeValid ? time.sampleTime + AVAudioFramePosition(buffer.frameLength) : nil
+        session.matchStreamingBuffer(buffer, at: time.isSampleTimeValid ? time : nil)
         guard shortWindows else { generator = nil; return }
         let now = SessionClock.now
         if generator == nil {

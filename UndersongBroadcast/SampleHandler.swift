@@ -92,7 +92,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     return ["t": text, "x": box.minX, "y": 1 - box.maxY, "w": box.width, "h": box.height]
                 }
                 var body: [String: Any] = ["at": capturedAt, "items": items, "landscape": landscape]
-                if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step }
+                if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step; body["barY"] = bar.y }
                 guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
             }
@@ -155,13 +155,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// Finds a thin red line that starts at the screen's left edge (YouTube's progress bar
     /// across the bottom of the video) and returns how far across it reaches, and the
     /// fraction one step of the scan covers. Nil when there's no such line.
-    static func progressBar(in pixels: CVPixelBuffer) -> (fraction: Double, step: Double)? {
+    static func progressBar(in pixels: CVPixelBuffer) -> (fraction: Double, step: Double, y: Double)? {
         CVPixelBufferLockBaseAddress(pixels, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
         let format = CVPixelBufferGetPixelFormatType(pixels)
         let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
         guard width > 100, height > 100 else { return nil }
         let red: (Int, Int) -> Bool
+        // The unplayed part of the bar: grey or white, no colour.
+        let grey: (Int, Int) -> Bool
         switch format {
         case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
             guard let lumaBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
@@ -174,6 +176,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let cb = Int(chroma[c]), cr = Int(chroma[c + 1]), l = Int(luma[y * lumaRow + x])
                 return cr > 185 && cb < 165 && l > 40
             }
+            grey = { x, y in
+                let c = (y / 2) * chromaRow + (x / 2) * 2
+                return abs(Int(chroma[c]) - 128) < 24 && abs(Int(chroma[c + 1]) - 128) < 24 && luma[y * lumaRow + x] > 60
+            }
         case kCVPixelFormatType_32BGRA:
             guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
             let p = base.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(pixels)
@@ -182,13 +188,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
                 return r > 180 && g < 100 && b < 180 && r - g > 120
             }
+            grey = { x, y in
+                let i = y * row + x * 4
+                let b = Int(p[i]), g = Int(p[i + 1]), r = Int(p[i + 2])
+                return max(r, g, b) - min(r, g, b) < 30 && g > 60
+            }
         default:
             return nil
         }
         let step = 2
         let edge = max(4, width / 100)
         let thin = max(6, height / 200)   // a bar is at most a few points tall
-        var best: Int?
+        var best: (end: Int, y: Int)?
         var y = thin
         // The video sits in the top part of the screen in portrait.
         while y < height * 3 / 4 - thin {
@@ -201,10 +212,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 x += step
             }
             // Very short runs are a red icon, not a bar.
-            if end - edge >= width / 50 || end >= width - step * 3 { best = max(best ?? 0, end) }
+            guard end - edge >= width / 50 else { continue }
+            // A bar is a thin line all along (not red video content), and the rest of the
+            // track after it is grey, unless it's played to the end.
+            let along = [1, 2, 3].map { edge + (end - edge) * $0 / 4 }
+            guard along.allSatisfy({ red($0, y) && !red($0, y - thin) && !red($0, y + thin) }) else { continue }
+            let finished = end >= width - step * 3
+            guard finished || (grey(min(width - 1, end + step * 3), y) && grey(min(width - 1, end + (width - end) / 2), y)) else { continue }
+            if end > (best?.end ?? -1) { best = (end, y) }
         }
         guard let best else { return nil }
-        return (min(1, Double(best + 1) / Double(width)), Double(step) / Double(width))
+        return (min(1, Double(best.end + 1) / Double(width)), Double(step) / Double(width), Double(best.y) / Double(height))
     }
 
     private static func orientation(of sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {
