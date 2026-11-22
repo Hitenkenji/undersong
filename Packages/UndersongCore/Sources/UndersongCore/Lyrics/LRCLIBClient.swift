@@ -65,6 +65,10 @@ public struct LRCLIBClient: Sendable {
                         #"\s+-\s+(from|feat|ft\.).*$"#] {
             t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
+        // "KalHoNaaHo" → "Kal Ho Naa Ho"
+        if !t.contains(" "), t.count > 6 {
+            t = t.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+        }
         return t.trimmingCharacters(in: .whitespaces)
     }
 

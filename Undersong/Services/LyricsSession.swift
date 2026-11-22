@@ -406,7 +406,11 @@ final class LyricsSession {
 
     private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false, songTime: TimeInterval? = nil) async {
         var lyrics = lyrics
-        let language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
+        var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
+        // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
+        if lyrics.script == .latin, !language.isHindustani, SongLanguage.looksLikeRomanHindustani(lyrics.lines.map(\.text)) {
+            language = settings.listeningLanguages.first(where: \.isHindustani) ?? .hindi
+        }
         lyrics.language = language
         if language != transcriber.language, micPause == nil { transcriber.start(language: language) }
         songLanguage = language
