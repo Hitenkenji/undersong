@@ -135,8 +135,20 @@ struct LyricsCardView: View {
         VStack(spacing: 8) {
             Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
             if session.phase == .transcribing {
-                Text("No lyrics found, so Undersong is translating what it hears.")
-                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+                if settings.useCommunityLyrics {
+                    Text("No lyrics found, so Undersong is translating what it hears.")
+                        .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+                } else if session.song != nil {
+                    Text("Undersong is translating what it hears. For the real lyrics, look them up on LRCLIB, a free community database. Your phone fetches them, and nothing is stored on our servers.")
+                        .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+                    Button {
+                        Task { await session.lookUpCommunityLyrics() }
+                    } label: {
+                        if session.isLookingUp { ProgressView() } else { Label("Look up lyrics", systemImage: "text.magnifyingglass") }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(session.isLookingUp)
+                }
             }
         }
         .frame(minHeight: 120)

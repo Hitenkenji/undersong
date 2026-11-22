@@ -27,3 +27,13 @@ final class LRCLIBTests: XCTestCase {
         XCTAssertEqual(lines.first?.meaning, "You are my everything")
     }
 }
+
+final class LRCLIBTitleTests: XCTestCase {
+    func testCleansRecognitionTitles() {
+        XCTAssertEqual(LRCLIBClient.cleanTitle(#"Teri Meri (From "Bodyguard")"#), "Teri Meri")
+        XCTAssertEqual(LRCLIBClient.cleanTitle("Kesariya - From \"Brahmastra\""), "Kesariya")
+        XCTAssertEqual(LRCLIBClient.cleanTitle("Pasoori (feat. Shae Gill)"), "Pasoori")
+        XCTAssertEqual(LRCLIBClient.cleanTitle("Tum Hi Ho"), "Tum Hi Ho")
+        XCTAssertEqual(LRCLIBClient.mainArtist("Rahat Fateh Ali Khan & Shreya Ghoshal"), "Rahat Fateh Ali Khan")
+    }
+}

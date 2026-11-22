@@ -40,9 +40,40 @@ public struct LRCLIBClient: Sendable {
         if let duration = song.duration, let record = try? await get(song, duration: duration) {
             return try Self.lyrics(from: record)
         }
-        let results = try await search(song)
-        guard let best = Self.bestMatch(results, for: song) else { throw Failure.notFound }
-        return try Self.lyrics(from: best)
+        // Recognition titles carry extras LRCLIB doesn't ("Teri Meri (From "Bodyguard")"),
+        // and duets list several artists, so retry with a cleaned title, then a free search.
+        let title = Self.cleanTitle(song.title)
+        let artist = Self.mainArtist(song.artist)
+        let attempts: [[URLQueryItem]] = [
+            [.init(name: "track_name", value: song.title), .init(name: "artist_name", value: song.artist)],
+            [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)],
+            [.init(name: "q", value: "\(title) \(artist)")],
+            [.init(name: "track_name", value: title)],
+        ]
+        for query in attempts {
+            guard let results = try? await search(query), let best = Self.bestMatch(results, for: song),
+                  let lyrics = try? Self.lyrics(from: best) else { continue }
+            return lyrics
+        }
+        throw Failure.notFound
+    }
+
+    /// "Teri Meri (From "Bodyguard")" → "Teri Meri"; also drops "feat." and " - From …" parts.
+    public static func cleanTitle(_ title: String) -> String {
+        var t = title
+        for pattern in [#"\s*[\(\[][^\)\]]*(from|feat|ft\.|version|remaster|lofi|slowed|reverb|official)[^\)\]]*[\)\]]"#,
+                        #"\s+-\s+(from|feat|ft\.).*$"#] {
+            t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// "Rahat Fateh Ali Khan & Shreya Ghoshal" → "Rahat Fateh Ali Khan".
+    public static func mainArtist(_ artist: String) -> String {
+        let separators = [" & ", ", ", " x ", " X ", " feat. ", " ft. ", " and "]
+        var a = artist
+        for sep in separators { if let r = a.range(of: sep) { a = String(a[..<r.lowerBound]) } }
+        return a.trimmingCharacters(in: .whitespaces)
     }
 
     func get(_ song: SongIdentity, duration: TimeInterval) async throws -> Record {
@@ -57,8 +88,12 @@ public struct LRCLIBClient: Sendable {
     }
 
     func search(_ song: SongIdentity) async throws -> [Record] {
+        try await search([.init(name: "track_name", value: song.title), .init(name: "artist_name", value: song.artist)])
+    }
+
+    func search(_ query: [URLQueryItem]) async throws -> [Record] {
         var c = URLComponents(url: baseURL.appendingPathComponent("search"), resolvingAgainstBaseURL: false)!
-        c.queryItems = [.init(name: "track_name", value: song.title), .init(name: "artist_name", value: song.artist)]
+        c.queryItems = query
         return try await fetch(c.url!)
     }
 

@@ -236,6 +236,24 @@ final class LyricsSession {
     }
 
     /// Shows lyrics the user pasted or imported, then lines them up with the audio.
+    /// Turns on community lyrics (LRCLIB, fetched on this phone) and looks up the current song.
+    func lookUpCommunityLyrics() async {
+        settings.useCommunityLyrics = true
+        guard let song, phase == .transcribing else { return }
+        isLookingUp = true
+        defer { isLookingUp = false }
+        do {
+            let found = try await lrclib.lyrics(for: song)
+            print("[Undersong] LRCLIB for \(song.title): \(found.lines.count) lines")
+            await present(found, for: song)
+            syncNote = nil
+        } catch {
+            print("[Undersong] LRCLIB lookup failed: \(error)")
+            syncNote = "LRCLIB doesn't have this song yet. You can paste the lyrics instead."
+        }
+    }
+    private(set) var isLookingUp = false
+
     func usePastedLyrics(_ text: String, title: String, artist: String) async {
         let identity = SongIdentity(title: title.isEmpty ? "Pasted lyrics" : title, artist: artist)
         let parsed = text.contains("[0") ? LRCParser.parse(text, source: .user) : LRCParser.plain(text, source: .user)
@@ -325,7 +343,7 @@ final class LyricsSession {
             if let saved = self.savedSong(for: identity), let lyrics = saved.lyrics {
                 await self.present(lyrics, for: identity, alreadyTranslated: saved.targetLanguageCode == self.settings.targetLanguage.rawValue,
                                    songTime: songTime + (SessionClock.now - now))
-            } else if self.settings.useCommunityLyrics, let lyrics = try? await self.lrclib.lyrics(for: identity) {
+            } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
                 await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now))
             } else {
                 self.beginTranscribing()
@@ -348,6 +366,17 @@ final class LyricsSession {
         songLanguage = lyrics.language ?? songLanguage
         if note, let part = mashupPart, let title = song?.title {
             syncNote = "Mashup: song \(part.index) of \(part.count), \(title)"
+        }
+    }
+
+    private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
+        do {
+            let lyrics = try await lrclib.lyrics(for: identity)
+            print("[Undersong] LRCLIB for \(identity.title): \(lyrics.lines.count) lines")
+            return lyrics
+        } catch {
+            print("[Undersong] LRCLIB lookup failed for \(identity.title): \(error)")
+            return nil
         }
     }
 
