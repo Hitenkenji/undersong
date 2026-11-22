@@ -25,8 +25,10 @@ final class OnDeviceSpeech: @unchecked Sendable {
     /// the dictation model.
     static func locale(for identifier: String) async -> (Locale, useDictation: Bool)? {
         let wanted = Locale(identifier: identifier)
-        if SpeechTranscriber.isAvailable, let l = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) { return (l, false) }
-        if let l = await DictationTranscriber.supportedLocale(equivalentTo: wanted) { return (l, true) }
+        // Only the same language: never a fallback to another one (English, say).
+        func same(_ l: Locale) -> Bool { l.language.languageCode == wanted.language.languageCode }
+        if SpeechTranscriber.isAvailable, let l = await SpeechTranscriber.supportedLocale(equivalentTo: wanted), same(l) { return (l, false) }
+        if let l = await DictationTranscriber.supportedLocale(equivalentTo: wanted), same(l) { return (l, true) }
         return nil
     }
 

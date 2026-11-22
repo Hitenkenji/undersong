@@ -465,6 +465,11 @@ final class LyricsSession {
             let noRealSong = song == nil || phase == .transcribing
             var needed = noRealSong || newSongLikely || mashupMode ? 2 : 3
             if conflictsWithTitle(identity) { needed += 1 }
+            // While nothing real is showing, another song recognition also heard recently
+            // means it isn't sure yet: wait for one more match. The same for a title that
+            // looks foreign to what this listener plays (a Spanish song in a Hindi session).
+            if noRealSong, recentMatches.contains(where: { $0.group != group && now - $0.clock < 30 }) { needed += 1 }
+            if looksForeign(identity) { needed += 1 }
             // Count only matches since the pause, so the old song's guesses don't linger.
             if newSongLikely { recentMatches.removeAll { $0.clock < songBoundaryAt && $0.group != group } }
             let chain = playbackChain(group)
@@ -799,7 +804,7 @@ final class LyricsSession {
             // databases (finds mashup parts and remixes), and only after ~30 s with nothing
             // pending, translate what we hear. Unknown songs never use up the free song.
             Task { await identifyByWords() }
-            let candidatePending = recentMatches.contains { SessionClock.now - $0.clock < 20 }
+            let candidatePending = recentMatches.contains { SessionClock.now - $0.clock < 45 }
             guard SessionClock.now - listeningSince > 30, !candidatePending, !isIdentifyingByWords,
                   Self.isMeaningful(text) else { return }
             let stamp = Date.now.formatted(date: .abbreviated, time: .shortened)
@@ -1009,11 +1014,21 @@ final class LyricsSession {
         }
     }
 
+    /// A title with Spanish or Portuguese accents (ñ, á, ç…) when the listener only plays
+    /// South Asian music: romanised Hindi and Urdu titles don't use them.
+    private func looksForeign(_ identity: SongIdentity) -> Bool {
+        guard !settings.listeningLanguages.isEmpty, settings.listeningLanguages.allSatisfy(\.isHindustani) else { return false }
+        let text = identity.title + " " + identity.artist
+        return text.range(of: #"[ñáéíóúàèìòùâêîôûãõçü¿¡]"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     private func appendHeardLine(_ text: String) {
         guard var lyrics else { return }
         let language = songLanguage ?? .english
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
-        line.transliteration = Transliterator.romanize(text, language: language, style: settings.romanizationStyle).text
+        // Real English (a line sung in English) stays as it is.
+        line.transliteration = ScreenTextInterpreter.looksEnglish(text)
+            ? text : Transliterator.romanize(text, language: language, style: settings.romanizationStyle).text
         lyrics.lines.append(line)
         self.lyrics = lyrics
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)

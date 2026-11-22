@@ -29,6 +29,7 @@ final class LiveTranscriber {
     private var onDeviceFinal: [HeardWord] = []
     private var onDeviceVolatile: [HeardWord] = []
     private var generation = 0
+    private var droppedEnglish = 0
 
     static func requestPermission() async -> Bool {
         await withCheckedContinuation { cont in
@@ -61,7 +62,12 @@ final class LiveTranscriber {
         guard #available(iOS 26.0, *) else { return }
         generation += 1
         let mine = generation
-        let identifiers = [language.speechLocaleIdentifier] + ([.urdu, .punjabi].contains(language) ? [SongLanguage.hindi.speechLocaleIdentifier] : [])
+        // Sung Urdu, Punjabi and Hindi are the same spoken language to a recognizer, and the
+        // Hindi model is the strongest of them (the Urdu one hears English in film songs).
+        let hindi = SongLanguage.hindi.speechLocaleIdentifier
+        let identifiers = language.isHindustani
+            ? [hindi] + (language == .hindi ? [] : [language.speechLocaleIdentifier])
+            : [language.speechLocaleIdentifier]
         Task { [weak self] in
             for identifier in identifiers {
                 let speech = OnDeviceSpeech()
@@ -81,6 +87,16 @@ final class LiveTranscriber {
     }
 
     private func heardOnDevice(_ words: [HeardWord], final: Bool) {
+        // On music, a recognizer sometimes invents English sentences. In a Hindi or Urdu
+        // song that's noise, not lyrics.
+        if language?.isHindustani == true, ScreenTextInterpreter.looksEnglish(words.map(\.text).joined(separator: " ")) {
+            droppedEnglish += 1
+            if droppedEnglish <= 3 || droppedEnglish % 20 == 0 {
+                print("[Undersong] ignored English-sounding speech (\(droppedEnglish)): \(words.prefix(8).map(\.text).joined(separator: " "))")
+            }
+            if final { lock.withLock { onDeviceVolatile = [] } }
+            return
+        }
         let all: [HeardWord] = lock.withLock {
             if final {
                 onDeviceFinal.append(contentsOf: words)
