@@ -64,7 +64,7 @@ final class LyricsPiPController: NSObject {
             settings.pipLayout.rawValue, "\(settings.pipBackground)", "\(settings.pipTextScale)",
             "\(String(describing: session.micPause))", "\(session.mashupPart?.index ?? 0)", session.song?.title ?? "",
             "\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)",
-            "\(session.isMusicBreak)", "\(Int(session.breakCountdown ?? -1))", session.nextLine?.text ?? "",
+            "\(session.isMusicBreak)", session.sourceChip ?? "", "\(Int(session.breakCountdown ?? -1))", session.nextLine?.text ?? "",
         ].joined(separator: "|")
         // Repaint at least every second so the layer never starves (PiP shows a spinner).
         guard key != lastFrameKey || now - lastRender > 1 else { return }
@@ -81,6 +81,7 @@ final class LyricsPiPController: NSObject {
                                phase: session.phase,
                                micPause: session.micPause,
                                isBreak: session.isMusicBreak,
+                               sourceChip: session.sourceChip,
                                breakCountdown: session.breakCountdown,
                                mashupPart: session.mashupPart,
                                settings: settings)

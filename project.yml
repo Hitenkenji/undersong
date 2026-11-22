@@ -28,6 +28,7 @@ targets:
       - target: UndersongWidgets
       - target: UndersongSafari
       - target: UndersongShare
+      - target: UndersongBroadcast
       - sdk: ShazamKit.framework
     entitlements:
       path: Undersong/Resources/Undersong.entitlements
@@ -156,3 +157,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.share
         # Lets "Open Undersong" hand over to the app from the share sheet.
         APPLICATION_EXTENSION_API_ONLY: NO
+
+  UndersongBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongBroadcast
+      - path: Shared/SharedStore.swift
+    dependencies:
+      - sdk: ReplayKit.framework
+      - sdk: Vision.framework
+    entitlements:
+      path: UndersongBroadcast/UndersongBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongBroadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Undersong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.broadcast

@@ -137,7 +137,7 @@ export default {
       if (hit) return new Response(hit, { headers: { "content-type": "application/json; charset=utf-8", "x-undersong-cache": "hit" } });
     }
 
-    let out: { lines: TranslatedLine[] };
+    let out: { lines: TranslatedLine[]; engine?: string };
     try {
       if (provider === "anthropic") {
         out = await translateWithClaude(env, model, parsed);
@@ -157,6 +157,7 @@ export default {
       return json({ error: "Translation service error." }, 502);
     }
 
+    out.engine = provider;
     const body = JSON.stringify(out);
     // Only cache complete answers, so a partial reply gets another try next time.
     if (env.TRANSLATIONS && out.lines.length >= parsed.lines.filter((l) => l.trim()).length) {

@@ -14,6 +14,8 @@ struct PiPCardView: View {
     let phase: LyricsSession.Phase
     let micPause: LyricsSession.MicPause?
     let isBreak: Bool
+    /// Tiny "which source" label, e.g. "Synced · Apple".
+    let sourceChip: String?
     let breakCountdown: TimeInterval?
     let mashupPart: (index: Int, count: Int)?
     let settings: UserSettings
@@ -44,7 +46,7 @@ struct PiPCardView: View {
                 if let mashupPart {
                     chip("Mashup \(mashupPart.index)/\(mashupPart.count)")
                 }
-                if current?.source == .audio { chip("from audio") }
+                if let sourceChip { chip(sourceChip) }
             }
             Spacer(minLength: 0)
             if let current {

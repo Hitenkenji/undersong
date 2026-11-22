@@ -7,6 +7,7 @@ struct LyricsCardView: View {
     @Environment(UserSettings.self) private var settings
     @Environment(LyricsSession.self) private var session
     @State private var shareLine: LyricLine?
+    @State private var showSources = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -75,6 +76,19 @@ struct LyricsCardView: View {
                 placeholder
             }
             if session.phase == .following { syncNudger }
+            if let source = session.lyricsSource {
+                Button { showSources = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal").imageScale(.small)
+                        Text("Lyrics · \(source.kind.short)" + (session.translationEngine.map { "  ·  English · \($0.label)" } ?? ""))
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Theme.softInk.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lyrics and translation sources")
+                .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
+            }
             if let note = session.syncNote {
                 Label(note, systemImage: "scissors")
                     .font(.caption)
@@ -248,5 +262,50 @@ struct MusicBreakView: View {
     private func dotLit(_ i: Int) -> Bool {
         guard let countdown else { return false }
         return countdown <= Double(3 - i)
+    }
+}
+
+/// The full "most accurate first" ladder, with the step in use ticked and why better
+/// steps were skipped.
+struct SourceLadderView: View {
+    @Environment(LyricsSession.self) private var session
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Lyrics, most accurate first") {
+                    ForEach(LyricsSourceKind.allCases, id: \.self) { kind in
+                        row(kind.label, used: session.lyricsSource?.kind == kind,
+                            detail: session.lyricsSource?.kind == kind ? session.lyricsSource?.name : nil,
+                            skipped: (session.lyricsSource?.kind).map { kind < $0 } ?? false)
+                    }
+                }
+                Section("Translation, best first") {
+                    ForEach(TranslationEngine.allCases, id: \.self) { engine in
+                        row(engine.label, used: session.translationEngine == engine,
+                            detail: session.skippedEngines[engine],
+                            skipped: (session.translationEngine).map { engine < $0 } ?? false)
+                    }
+                }
+                Section {
+                    Text("Undersong always takes the most accurate source it can find. Even with published lyrics it keeps listening, so shortened or cut versions skip along with the song.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Sources")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ title: String, used: Bool, detail: String?, skipped: Bool) -> some View {
+        HStack {
+            Image(systemName: used ? "checkmark.circle.fill" : skipped ? "xmark.circle" : "circle")
+                .foregroundStyle(used ? AnyShapeStyle(Theme.saffron) : AnyShapeStyle(.secondary))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(used ? .semibold : .regular)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
     }
 }

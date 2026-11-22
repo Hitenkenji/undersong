@@ -57,6 +57,28 @@ final class LyricsSession {
         let index = p.isBreak ? p.upcomingLineIndex : p.lineIndex + 1
         return index.flatMap { lyrics?.lines[safe: $0] }.map(display)
     }
+    // MARK: Source labels (most accurate first; see SourceLadder)
+
+    /// Which kind of lyrics are on screen, and from where ("LRCLIB", "Saved"…).
+    private var songSources: [String: (kind: LyricsSourceKind, name: String)] = [:]
+    private var songEngines: [String: TranslationEngine] = [:]
+    /// Set while transcribing: captions read off the screen beat what the mic hears.
+    private var lastScreenCaptionAt: TimeInterval = 0
+
+    var lyricsSource: (kind: LyricsSourceKind, name: String)? {
+        if phase == .transcribing {
+            return SessionClock.now - lastScreenCaptionAt < 20 ? (.captions, "Screen") : (.heard, "Mic")
+        }
+        return song.flatMap { songSources[$0.stableKey] }
+    }
+    var translationEngine: TranslationEngine? { song.flatMap { songEngines[$0.stableKey] } }
+    var skippedEngines: [TranslationEngine: String] { translator.skipped }
+    /// A few characters for the floating window, e.g. "Synced · Apple".
+    var sourceChip: String? {
+        guard let lyricsSource else { return nil }
+        return [lyricsSource.kind.short, translationEngine?.short].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var isMusicBreak: Bool { phase == .following && position?.isBreak == true }
     /// Seconds until singing starts again, during a break.
     var breakCountdown: TimeInterval? { isMusicBreak ? position?.upcomingIn : nil }
@@ -371,7 +393,7 @@ final class LyricsSession {
                 await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
                                    songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
-                await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now))
+                await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
             } else {
                 self.beginTranscribing()
             }
@@ -438,12 +460,13 @@ final class LyricsSession {
                     songIdentities = [:]
                     song = candidate
                     songStartedAt = SessionClock.now
-                    await gate(candidate) { [weak self] in await self?.present(found.lyrics, for: candidate) }
+                    await gate(candidate) { [weak self] in await self?.present(found.lyrics, for: candidate, sourceName: found.sourceName) }
                 } else {
                     first = false
                     songLyrics[key] = found.lyrics
                     songIdentities[key] = candidate
                     medley.add(songKey: key, lyrics: found.lyrics)
+                    songSources[key] = (found.lyrics.isSynced ? .synced : .plain, found.sourceName)
                 }
             }
             syncNote = "Mashup: \(songLyrics.count) songs ready from the title"
@@ -463,8 +486,72 @@ final class LyricsSession {
         songIdentities[identity.stableKey] = identity
         songStartedAt = SessionClock.now
         syncNote = "Found from the title. Lining up with the singing…"
-        await gate(identity) { [weak self] in await self?.present(found.lyrics, for: identity) }
+        await gate(identity) { [weak self] in await self?.present(found.lyrics, for: identity, sourceName: found.sourceName) }
     }
+
+    // MARK: - Screen reading (YouTube app and others)
+
+    private var screenReader = ScreenTextInterpreter()
+    private var lastScreenAt: Double = 0
+    private var screenWords: [HeardWord] = []
+    private var triedScreenTitles: Set<String> = []
+    /// True while the user has screen reading (Screen Recording › Undersong) running.
+    private(set) var isScreenReading = false
+
+    /// Reads what the broadcast extension last saw: the title finds the song, captions
+    /// and transcript lines line the lyrics up like words the mic heard, and English
+    /// captions (YouTube's auto-translate) become the translation of the current line.
+    private func readScreen() {
+        let d = SharedStore.defaults
+        isScreenReading = d.bool(forKey: SharedStore.Key.screenReading)
+        guard isScreenReading, let data = d.data(forKey: SharedStore.Key.screenText),
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let at = body["at"] as? Double, at > lastScreenAt else { return }
+        lastScreenAt = at
+        let age = Date().timeIntervalSince1970 - at
+        guard age < 5 else { return }
+        let items = (body["items"] as? [[String: Any]] ?? []).compactMap { item -> ScreenTextInterpreter.Item? in
+            guard let t = item["t"] as? String else { return nil }
+            return .init(text: t, x: item["x"] as? Double ?? 0, y: item["y"] as? Double ?? 0,
+                         w: item["w"] as? Double ?? 0, h: item["h"] as? Double ?? 0)
+        }
+        // Our own floating window shows up in the recording: don't read it back.
+        let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
+            + [song?.title].compactMap { $0 }
+        let reading = screenReader.read(items, ignoring: own)
+
+        if let title = reading.title, phase != .following, !isResolvingTitle, triedScreenTitles.insert(title).inserted {
+            Task { await useTitle(title) }
+        }
+        let clock = SessionClock.now - age
+        for line in reading.newLines {
+            if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line) {
+                useCaptionTranslation(line)
+            } else if phase == .transcribing {
+                // No published lyrics: on-screen captions beat what the mic hears.
+                lastScreenCaptionAt = SessionClock.now
+                appendHeardLine(line)
+            } else {
+                screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
+            }
+        }
+        screenWords.removeAll { $0.time < SessionClock.now - 12 }
+    }
+
+    /// YouTube's auto-translated English captions, shown for the line being sung.
+    private func useCaptionTranslation(_ text: String) {
+        guard phase == .following, var current = lyrics, let p = position, !p.isBreak,
+              current.lines.indices.contains(p.lineIndex), let key = song?.stableKey else { return }
+        // Only replace a weaker translator's line (better engines win).
+        if let engine = songEngines[key], engine <= .youtubeCaptions, current.lines[p.lineIndex].translation != nil { return }
+        songEngines[key] = .youtubeCaptions
+        current.lines[p.lineIndex].translation = text
+        lyrics = current
+        songLyrics[key] = current
+        medley.updateAnnotations(songKey: key, from: current)
+    }
+
+    private var lastFoundSourceName: String?
 
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
         guard let found = await lyricsFinder.find(identity) else {
@@ -472,6 +559,7 @@ final class LyricsSession {
             return nil
         }
         print("[Undersong] lyrics for \(identity.title) from \(found.sourceName): \(found.lyrics.lines.count) lines")
+        lastFoundSourceName = found.sourceName
         return found.lyrics
     }
 
@@ -499,8 +587,12 @@ final class LyricsSession {
         }
     }
 
-    private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false, songTime: TimeInterval? = nil) async {
+    private func present(_ lyrics: Lyrics, for identity: SongIdentity, alreadyTranslated: Bool = false, songTime: TimeInterval? = nil,
+                         sourceName: String? = nil) async {
         var lyrics = lyrics
+        let sourceKind: LyricsSourceKind = lyrics.source == .audio ? .heard : lyrics.source == .captions ? .captions : lyrics.isSynced ? .synced : .plain
+        songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
+        print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved"))")
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
         if lyrics.script == .latin, !language.isHindustani, SongLanguage.looksLikeRomanHindustani(lyrics.lines.map(\.text)) {
@@ -537,6 +629,8 @@ final class LyricsSession {
     private func heardPhrase(_ text: String, at time: TimeInterval) {
         switch phase {
         case .transcribing:
+            // Captions on screen are more accurate; skip the mic while they're coming in.
+            guard SessionClock.now - lastScreenCaptionAt > 10 else { return }
             appendHeardLine(text)
         case .listening where song == nil && SessionClock.now - listeningSince > 20:
             // No match after ~20 s: treat it as an unknown song and translate what we hear.
@@ -616,6 +710,10 @@ final class LyricsSession {
                     current.lines[i].transliteration = tr
                 }
             }
+            if let engine = translator.lastEngine {
+                songEngines[key] = engine
+                print("[Undersong] lyrics source=\(songSources[key]?.kind.short ?? "heard") translation source=\(engine)")
+            }
             if onScreen { self.lyrics = current }
             if source != .audio {
                 songLyrics[key] = current
@@ -654,6 +752,7 @@ final class LyricsSession {
         if now - lastTitleHintCheck > 1 {
             lastTitleHintCheck = now
             checkTitleHint()
+            readScreen()
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
@@ -716,7 +815,8 @@ final class LyricsSession {
     /// Recently heard words, spelled in the lyrics' script so they can be compared. Urdu
     /// songs are heard with the Hindi speech model, so its Devanagari becomes Urdu letters.
     private func heardWindow() -> [HeardWord] {
-        let words = transcriber.window(seconds: 10)
+        let cutoff = SessionClock.now - 10
+        let words = (transcriber.window(seconds: 10) + screenWords.filter { $0.time >= cutoff }).sorted { $0.time < $1.time }
         let target = originalScript
         guard let first = words.first(where: { !$0.text.isEmpty }) else { return words }
         let heardScript = Script.detect(in: first.text)

@@ -1,0 +1,93 @@
+import Foundation
+
+/// Makes sense of the text screen reading finds (see the broadcast extension): which
+/// line is the video's title, and which lines are captions appearing as the song plays.
+/// Pure logic, so it can be tested without a screen.
+public struct ScreenTextInterpreter: Sendable {
+    public struct Item: Equatable, Sendable {
+        public var text: String
+        /// Normalised position, origin top-left.
+        public var x, y, w, h: Double
+        public init(text: String, x: Double, y: Double, w: Double, h: Double) {
+            self.text = text; self.x = x; self.y = y; self.w = w; self.h = h
+        }
+    }
+
+    public struct Reading: Equatable, Sendable {
+        /// The video title, once it has been seen on two readings in a row.
+        public var title: String?
+        /// Text that just appeared (captions, or new transcript lines).
+        public var newLines: [String]
+    }
+
+    private var previousTexts: Set<String> = []
+    private var olderTexts: Set<String> = []
+    private var lastTitleGuess: String?
+
+    public init() {}
+
+    static let uiWords = try! NSRegularExpression(
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
+        options: [.caseInsensitive])
+
+    static func isUI(_ text: String) -> Bool {
+        uiWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+            || text.range(of: #"^\d{1,2}:\d{2}(\s*/\s*\d{1,2}:\d{2})?$"#, options: .regularExpression) != nil
+    }
+
+    /// Feed one reading. `ignoring` is text Undersong itself is showing (its floating
+    /// window can appear in the screen recording), compared after normalising.
+    public mutating func read(_ items: [Item], ignoring own: [String] = []) -> Reading {
+        let ownKeys = Set(own.map(TextNormalizer.normalize).filter { !$0.isEmpty })
+        let isOwn: (String) -> Bool = { text in
+            let key = TextNormalizer.normalize(text)
+            return ownKeys.contains(key) || ownKeys.contains { !$0.isEmpty && ($0.contains(key) && key.count >= 8 || key.contains($0) && $0.count >= 8) }
+        }
+        let usable = items.filter { !isOwn($0.text) }
+
+        // Title: the largest multi-word text in the middle band (below the player in
+        // portrait), merged with the line under it when the title wraps.
+        var title: String?
+        let band = usable.filter { $0.y > 0.12 && $0.y < 0.62 && $0.text.split(separator: " ").count >= 2 && !Self.isUI($0.text) }
+        if let biggest = band.max(by: { $0.h < $1.h }) {
+            let heights = usable.map(\.h).sorted()
+            let median = heights.isEmpty ? 0 : heights[heights.count / 2]
+            if biggest.h >= median * 1.15 {
+                var text = biggest.text
+                if let wrap = band.first(where: { $0 != biggest && abs($0.h - biggest.h) < biggest.h * 0.2
+                                                  && $0.y > biggest.y && $0.y - (biggest.y + biggest.h) < biggest.h * 0.8
+                                                  && abs($0.x - biggest.x) < 0.05 }) {
+                    text += " " + wrap.text
+                }
+                title = text
+            }
+        }
+        let confirmedTitle = (title != nil && title == lastTitleGuess) ? title : nil
+        lastTitleGuess = title
+
+        // New text: not on screen in the last two readings, not UI chrome, not the title.
+        let texts = usable.map(\.text)
+        let fresh = texts.filter { text in
+            !previousTexts.contains(text) && !olderTexts.contains(text) && !Self.isUI(text)
+                && text != title && text.split(separator: " ").count >= 2
+        }
+        olderTexts = previousTexts
+        previousTexts = Set(texts)
+        return Reading(title: confirmedTitle, newLines: fresh)
+    }
+
+    static let englishWords: Set<String> = [
+        "the", "you", "i", "me", "my", "your", "is", "are", "am", "and", "to", "of", "in", "a", "it", "be", "will",
+        "my", "love", "heart", "with", "for", "this", "that", "what", "when", "we", "not", "don't", "can", "without",
+        "all", "so", "on", "there", "here", "be", "was", "have", "who", "how", "now", "never", "always",
+    ]
+
+    /// True for English sentences (YouTube's auto-translated captions), false for
+    /// romanised Hindi/Urdu, which share the alphabet but not these words.
+    public static func looksEnglish(_ text: String) -> Bool {
+        let words = TextNormalizer.tokens(text)
+        guard words.count >= 3 else { return false }
+        let hits = words.filter { englishWords.contains($0) }.count
+        return Double(hits) / Double(words.count) >= 0.3
+    }
+}

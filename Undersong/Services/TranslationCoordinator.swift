@@ -27,6 +27,10 @@ final class TranslationCoordinator {
 
     /// Whether this build has Undersong's online translation service configured.
     var hasCloud: Bool { cloud.baseURL != nil }
+    /// The engine that produced the last translation (for the source label).
+    private(set) var lastEngine: TranslationEngine?
+    /// Why better engines weren't used last time, for the source sheet.
+    private(set) var skipped: [TranslationEngine: String] = [:]
 
     func route(from source: SongLanguage?, to target: SongLanguage) async -> Route {
         guard let source else { return .cloud }
@@ -45,10 +49,25 @@ final class TranslationCoordinator {
     ///    a whole, so it handles poetry and idioms far better than a phrase translator.
     /// 3. Apple's Translation framework, fed verse by verse so each line has context.
     func translate(_ request: TranslationRequest) async throws -> [TranslatedLine] {
-        if hasCloud, let lines = try? await cloud.translate(request), !lines.isEmpty {
-            return lines
+        var skipped: [TranslationEngine: String] = [:]
+        defer { self.skipped = skipped }
+        if hasCloud {
+            do {
+                let reply = try await cloud.translate(request)
+                if !reply.lines.isEmpty {
+                    lastEngine = reply.engine == "anthropic" ? .claude : .freeAI
+                    return reply.lines
+                }
+                skipped[.freeAI] = "Gave no lines"
+            } catch {
+                skipped[.freeAI] = error.localizedDescription
+            }
+        } else {
+            skipped[.claude] = "Not set up"
+            skipped[.freeAI] = "Not set up yet"
         }
         if var lines = await AppleIntelligenceTranslator.translate(request), !lines.isEmpty {
+            lastEngine = .appleIntelligence
             print("[Undersong] translated \(lines.count)/\(request.lines.count) lines with Apple Intelligence")
             // Fill any line the model skipped with Apple's translator.
             let done = Set(lines.map(\.index))
@@ -62,7 +81,11 @@ final class TranslationCoordinator {
             }
             return lines
         }
-        return try await translateWithAppleTranslation(request)
+        skipped[.appleIntelligence] = "Not available on this iPhone"
+        skipped[.youtubeCaptions] = "Used when screen reading sees English captions"
+        let lines = try await translateWithAppleTranslation(request)
+        lastEngine = .appleTranslate
+        return lines
     }
 
     private func translateWithAppleTranslation(_ request: TranslationRequest) async throws -> [TranslatedLine] {
@@ -177,7 +200,13 @@ struct CloudTranslator {
             .flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
-    func translate(_ request: TranslationRequest) async throws -> [TranslatedLine] {
+    struct Reply: Decodable {
+        var lines: [TranslatedLine]
+        /// "anthropic" or "workers-ai".
+        var engine: String?
+    }
+
+    func translate(_ request: TranslationRequest) async throws -> Reply {
         guard let baseURL else { throw Failure.notConfigured }
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("v1/translate"))
         urlRequest.httpMethod = "POST"
@@ -190,7 +219,6 @@ struct CloudTranslator {
         let (data, response) = try await URLSession.shared.data(for: urlRequest)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw Failure.server(status) }
-        struct Envelope: Decodable { var lines: [TranslatedLine] }
-        return try JSONDecoder().decode(Envelope.self, from: data).lines
+        return try JSONDecoder().decode(Reply.self, from: data)
     }
 }

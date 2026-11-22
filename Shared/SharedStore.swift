@@ -17,6 +17,9 @@ enum SharedStore {
         /// A song or video title handed over by Share to Undersong, Safari or screen reading.
         static let titleHint = "titleHint"
         static let titleHintAt = "titleHintAt"
+        /// Screen reading (broadcast extension): whether it's on, and the latest text seen.
+        static let screenReading = "screenReading"
+        static let screenText = "screenText"
     }
 
     /// Hands a title to the app, which looks up its lyrics (see `LyricsSession.checkTitleHint`).
