@@ -140,6 +140,7 @@ struct PiPCardView: View {
         case .listening: title.hasSuffix("?") ? "Checking the song…" : title.contains("finding") ? "Finding the song…" : "Listening…"
         case .loadingLyrics: "Finding the words…"
         case .transcribing: "Translating what it hears…"
+        case .idle: "Tap ▶ to listen"
         default: "♪"
         }
     }

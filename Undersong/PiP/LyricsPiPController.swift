@@ -27,6 +27,16 @@ final class LyricsPiPController: NSObject {
     /// Frame size in points; PiP follows this aspect ratio, so the strip layout gives a
     /// thin, wide window.
     private(set) var frameSize = PiPLayout.card.frameSize
+    /// The window's play/pause button: true to start listening, false to stop.
+    var onPlayPause: ((Bool) -> Void)?
+    /// Read by PiP off the main thread, so it shows ⏸ while listening and ▶ when stopped.
+    nonisolated(unsafe) private var listening = false
+
+    func setListening(_ on: Bool) {
+        guard on != listening else { return }
+        listening = on
+        controller?.invalidatePlaybackState()
+    }
 
     override init() {
         super.init()
@@ -141,14 +151,16 @@ extension LyricsPiPController: AVPictureInPictureControllerDelegate {
 }
 
 extension LyricsPiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        Task { @MainActor in self.onPlayPause?(playing) }
+    }
 
     /// A live, unbounded stream: PiP hides the scrubber.
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
         CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
     }
 
-    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { !listening }
 
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 

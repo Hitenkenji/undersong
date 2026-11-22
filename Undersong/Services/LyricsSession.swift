@@ -169,6 +169,8 @@ final class LyricsSession {
     private var lastMicRetry: TimeInterval = 0
     private var lastAppleMusicSync: TimeInterval = 0
     private var loop: Task<Void, Never>?
+    /// Keeps the floating window drawn while it's up and listening is stopped.
+    private var idleLoop: Task<Void, Never>?
     private var lastIngest: TimeInterval = 0
     private var shownSince: TimeInterval?
     private var pendingCountKey: String?
@@ -185,6 +187,13 @@ final class LyricsSession {
         self.translator = translator
         self.pip = pip
         wireAudio()
+        // The floating window's play/pause button starts and stops listening, so the user
+        // needn't come back to the app.
+        pip.onPlayPause = { [weak self] playing in
+            guard let self else { return }
+            print("[Undersong] floating window: \(playing ? "listen" : "stop")")
+            if playing { Task { await self.start() } } else { self.stop(keepPiP: true) }
+        }
         calls.onChange = { [weak self] onCall in
             Task { @MainActor in self?.callChanged(onCall: onCall) }
         }
@@ -282,17 +291,28 @@ final class LyricsSession {
         }
     }
 
-    func stop() {
+    func stop(keepPiP: Bool = false) {
         loop?.cancel()
         loop = nil
+        pip.setListening(false)
         appAudio.stop()
         hearsPhoneSound = false
         audio.stop()
         transcriber.stop()
         liveActivity.end()
-        pip.stop()
         micPause = nil
         phase = .idle
+        if keepPiP, pip.isActive {
+            idleLoop?.cancel()
+            idleLoop = Task { [weak self] in
+                while !Task.isCancelled, let self, !self.isActive, self.pip.isActive {
+                    self.pip.render(session: self, settings: self.settings)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        } else {
+            pip.stop()
+        }
     }
 
     /// Shows lyrics the user pasted or imported, then lines them up with the audio.
@@ -1381,6 +1401,9 @@ final class LyricsSession {
     // MARK: - Loop
 
     private func startLoop() {
+        idleLoop?.cancel()
+        idleLoop = nil
+        pip.setListening(true)
         appAudio.start()
         loop?.cancel()
         loop = Task { [weak self] in
@@ -1490,7 +1513,7 @@ final class LyricsSession {
             if let q = quietSince, now - q > limit {
                 syncNote = "Stopped listening: no music for \(Int(limit / 60)) minute\(limit >= 120 ? "s" : "")"
                 print("[Undersong] auto-stop after \(Int(limit)) s of silence")
-                stop()
+                stop(keepPiP: true)
             }
         } else {
             quietSince = nil
