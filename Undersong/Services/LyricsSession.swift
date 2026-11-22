@@ -526,6 +526,13 @@ final class LyricsSession {
             let hits = recentMatches.filter { $0.group == group }.count
             let rivalHits = Dictionary(grouping: recentMatches.filter { $0.group != group }, by: \.group).values.map(\.count).max() ?? 0
             let repeated = mashupMode && hits >= 3 && hits >= rivalHits * 2
+            // Recognition wants to replace the song on screen, but the singing still matches
+            // its lyrics: recognition is mislabelling this recording (Koi Ladki Hai heard
+            // as Chak Dum Dum). The words win.
+            if !noRealSong, !mashupMode, chain >= needed, singingMatchesCurrentSong() {
+                print("[Undersong] match \(identity.title): ignored, the singing still matches \(song?.title ?? "the current song")")
+                return
+            }
             guard chain >= needed || repeated, !currentStillHeard else {
                 print("[Undersong] match \(identity.title) at \(Int(songTime))s: \(chain)/\(needed) in step\(currentStillHeard ? ", current song still heard" : "")")
                 return
@@ -1114,6 +1121,19 @@ final class LyricsSession {
             return true
         }
         return false
+    }
+
+    /// Whether the words heard online in the last 20 s line up with the song on screen.
+    private func singingMatchesCurrentSong() -> Bool {
+        guard let lyrics, phase == .following else { return false }
+        let now = SessionClock.now
+        let heard = cloudWords.filter { $0.time >= now - 20 }
+        guard heard.count >= 4 else { return false }
+        let language = songLanguage ?? settings.listeningLanguages.first
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        let aligner = LyricAligner(lyrics: lyrics)
+        let best = [aligner.align(roman), aligner.align(heard)].compactMap { $0 }.map(\.confidence).max() ?? 0
+        return best >= 0.45
     }
 
     /// Lyrics of songs recognition suggested, by group, for checking against the words.
