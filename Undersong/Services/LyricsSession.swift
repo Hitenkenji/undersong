@@ -1372,6 +1372,7 @@ final class LyricsSession {
         } else if words >= 10, (match?.confidence ?? 0) < 0.25 {
             print("[Undersong] \(p.identity.title) rejected: the singing doesn't match its lyrics (\(words) words heard)")
             rejectedGroups[p.group] = now
+            triedScreenTitles = []   // the title on screen may now be tried
             recentMatches.removeAll { $0.group == p.group }
             pendingVerification = nil
             tentativeSong = nil
