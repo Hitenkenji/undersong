@@ -9,7 +9,7 @@ struct ScreenReadingCard: View {
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
-                Circle().fill(session.isScreenReading ? Color.red.opacity(0.85) : Theme.accent.opacity(0.25))
+                Circle().fill(session.isScreenReading ? AnyShapeStyle(Color.red.opacity(0.85)) : AnyShapeStyle(Theme.accent.opacity(0.25)))
                     .frame(width: 40, height: 40)
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
                 // The system picker is the only way to start a broadcast; it sits on top, invisible.
