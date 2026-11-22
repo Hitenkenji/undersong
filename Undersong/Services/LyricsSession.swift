@@ -509,8 +509,11 @@ final class LyricsSession {
             // Mashup parts are short: don't hold on to the last song.
             let currentStillHeard = !noRealSong && !newSongLikely && !mashupMode && now - lastCurrentMatchAt < 25
             if noRealSong {
-                let leader = Set(recentMatches.map(\.group)).max { playbackChain($0) < playbackChain($1) }
-                tentativeSong = recentMatches.last { $0.group == leader }?.identity
+                // Don't show a guess that looks unlikely for this listener (an English rap
+                // track while a Hindi song plays): say "Checking the song…" instead.
+                let plausible = recentMatches.filter { !looksForeign($0.identity) }
+                let leader = Set(plausible.map(\.group)).max { playbackChain($0) < playbackChain($1) }
+                tentativeSong = plausible.last { $0.group == leader }?.identity
             }
             // Mashups and remixes cut a song up, so its matches don't stay in step. The same
             // song heard again and again, far more than anything else, is real anyway.
