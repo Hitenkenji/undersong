@@ -123,6 +123,9 @@ struct CloudTranslator {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("v1/translate"))
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = Bundle.main.object(forInfoDictionaryKey: "UndersongAPIToken") as? String, !token.isEmpty {
+            urlRequest.setValue(token, forHTTPHeaderField: "X-Undersong-Token")
+        }
         urlRequest.timeoutInterval = 30
         urlRequest.httpBody = try JSONEncoder().encode(request)
         let (data, response) = try await URLSession.shared.data(for: urlRequest)

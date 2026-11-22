@@ -12,6 +12,7 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
+    UNDERSONG_API_TOKEN: ""         # must match the Worker's APP_TOKEN secret
 packages:
   UndersongCore:
     path: Packages/UndersongCore
@@ -45,6 +46,7 @@ targets:
         NSSpeechRecognitionUsageDescription: "Undersong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
         NSAppleMusicUsageDescription: "Undersong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
         UndersongAPIBase: $(UNDERSONG_API_BASE)
+        UndersongAPIToken: $(UNDERSONG_API_TOKEN)
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

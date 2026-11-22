@@ -11,6 +11,8 @@ import Anthropic from "@anthropic-ai/sdk";
 
 export interface Env {
   ANTHROPIC_API_KEY: string;
+  /** Shared secret the app sends as X-Undersong-Token, so the URL alone can't spend credits. */
+  APP_TOKEN?: string;
 }
 
 type Language = "ur" | "hi" | "pa" | "es" | "ar" | "fa" | "en" | "pt" | "tr" | "ko" | "fr";
@@ -104,6 +106,10 @@ export default {
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
+
+    if (env.APP_TOKEN && request.headers.get("X-Undersong-Token") !== env.APP_TOKEN) {
+      return json({ error: "Unauthorized" }, 401);
+    }
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);

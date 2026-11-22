@@ -3,4 +3,6 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Set the key once with:  npx wrangler secret put ANTHROPIC_API_KEY
+# Set the secrets once with:
+#   npx wrangler secret put ANTHROPIC_API_KEY
+#   npx wrangler secret put APP_TOKEN      (any long random string; the app sends it)
