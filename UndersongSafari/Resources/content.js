@@ -154,7 +154,7 @@
     }
 
     // Let the app know too, so its floating window and Lock Screen follow this video.
-    send({ type: "titleHint", title: song.rawTitle || song.title });
+    send({ type: "titleHint", title: song.rawTitle || song.title, url: location.href });
 
     const status = (await send({ type: "status" })) || {};
     let lines = [];

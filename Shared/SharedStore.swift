@@ -17,6 +17,8 @@ enum SharedStore {
         /// A song or video title handed over by Share to Undersong, Safari or screen reading.
         static let titleHint = "titleHint"
         static let titleHintAt = "titleHintAt"
+        /// The shared link the title came from, if any (mashup song lists come from it).
+        static let titleHintURL = "titleHintURL"
         /// Screen reading (broadcast extension): whether it's on, and the latest text seen.
         static let screenReading = "screenReading"
         static let screenText = "screenText"
@@ -25,8 +27,9 @@ enum SharedStore {
     }
 
     /// Hands a title to the app, which looks up its lyrics (see `LyricsSession.checkTitleHint`).
-    static func postTitleHint(_ title: String) {
+    static func postTitleHint(_ title: String, url: URL? = nil) {
         defaults.set(title, forKey: Key.titleHint)
+        defaults.set(url?.absoluteString, forKey: Key.titleHintURL)
         defaults.set(Date().timeIntervalSince1970, forKey: Key.titleHintAt)
     }
 

@@ -425,6 +425,9 @@ final class LyricsSession {
             mashupMode = true
             recognizer.shortWindows = true
             mashupName = identity.title
+            // Where in the mashup video we are: with its song list, that names the song.
+            mashupOffset = songTime - now
+            lookUpTimeline(title: identity.title, artist: identity.artist, url: nil)
             let parsed = MediaTitleParser.parse(identity.title)
             if parsed.isMashup, songLyrics.isEmpty { Task { await useTitle(identity.title) } }
             syncNote = "Mashup detected: naming each song as it plays"
@@ -542,7 +545,8 @@ final class LyricsSession {
         lastTitleHintAt = at
         // Ignore stale hints (shared a long time ago, before the app ran).
         guard Date().timeIntervalSince1970 - at < 600 else { return }
-        Task { await useTitle(title) }
+        let url = d.string(forKey: SharedStore.Key.titleHintURL).flatMap(URL.init(string:))
+        Task { await useTitle(title, url: url) }
     }
 
     /// A list of song names the user typed for a mashup.
@@ -558,7 +562,7 @@ final class LyricsSession {
 
     /// Finds lyrics from a video or song title. Mashup titles preload every song they
     /// name, so the lyrics switch as soon as the singing moves to the next one.
-    func useTitle(_ raw: String) async {
+    func useTitle(_ raw: String, url: URL? = nil) async {
         let parsed = MediaTitleParser.parse(raw)
         print("[Undersong] title hint \"\(raw)\" → \(parsed.isMashup ? "mashup \(parsed.mashupSongs)" : "\(parsed.candidates.map(\.title))")")
         guard !parsed.candidates.isEmpty, settings.hasOnboarded else { return }
@@ -567,8 +571,11 @@ final class LyricsSession {
         isResolvingTitle = true
         defer { isResolvingTitle = false }
 
-        if parsed.isMashup {
+        if parsed.isMashup || MediaTitleParser.mashupWords.contains(where: raw.lowercased().contains) {
             mashupMode = true
+            recognizer.shortWindows = true
+            if mashupName == nil { mashupName = raw }
+            lookUpTimeline(title: raw, artist: "", url: url)
             var first = true
             for candidate in parsed.candidates.prefix(12) {
                 guard let found = await lyricsFinder.find(candidate) else { continue }
@@ -869,6 +876,97 @@ final class LyricsSession {
         await present(found.lyrics, for: identity, sourceName: "LRCLIB (from the words)")
     }
 
+    // MARK: - Mashup song lists (video description or chapters)
+
+    /// The mashup video's songs and their start times, once found.
+    private var mashupTimeline: MashupTimeline?
+    /// Position in the mashup video = clock + this (from song recognition).
+    private var mashupOffset: TimeInterval?
+    private var timelineIndex: Int?
+    /// Lyrics found for each song of the timeline, by entry index.
+    private var timelineSongs: [Int: (identity: SongIdentity, lyrics: Lyrics, source: String)] = [:]
+    private var timelineMisses: Set<Int> = []
+    private var timelineLookups: Set<String> = []
+
+    /// Fetches the mashup's song list from YouTube once per title, then looks up every
+    /// song's lyrics ahead of time so each appears the moment its part starts.
+    private func lookUpTimeline(title: String, artist: String, url: URL?) {
+        let key = TextNormalizer.normalize(title) + (url.map { "|\($0.absoluteString)" } ?? "")
+        guard mashupTimeline == nil, timelineLookups.insert(key).inserted else { return }
+        Task { [weak self] in
+            guard let found = await YouTubeTimeline.find(title: title, artist: artist, url: url), let self else { return }
+            guard self.mashupTimeline == nil, self.isActive else { return }
+            self.mashupTimeline = found.timeline
+            print("[Undersong] mashup songs: \(found.timeline.entries.map { "\(Int($0.start))s \($0.title)" }.joined(separator: ", "))")
+            self.syncNote = "Mashup: found its list of \(found.timeline.entries.count) songs"
+            self.followTimeline(at: SessionClock.now)
+            await self.prefetchTimelineSongs()
+        }
+    }
+
+    /// Looks up lyrics for the timeline's songs, the one playing now and the next first.
+    private func prefetchTimelineSongs() async {
+        guard let timeline = mashupTimeline else { return }
+        let here = timelineIndex ?? 0
+        let order = Array(timeline.entries.indices).sorted { abs($0 - here) + ($0 < here ? 100 : 0) < abs($1 - here) + ($1 < here ? 100 : 0) }
+        for i in order where timelineSongs[i] == nil && !timelineMisses.contains(i) {
+            guard mashupTimeline == timeline, isActive else { return }
+            await lyricsForTimelineEntry(i)
+        }
+    }
+
+    @discardableResult
+    private func lyricsForTimelineEntry(_ i: Int) async -> (identity: SongIdentity, lyrics: Lyrics, source: String)? {
+        if let known = timelineSongs[i] { return known }
+        guard let entry = mashupTimeline?.entries[safe: i], !timelineMisses.contains(i) else { return nil }
+        guard let (identity, found) = await lyricsFinder.find(candidates: Array(entry.candidates.prefix(3))) else {
+            timelineMisses.insert(i)
+            print("[Undersong] mashup song \(i + 1) \"\(entry.title)\": no lyrics")
+            return nil
+        }
+        let result = (identity, found.lyrics, found.sourceName)
+        timelineSongs[i] = result
+        // Let alignment recognise it too, if the singing gets there before the timeline does.
+        if songLyrics[identity.stableKey] == nil { medley.add(songKey: identity.stableKey, lyrics: found.lyrics) }
+        return result
+    }
+
+    /// Switches to the song the mashup video is playing now, by its song list.
+    private func followTimeline(at now: TimeInterval) {
+        guard let timeline = mashupTimeline, let offset = mashupOffset, isActive,
+              let (index, entry) = timeline.entry(at: now + offset), index != timelineIndex else { return }
+        timelineIndex = index
+        print("[Undersong] mashup at \(Int(now + offset))s: song \(index + 1) of \(timeline.entries.count), \(entry.title)")
+        Task { [weak self] in
+            guard let self, let found = await self.lyricsForTimelineEntry(index), self.timelineIndex == index else {
+                if let self, self.timelineIndex == index { self.syncNote = "Mashup: now \(entry.title)" }
+                return
+            }
+            let key = found.identity.stableKey
+            self.songStartedAt = SessionClock.now
+            self.lastCurrentMatchAt = SessionClock.now
+            let note = "Mashup: song \(index + 1) of \(timeline.entries.count), \(found.identity.title)"
+            if self.song?.stableKey == key, self.phase == .following {
+                self.syncNote = note
+            } else if self.songLyrics[key] != nil {
+                self.medley.activate(songKey: key, lyrics: self.songLyrics[key]!, songTime: nil, atClock: SessionClock.now)
+                self.showSong(key, note: false)
+                self.syncNote = note
+            } else {
+                let first = self.song == nil
+                self.song = found.identity
+                self.songIdentities[key] = found.identity
+                self.syncNote = note
+                if first {
+                    await self.gate(found.identity) { [weak self] in await self?.present(found.lyrics, for: found.identity, sourceName: found.source) }
+                } else {
+                    await self.present(found.lyrics, for: found.identity, sourceName: found.source)
+                }
+            }
+            Task { await self.prefetchTimelineSongs() }
+        }
+    }
+
     private func appendHeardLine(_ text: String) {
         guard var lyrics else { return }
         let language = songLanguage ?? .english
@@ -979,6 +1077,7 @@ final class LyricsSession {
             lastTitleHintCheck = now
             checkTitleHint()
             readScreen()
+            followTimeline(at: now)
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
@@ -1069,6 +1168,11 @@ final class LyricsSession {
 
     private func reset() {
         mashupMode = false
+        mashupTimeline = nil
+        mashupOffset = nil
+        timelineIndex = nil
+        timelineSongs = [:]
+        timelineLookups = []
         recognizer.shortWindows = false
         mashupName = nil
         recentMatches = []

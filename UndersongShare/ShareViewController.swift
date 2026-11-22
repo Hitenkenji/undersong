@@ -44,7 +44,7 @@ final class ShareViewController: UIViewController {
         }
         await MainActor.run {
             if let title {
-                SharedStore.postTitleHint(title)
+                SharedStore.postTitleHint(title, url: url)
                 model.state = .found(title)
             } else {
                 model.state = .failed

@@ -73,7 +73,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
         case "titleHint":
             // The app picks this up (if it's listening) and shows the same song's lyrics.
-            if let title = message["title"] as? String, !title.isEmpty { SharedStore.postTitleHint(String(title.prefix(300))) }
+            if let title = message["title"] as? String, !title.isEmpty { SharedStore.postTitleHint(String(title.prefix(300)), url: (message["url"] as? String).flatMap(URL.init(string:))) }
             return ["ok": true]
 
         default:
