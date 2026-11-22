@@ -452,14 +452,15 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
           role: "system",
           content:
             "You identify songs from a few lines of their lyrics, as heard by speech recognition (so words may be misheard or spelled loosely). " +
-            "Reply with up to 3 songs whose lyrics contain these lines, most likely first: the song's usual title, the main singers, and the film or album. " +
-            "Only name real songs you are confident about; reply with an empty list if you don't recognise the lines.",
+            "Reply with up to 3 real songs whose lyrics most likely contain these lines, best guess first: the song's usual title (as it is commonly written in English letters), the main singers, and the film or album. " +
+            "Often a phrase from the lines is itself the song's title or its hook. Give your best guesses even when unsure: every guess is checked against the real lyrics, so a wrong guess costs nothing, but an empty list loses the song. " +
+            "Leave the list empty only when the text isn't song lyrics at all.",
         },
         { role: "user", content: `Language: ${language || "unknown"}\nHeard lines: ${text}` },
       ],
       response_format: { type: "json_schema", json_schema: IDENTIFY_SCHEMA },
       max_tokens: 300,
-      temperature: 0.1,
+      temperature: 0.3,
     } as any)) as { response?: unknown };
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
