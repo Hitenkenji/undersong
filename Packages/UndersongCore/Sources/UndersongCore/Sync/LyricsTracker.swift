@@ -49,6 +49,7 @@ public struct LyricsTracker: Sendable {
     private var anchorLyricTime: TimeInterval?
     private var anchorClock: TimeInterval = 0
     public private(set) var rate: Double = 1
+    private var tempoSamples: [Double] = []
     private var lastAlignment: AlignmentResult?
     private var lowConfidenceStreak = 0
     /// For unsynced lyrics we can only follow the line the aligner last heard.
@@ -169,10 +170,21 @@ public struct LyricsTracker: Sendable {
                 }
                 return status
             } else {
-                // Gentle tempo estimate for sped-up / slowed versions.
+                // Tempo for sped-up / slowed versions. Heard word times are rough, so a
+                // normal recording would drift if every estimate nudged the rate: only leave
+                // 1× when the last three estimates all agree on a real change (over 6%).
                 if let prev = lastAlignment, let prevTime = prev.lyricTime, result.heardAt - prev.heardAt > 4 {
                     let observed = (lyricTime - prevTime) / (result.heardAt - prev.heardAt)
-                    if observed > 0.7 && observed < 1.4 { rate = rate * 0.6 + observed * 0.4 }
+                    if observed > 0.7 && observed < 1.4 {
+                        tempoSamples.append(observed)
+                        if tempoSamples.count > 3 { tempoSamples.removeFirst() }
+                    }
+                    let sorted = tempoSamples.sorted()
+                    if sorted.count == 3, sorted.allSatisfy({ abs($0 - 1) > 0.06 }), (sorted[0] > 1) == (sorted[2] > 1) {
+                        rate = sorted[1]
+                    } else if sorted.count == 3 {
+                        rate = 1
+                    }
                 }
                 status = .locked
             }
