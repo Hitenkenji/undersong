@@ -395,7 +395,7 @@ final class LyricsSession {
             singing.append(buffer)
         }
         // The phone's own sound, from screen reading, replaces the mic while it plays.
-        audio.isSuppressed = { [appAudio] in appAudio.isFlowing || appAudio.isPaused }
+        audio.isSuppressed = { [appAudio] in appAudio.isFeeding || appAudio.isPaused }
         appAudio.onBuffer = { [weak self, recognizer, transcriber, singing] buffer, time in
             recognizer.append(buffer, at: time)
             transcriber.append(buffer)
@@ -435,12 +435,51 @@ final class LyricsSession {
             let clock = SessionClock.now
             print("[Undersong] Shazam match: \(match.identity.title) at \(String(format: "%.2f", match.songTime))s")
             Task { @MainActor in
+                self?.matchHeard(at: clock)
                 await self?.identified(match.identity, songTime: match.songTime, speed: match.speed, artwork: match.artworkURL, at: clock)
             }
         }
         transcriber.onPhrase = { [weak self] text, time in
             Task { @MainActor in self?.heardPhrase(text, at: time) }
         }
+    }
+
+    // MARK: Phone sound or mic
+
+    /// Song recognition's last match, and since when the phone's sound has been the source.
+    private var lastMatchAt: TimeInterval = 0
+    private var phoneSoundSince: TimeInterval?
+    /// The mic's turn: while the phone's sound gets no matches, the mic listens for 20 s
+    /// now and then. If it matches, it stays the source for this session.
+    private var micTrialUntil: TimeInterval = 0
+    private var micPreferred = false
+
+    private func matchHeard(at clock: TimeInterval) {
+        lastMatchAt = clock
+        if appAudio.isYielding, !micPreferred, clock < micTrialUntil {
+            micPreferred = true
+            print("[Undersong] the mic recognised the song where the phone's sound didn't: keeping the mic")
+        }
+    }
+
+    private func updateMicTrial(at now: TimeInterval) {
+        let phoneSound = appAudio.isFlowing
+        if !phoneSound { phoneSoundSince = nil } else if phoneSoundSince == nil { phoneSoundSince = now }
+        // On a call the mic belongs to the call; during an ad there's nothing to match.
+        let micUsable = micPause == nil && !adShowing
+        let unplaced = phase == .following && medley.activeTracker?.status == .searching
+        let stuck = phase == .listening || phase == .transcribing || unplaced
+        var yield = micUsable && phoneSound && micPreferred
+        if micUsable, phoneSound, !micPreferred {
+            if now < micTrialUntil {
+                yield = true
+            } else if stuck, let since = phoneSoundSince, now - max(since, lastMatchAt, micTrialUntil) > 30 {
+                micTrialUntil = now + 20
+                yield = true
+                print("[Undersong] no matches from the phone's sound in 30 s: trying the mic for 20 s")
+            }
+        }
+        if appAudio.isYielding != yield { appAudio.isYielding = yield }
     }
 
     /// Recent recognition results, for voting (see `identified`).
@@ -1702,7 +1741,8 @@ final class LyricsSession {
         // While the mic is taken (a call), keep the lyrics on their timing, follow Apple
         // Music if it's playing, and quietly check every few seconds for the mic.
         updateAdState()
-        let phoneSound = appAudio.isFlowing
+        updateMicTrial(at: now)
+        let phoneSound = appAudio.isFeeding
         if phoneSound != hearsPhoneSound {
             hearsPhoneSound = phoneSound
             // On a call the speech recognizer was stopped with the mic: it needs no mic, so
@@ -1857,6 +1897,10 @@ final class LyricsSession {
         // A restart (the floating window's ▶) should pick the title on screen up again at once.
         triedScreenTitles = []
         mashupMode = false
+        micPreferred = false
+        micTrialUntil = 0
+        lastMatchAt = 0
+        appAudio.isYielding = false
         cloudWords = []
         candidateLyrics = [:]
         pendingVerification = nil

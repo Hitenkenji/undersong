@@ -25,6 +25,17 @@ final class AppAudioFeed: @unchecked Sendable {
         set { lock.withLock { paused = newValue } }
     }
     private var paused = false
+    /// Set while the mic gets a turn (the phone's sound isn't being recognised): nothing
+    /// is passed on, and the mic isn't held back.
+    var isYielding: Bool {
+        get { lock.withLock { yielding } }
+        set { lock.withLock { yielding = newValue } }
+    }
+    private var yielding = false
+    /// True when the phone's sound is what recognition hears now.
+    var isFeeding: Bool { lock.withLock { flowing && !yielding } }
+    private var recent: [Int16] = []
+    private var lastDump: TimeInterval = 0
     /// How old the sound is when it reaches recognition: ReplayKit's delivery plus the wait
     /// for the next read.
     var latency: TimeInterval { lock.withLock { delay } }
@@ -71,7 +82,8 @@ final class AppAudioFeed: @unchecked Sendable {
         let level = (sum / Float(max(1, samples.count))).squareRoot()
         if level > 0.003 { lastSound = now }
         setFlowing(now - lastSound < 3)
-        guard isFlowing, !isPaused else { return }
+        if isFlowing { keepForChecks(samples, rate: rate, now: now) }
+        guard isFlowing, !isPaused, !isYielding else { return }
         var start = 0
         while start < samples.count {
             let n = min(4096, samples.count - start)
@@ -87,6 +99,45 @@ final class AppAudioFeed: @unchecked Sendable {
         if fed == 1 || fed % 300 == 0 {
             print("[Undersong] phone sound: \(samples.count) samples at \(Int(rate)) Hz, level \(String(format: "%.3f", level)), flowing \(isFlowing)")
         }
+    }
+
+    /// Every 10 s, logs what the sound looks like (music has a low zero-crossing rate;
+    /// sound read with the wrong byte order or rate looks like loud noise). Debug builds
+    /// also save the last 10 s as a WAV file in the app's Documents, to listen to.
+    private func keepForChecks(_ samples: [Int16], rate: Double, now: TimeInterval) {
+        recent += samples
+        let keep = Int(rate * 10)
+        if recent.count > keep { recent.removeFirst(recent.count - keep) }
+        guard now - lastDump > 10, recent.count >= keep / 2 else { return }
+        lastDump = now
+        var sum: Double = 0, crossings = 0, clipped = 0, peak: Int32 = 0
+        for i in recent.indices {
+            let x = Int32(recent[i])
+            sum += Double(x * x)
+            peak = max(peak, abs(x))
+            if abs(x) >= 32_000 { clipped += 1 }
+            if i > 0, (recent[i - 1] < 0) != (recent[i] < 0) { crossings += 1 }
+        }
+        let n = Double(recent.count)
+        print("[Undersong] phone sound shape: rms \(String(format: "%.3f", (sum / n).squareRoot() / 32768)), peak \(String(format: "%.2f", Double(peak) / 32768)), zero crossings \(String(format: "%.3f", Double(crossings) / n)) per sample, clipped \(String(format: "%.4f", Double(clipped) / n)), \(Int(rate)) Hz")
+        #if DEBUG
+        if let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("phone-sound.wav") {
+            try? Self.wav(recent, rate: Int(rate)).write(to: url)
+        }
+        #endif
+    }
+
+    private static func wav(_ samples: [Int16], rate: Int) -> Data {
+        var d = Data()
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        let bytes = UInt32(samples.count * 2)
+        d.append(contentsOf: Array("RIFF".utf8)); u32(36 + bytes)
+        d.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(1)
+        u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(bytes)
+        samples.withUnsafeBufferPointer { d.append(Data(buffer: $0)) }
+        return d
     }
 
     private func setFlowing(_ value: Bool) {
