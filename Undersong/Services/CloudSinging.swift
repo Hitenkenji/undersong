@@ -125,3 +125,30 @@ enum OnDeviceSpeechWords {
         return parts.enumerated().map { HeardWord(text: $1, time: start + step * Double($0)) }
     }
 }
+
+/// Asks the backend which songs have these sung lines (`POST /v1/identify`). Lyrics
+/// databases only search titles, so this is how sung words become a song name. The
+/// answers are guesses: callers check each against its real lyrics.
+enum SongSuggester {
+    static func suggest(text: String, language: String?) async -> [SongIdentity] {
+        guard let base = CloudConfig.baseURL else { return [] }
+        var request = URLRequest(url: base.appendingPathComponent("v1/identify"), timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "language": language ?? ""])
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let songs = body["songs"] as? [[String: Any]] else {
+            print("[Undersong] song suggestions failed")
+            return []
+        }
+        let found = songs.compactMap { s -> SongIdentity? in
+            guard let title = s["title"] as? String, !title.isEmpty else { return nil }
+            return SongIdentity(title: title, artist: s["artist"] as? String ?? "")
+        }
+        print("[Undersong] songs with these words: \(found.map { "\($0.title) / \($0.artist)" }.joined(separator: "; "))")
+        return found
+    }
+}

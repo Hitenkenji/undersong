@@ -122,7 +122,8 @@ export default {
     const isTranslate = url.pathname === "/v1/translate" && request.method === "POST";
     const isVideo = url.pathname === "/v1/video" && request.method === "GET";
     const isTranscribe = url.pathname === "/v1/transcribe" && request.method === "POST";
-    if (!isTranslate && !isVideo && !isTranscribe) return json({ error: "Not found" }, 404);
+    const isIdentify = url.pathname === "/v1/identify" && request.method === "POST";
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -132,6 +133,7 @@ export default {
     }
     if (isVideo) return videoInfo(url, env);
     if (isTranscribe) return transcribe(request, url, env);
+    if (isIdentify) return identifySong(request, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -403,6 +405,71 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
+    return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
+  }
+}
+
+// MARK: - Naming a song from sung words
+
+const IDENTIFY_SCHEMA = {
+  type: "object",
+  properties: {
+    songs: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { title: { type: "string" }, artist: { type: "string" }, film: { type: "string" } },
+        required: ["title"],
+      },
+    },
+  },
+  required: ["songs"],
+};
+
+/**
+ * POST /v1/identify  { text, language }
+ * Lyrics databases can't search by a song's words, so ask the model which songs have
+ * these lines. It may guess wrong: the app checks every suggestion against the real
+ * lyrics before showing anything.
+ */
+async function identifySong(request: Request, env: Env): Promise<Response> {
+  if (!env.AI) return json({ error: "Workers AI isn't bound" }, 503);
+  const body = (await request.json().catch(() => null)) as { text?: unknown; language?: unknown } | null;
+  const text = typeof body?.text === "string" ? body.text.trim().slice(0, 600) : "";
+  if (text.split(/\s+/).length < 4) return json({ error: "Need a few sung words" }, 400);
+  const language = typeof body?.language === "string" ? body.language.slice(0, 20) : "";
+  const cacheKey = "id1:" + text.toLowerCase().replace(/\s+/g, " ");
+  if (env.TRANSLATIONS) {
+    const hit = await env.TRANSLATIONS.get(cacheKey);
+    if (hit) return json(JSON.parse(hit));
+  }
+  try {
+    const result = (await env.AI.run((env.AI_MODEL || DEFAULT_AI_MODEL) as any, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "You identify songs from a few lines of their lyrics, as heard by speech recognition (so words may be misheard or spelled loosely). " +
+            "Reply with up to 3 songs whose lyrics contain these lines, most likely first: the song's usual title, the main singers, and the film or album. " +
+            "Only name real songs you are confident about; reply with an empty list if you don't recognise the lines.",
+        },
+        { role: "user", content: `Language: ${language || "unknown"}\nHeard lines: ${text}` },
+      ],
+      response_format: { type: "json_schema", json_schema: IDENTIFY_SCHEMA },
+      max_tokens: 300,
+      temperature: 0.1,
+    } as any)) as { response?: unknown };
+    const raw = result?.response;
+    const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
+    const songs = ((parsed as { songs?: unknown[] })?.songs ?? [])
+      .filter((s: any) => s && typeof s.title === "string" && s.title.trim())
+      .slice(0, 3)
+      .map((s: any) => ({ title: String(s.title).trim(), artist: String(s.artist || "").trim(), film: String(s.film || "").trim() }));
+    const out = { songs };
+    if (env.TRANSLATIONS && songs.length) await env.TRANSLATIONS.put(cacheKey, JSON.stringify(out), { expirationTtl: CACHE_TTL });
+    return json(out);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Identify failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
   }
 }

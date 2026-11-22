@@ -962,6 +962,11 @@ final class LyricsSession {
         let heardRoman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         print("[Undersong] identifying by words: \(roman)")
         var found = await matchCandidates(heard: heard, heardRoman: heardRoman)
+        if found == nil, CloudConfig.baseURL != nil, settings.recogniseSingingOnline {
+            // Ask which songs have these lines, then check each against its real lyrics.
+            let suggestions = await SongSuggester.suggest(text: roman, language: language?.rawValue)
+            found = await check(suggestions, heard: heard, heardRoman: heardRoman)
+        }
         if found == nil {
             // Short runs of words find a song better than a long, partly misheard stretch.
             let tokens = TextNormalizer.tokens(roman).filter { $0.count >= 2 }
@@ -1213,6 +1218,26 @@ final class LyricsSession {
         pendingVerification = nil
         let now = SessionClock.now
         Task { await self.identified(p.identity, songTime: p.offset + now, speed: p.speed, artwork: p.artwork, at: now, viaMic: false) }
+    }
+
+    /// The suggested song whose real lyrics best match what was sung, if any matches well.
+    private func check(_ songs: [SongIdentity], heard: [HeardWord], heardRoman: [HeardWord]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        var best: (identity: SongIdentity, lyrics: Lyrics, confidence: Double)?
+        for identity in songs.prefix(3) {
+            let group = Self.songGroup(identity)
+            if candidateLyrics[group] == nil { candidateLyrics[group] = .some(await lyricsFinder.find(identity)?.lyrics) }
+            guard let lyrics = candidateLyrics[group] ?? nil else {
+                print("[Undersong] words vs \(identity.title): no lyrics found")
+                continue
+            }
+            let aligner = LyricAligner(lyrics: lyrics)
+            guard let match = [aligner.align(heardRoman), aligner.align(heard)].compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }) else { continue }
+            print("[Undersong] words vs \(identity.title) (suggested): \(match.matchedWords) words, \(Int(match.confidence * 100))%")
+            if match.matchedWords >= 4, match.confidence >= 0.5, match.confidence > (best?.confidence ?? 0) {
+                best = (identity, lyrics, match.confidence)
+            }
+        }
+        return best
     }
 
     /// Lyrics of songs recognition suggested, by group, for checking against the words.
