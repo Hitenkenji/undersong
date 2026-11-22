@@ -263,7 +263,7 @@ final class LyricsSession {
         guard isActive else { return }
         if onCall {
             if audio.isRunning { audio.stop() }
-            transcriber.stop()
+            if !hearsPhoneSound { transcriber.stop() }
             micPause = .onCall
         } else if micPause != nil {
             resumeMic()
@@ -338,8 +338,9 @@ final class LyricsSession {
         }
         // The phone's own sound, from screen reading, replaces the mic while it plays.
         audio.isSuppressed = { [appAudio] in appAudio.isFlowing }
-        appAudio.onBuffer = { [weak self, recognizer, singing] buffer, time in
+        appAudio.onBuffer = { [weak self, recognizer, transcriber, singing] buffer, time in
             recognizer.append(buffer, at: time)
+            transcriber.append(buffer)
             singing.append(buffer)
             let level = AudioListener.level(of: buffer)
             Task { @MainActor in self?.heardLevel(level) }
@@ -359,7 +360,7 @@ final class LyricsSession {
             Task { @MainActor in
                 guard let self, self.isActive else { return }
                 if began {
-                    self.transcriber.stop()
+                    if !self.hearsPhoneSound { self.transcriber.stop() }
                     self.micPause = self.calls.isOnCall ? .onCall : .busy
                 } else {
                     self.resumeMic()
@@ -1402,6 +1403,9 @@ final class LyricsSession {
         let phoneSound = appAudio.isFlowing
         if phoneSound != hearsPhoneSound {
             hearsPhoneSound = phoneSound
+            // On a call the speech recognizer was stopped with the mic: it needs no mic, so
+            // let it hear the phone's sound too.
+            if phoneSound, micPause != nil, let language = songLanguage { transcriber.start(language: language) }
             print("[Undersong] listening to \(phoneSound ? "the phone's own sound" : "the mic")\(micPause == .onCall ? " (on a call)" : "")")
         }
         if micPause != nil {

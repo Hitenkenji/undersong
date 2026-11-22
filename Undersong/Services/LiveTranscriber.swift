@@ -132,6 +132,8 @@ final class LiveTranscriber {
         lock.withLock { recentWords.removeAll() }
     }
 
+    private var lastFormat: AVAudioFormat?
+
     func append(_ buffer: AVAudioPCMBuffer) {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), let speech = lock.withLock({ onDevice }) as? OnDeviceSpeech {
@@ -139,6 +141,10 @@ final class LiveTranscriber {
             return
         }
         #endif
+        // The mic and the phone's own sound (screen reading) differ in format: a request
+        // takes one format, so start a new one when it changes.
+        if let lastFormat, lastFormat != buffer.format { beginRequest() }
+        lastFormat = buffer.format
         request?.append(buffer)
         let now = SessionClock.now
         if let retryAt, now >= retryAt {
