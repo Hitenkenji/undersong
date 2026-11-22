@@ -356,7 +356,7 @@ final class LyricsSession {
     private var lastCurrentMatchAt: TimeInterval = 0
     /// When the music last went quiet (between videos or songs), and since when it's quiet.
     private var songBoundaryAt: TimeInterval = -.infinity
-    private var quietSince: TimeInterval?
+    private var boundaryQuietSince: TimeInterval?
 
     /// A second or more of near-silence usually means one video ended and another is
     /// starting: the next song is then accepted on the first two matching guesses.
@@ -364,13 +364,13 @@ final class LyricsSession {
         level = value
         let now = SessionClock.now
         if value < 0.03 {
-            if quietSince == nil { quietSince = now }
-            if let since = quietSince, now - since > 1.2, songBoundaryAt < since {
+            if boundaryQuietSince == nil { boundaryQuietSince = now }
+            if let since = boundaryQuietSince, now - since > 1.2, songBoundaryAt < since {
                 songBoundaryAt = since
                 print("[Undersong] music paused: ready for a new song")
             }
         } else {
-            quietSince = nil
+            boundaryQuietSince = nil
         }
     }
 
