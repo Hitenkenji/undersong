@@ -24,13 +24,13 @@ final class AudioListener {
 
     func start() throws {
         guard !isRunning else { return }
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .measurement,
-                                options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
-        try session.setActive(true)
+        try activateSession()
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw ListenError.noMicrophone
+        }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, time in
             guard let self else { return }
@@ -40,6 +40,54 @@ final class AudioListener {
         engine.prepare()
         try engine.start()
         isRunning = true
+    }
+
+    enum ListenError: LocalizedError {
+        case noMicrophone
+        case activation(underlying: NSError)
+
+        var errorDescription: String? {
+            switch self {
+            case .noMicrophone:
+                return "The microphone isn't available right now. Close other apps that are recording (or end a call) and try again."
+            case .activation(let error):
+                return "iOS wouldn't turn on the microphone (\(AudioListener.fourCC(error.code))). If another app is recording or you're on a call, stop it and try again."
+            }
+        }
+    }
+
+    /// Tries the best-quality setup first, then simpler ones. Some combinations are
+    /// refused on certain devices/routes (for example measurement mode with Bluetooth).
+    /// Every option keeps `.mixWithOthers`, so the user's music never stops.
+    private func activateSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        let attempts: [(AVAudioSession.Mode, AVAudioSession.CategoryOptions)] = [
+            (.measurement, [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]),
+            (.default, [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]),
+            (.default, [.mixWithOthers, .defaultToSpeaker]),
+            (.default, [.mixWithOthers]),
+        ]
+        var lastError: NSError?
+        for (mode, options) in attempts {
+            do {
+                try session.setCategory(.playAndRecord, mode: mode, options: options)
+                try session.setActive(true)
+                return
+            } catch {
+                lastError = error as NSError
+                print("[Undersong] audio session attempt mode=\(mode.rawValue) options=\(options.rawValue) failed: \(error)")
+                try? session.setActive(false)
+            }
+        }
+        throw ListenError.activation(underlying: lastError ?? NSError(domain: "Undersong", code: -1))
+    }
+
+    /// Formats an OSStatus like 560557684 as its four-letter code ('!int').
+    static func fourCC(_ code: Int) -> String {
+        let n = UInt32(truncatingIfNeeded: code)
+        let chars = [24, 16, 8, 0].map { Character(UnicodeScalar(UInt8((n >> $0) & 0xFF))) }
+        let printable = chars.allSatisfy { $0.isASCII && !$0.isWhitespace || $0 == " " }
+        return printable ? "code '\(String(chars))'" : "code \(code)"
     }
 
     func stop() {

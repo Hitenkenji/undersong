@@ -95,7 +95,7 @@ final class LyricsSession {
         do {
             try audio.start()
         } catch {
-            phase = .failed("Couldn't start listening: \(error.localizedDescription)")
+            phase = .failed(error.localizedDescription)
             return
         }
         if let language = songLanguage { transcriber.start(language: language) }
