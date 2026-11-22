@@ -24,7 +24,9 @@ final class LyricsSession {
     }
 
     // MARK: Published state
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { print("[Undersong] phase \(oldValue) -> \(phase)") } }
+    }
     private(set) var song: SongIdentity?
     private(set) var artworkURL: URL?
     private(set) var lyrics: Lyrics?
@@ -289,6 +291,7 @@ final class LyricsSession {
     private func identified(_ identity: SongIdentity, songTime: TimeInterval, speed: Double, artwork: URL?) async {
         let key = identity.stableKey
         let now = SessionClock.now
+        print("[Undersong] identified \(identity.title) key=\(key) current=\(song?.stableKey ?? "none") phase=\(phase)")
         // Shazam keeps matching while we listen; the same song just refines the timing.
         if let song, song.stableKey == key {
             medley.seed(songKey: key, songTime: songTime, atClock: now)
@@ -353,6 +356,7 @@ final class LyricsSession {
         let decision = usage.decide(songKey: identity.stableKey,
                                     entitlement: subscriptions.entitlement,
                                     history: historyKeys())
+        print("[Undersong] free-tier decision for \(identity.title): \(decision)")
         switch decision {
         case .allowed(let willCount):
             pendingCountKey = willCount ? identity.stableKey : nil
