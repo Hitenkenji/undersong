@@ -18,6 +18,9 @@ final class LiveTranscriber {
     private var task: SFSpeechRecognitionTask?
     private var requestStartedAt: TimeInterval = 0
     private var lastCommittedSegment = 0
+    /// When to start a new request after the last one ended or failed.
+    private var retryAt: TimeInterval?
+    private var failures = 0
     private let lock = NSLock()
     private(set) var language: SongLanguage?
 
@@ -54,7 +57,13 @@ final class LiveTranscriber {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         request?.append(buffer)
-        if SessionClock.now - requestStartedAt > 50 { beginRequest() }
+        let now = SessionClock.now
+        if let retryAt, now >= retryAt {
+            self.retryAt = nil
+            beginRequest()
+        } else if now - requestStartedAt > 50 {
+            beginRequest()
+        }
     }
 
     /// Heard words from the last `seconds`.
@@ -84,18 +93,27 @@ final class LiveTranscriber {
         lastCommittedSegment = 0
         let startedAt = requestStartedAt
 
-        print("[Undersong] speech request started (\(recognizer.locale.identifier), on-device \(request.requiresOnDeviceRecognition))")
+        if failures == 0 {
+            print("[Undersong] speech request started (\(recognizer.locale.identifier), on-device \(request.requiresOnDeviceRecognition))")
+        }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             guard let self else { return }
             if let error {
-                // "No speech detected" and similar end the task: start a fresh one on the
-                // next buffer instead of feeding a dead request until the 50 s recycle.
+                // Errors from a request we already replaced (209 after a cancel) are noise.
+                guard startedAt == self.requestStartedAt else { return }
+                // "No speech detected" and similar end the task: start a fresh one soon,
+                // backing off (1, 2, 4… 30 s) so a failing recognizer doesn't spin.
                 let code = (error as NSError).code
-                if code != 216 && code != 301 { print("[Undersong] speech error \(code): \(error.localizedDescription)") }
-                self.requestStartedAt = 0
+                self.failures += 1
+                let wait = min(30, pow(2, Double(self.failures - 1)))
+                if self.failures <= 3 || self.failures % 10 == 0 {
+                    print("[Undersong] speech error \(code): \(error.localizedDescription) (retry in \(Int(wait)) s, failure \(self.failures))")
+                }
+                self.retryAt = SessionClock.now + wait
                 return
             }
             guard let result else { return }
+            self.failures = 0
             let segments = result.bestTranscription.segments
             // Partial results often carry no timestamps yet (0): stamp those words with when
             // they arrived, or they look as old as the request and fall out of the window.
@@ -117,7 +135,7 @@ final class LiveTranscriber {
             }
             // Commit a phrase whenever the singer pauses for ~0.8 s.
             self.commitPhrases(segments, startedAt: startedAt, final: result.isFinal)
-            if result.isFinal { self.requestStartedAt = 0 }
+            if result.isFinal, startedAt == self.requestStartedAt { self.retryAt = SessionClock.now }
         }
     }
 
