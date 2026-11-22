@@ -206,11 +206,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
             red = { x, y in
                 let c = (y / 2) * chromaRow + (x / 2) * 2
                 let cb = Int(chroma[c]), cr = Int(chroma[c + 1]), l = Int(luma[y * lumaRow + x])
-                return cr > 185 && cb < 165 && l > 40
+                // A thin line shares its half-resolution colour with the rows beside it,
+                // which dilutes it: a lower bar than a solid red area would need.
+                return cr > 165 && cb < 170 && l > 35
             }
             grey = { x, y in
                 let c = (y / 2) * chromaRow + (x / 2) * 2
-                return abs(Int(chroma[c]) - 128) < 24 && abs(Int(chroma[c + 1]) - 128) < 24 && luma[y * lumaRow + x] > 60
+                return abs(Int(chroma[c]) - 128) < 28 && abs(Int(chroma[c + 1]) - 128) < 28
             }
         case kCVPixelFormatType_32BGRA:
             guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
@@ -233,9 +235,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let thin = max(6, height / 200)   // a bar is at most a few points tall
         var best: (end: Int, y: Int)?
         var y = thin
-        // The video sits in the top part of the screen in portrait.
+        // The video sits in the top part of the screen in portrait. Every row: the bar
+        // is only a few pixels tall.
         while y < height * 3 / 4 - thin {
-            defer { y += step }
+            defer { y += 1 }
             guard red(edge, y), red(edge / 2, y), !red(edge, y - thin), !red(edge, y + thin) else { continue }
             // Follow the red to the right, allowing tiny gaps.
             var x = edge, misses = 0, end = edge
@@ -250,7 +253,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let along = [1, 2, 3].map { edge + (end - edge) * $0 / 4 }
             guard along.allSatisfy({ red($0, y) && !red($0, y - thin) && !red($0, y + thin) }) else { continue }
             let finished = end >= width - step * 3
-            guard finished || (grey(min(width - 1, end + step * 3), y) && grey(min(width - 1, end + (width - end) / 2), y)) else { continue }
+            guard finished || grey(min(width - 1, end + step * 3), y) else { continue }
             if end > (best?.end ?? -1) { best = (end, y) }
         }
         guard let best else { return nil }

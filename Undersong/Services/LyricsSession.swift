@@ -601,7 +601,9 @@ final class LyricsSession {
     /// One song under all its names: "Koi Ladki Hai" and "Koi Ladki Hai (From "Dil To
     /// Pagal Hai")" are the same, whatever the ISRC or artist credit says.
     /// Seconds each line is held back from its published time.
-    static let displayDelay: TimeInterval = 0.35
+    /// Published line times mark the start of the first syllable; showing the line any
+    /// later reads as late (Shan's test). Kept at zero, as a single place to tune.
+    static let displayDelay: TimeInterval = 0
 
     /// The group of an earlier match that is the same song under another spelling, or
     /// this one's own.
@@ -1017,10 +1019,31 @@ final class LyricsSession {
                              "Paused for your call", "Waiting for the microphone…", "Undersong",
                              "Lyrics matched", "Checking…", "Not confirmed"]
 
+    #if DEBUG
+    private var lastDebugCopy: TimeInterval = 0
+    /// Development only: the extension's picture of the player area lives in the App Group,
+    /// which the Mac can't read; keep a copy in the app's Documents.
+    private func copyDebugFrame() {
+        let now = SessionClock.now
+        guard now - lastDebugCopy > 15,
+              let source = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+                .appendingPathComponent("debug-frame.jpg"),
+              let target = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("debug-frame.jpg"),
+              let data = try? Data(contentsOf: source) else { return }
+        lastDebugCopy = now
+        try? data.write(to: target)
+    }
+    #endif
+
     /// Video titles of songs are long or punctuated ("Are Re Are Song | Dil To Pagal Hai",
     /// "Tum Hi Ho (Lyrics)"); a two-word banner ("price drop") isn't one.
     static func looksLikeSongTitle(_ title: String) -> Bool {
         let t = title.lowercased()
+        // The second line of a wrapped title ("Hai | Shah Rukh Khan, Madhur…"): one word
+        // before the first separator isn't a song's name.
+        if let first = t.components(separatedBy: "|").first, t.contains("|"),
+           first.split(separator: " ").count < 2 { return false }
         if t.split(separator: " ").count >= 3 { return true }
         return ["|", " - ", " – ", "(", "[", "song", "lyric", "video", "audio", "official", "full"].contains { t.contains($0) }
     }
@@ -1062,6 +1085,9 @@ final class LyricsSession {
     /// and transcript lines line the lyrics up like words the mic heard, and English
     /// captions (YouTube's auto-translate) become the translation of the current line.
     private func readScreen() {
+        #if DEBUG
+        copyDebugFrame()
+        #endif
         let d = SharedStore.defaults
         let on = d.bool(forKey: SharedStore.Key.screenReading)
         if on != isScreenReading { print("[Undersong] screen reading \(on ? "on" : "off")") }
@@ -1658,7 +1684,9 @@ final class LyricsSession {
 
     private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
         let now = SessionClock.now
-        let reading = (shown.lowerBound - clock)...(shown.upperBound - clock)
+        // Screen frames reach the extension a little after they're shown.
+        let shownAt = clock - 0.15
+        let reading = (shown.lowerBound - shownAt)...(shown.upperBound - shownAt)
         if playerOffsetSong != song.stableKey { playerOffset = nil; playerOffsetSettled = false; playerOffsetSong = song.stableKey }
         if let known = playerOffset, known.overlaps(reading) {
             playerOffset = max(known.lowerBound, reading.lowerBound)...min(known.upperBound, reading.upperBound)
