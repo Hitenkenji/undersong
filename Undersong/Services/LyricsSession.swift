@@ -83,6 +83,23 @@ final class LyricsSession {
     }
     var translationEngine: TranslationEngine? { song.flatMap { songEngines[$0.stableKey] } }
     var skippedEngines: [TranslationEngine: String] { translator.skipped }
+    /// Credit for the words on screen: "Lyrics from LRCLIB", or "Transcribed by Undersong"
+    /// when they were written down from the singing.
+    var lyricsCredit: String? {
+        if phase == .transcribing { return "Transcribed by Undersong" }
+        guard let lyrics else { return nil }
+        switch lyrics.source {
+        case .audio: return "Transcribed by Undersong"
+        case .captions: return "Lyrics from the video's captions"
+        case .user: return "Your lyrics"
+        case .community:
+            let name = lyricsSource?.name.lowercased() ?? ""
+            if name.contains("lyrics.ovh") { return "Lyrics from lyrics.ovh" }
+            // LRCLIB is where community lyrics come from, saved copies included.
+            return "Lyrics from LRCLIB"
+        }
+    }
+
     /// A few characters for the floating window, e.g. "Synced · Apple".
     var sourceChip: String? {
         guard let lyricsSource else { return nil }
@@ -1256,7 +1273,7 @@ final class LyricsSession {
         // Undersong itself on screen (its own app, not a video): nothing to read.
         guard UIApplication.shared.applicationState != .active else { return }
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
-            + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine].compactMap { $0 } + Self.ownPhrases
+            + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine, lyricsCredit].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
         if reading.isAd {
             // Twice in a row (a label flashing past isn't an ad), and not while song

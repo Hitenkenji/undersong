@@ -134,7 +134,7 @@ struct LyricsCardView: View {
             }
             Spacer()
             if session.scriptOptions.count > 1 { scriptMenu }
-            if let source = session.lyrics?.source { SourceBadge(source: source) }
+            if let credit = session.lyricsCredit { SourceBadge(label: credit) }
         }
     }
 
@@ -224,21 +224,15 @@ struct LyricsCardView: View {
 }
 
 struct SourceBadge: View {
-    let source: LyricsSource
+    /// Where the words come from: "Lyrics from LRCLIB", "Transcribed by Undersong".
+    let label: String
     var body: some View {
         Text(label)
             .font(.caption2.weight(.semibold))
+            .lineLimit(1)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(.white.opacity(0.1), in: Capsule())
             .foregroundStyle(Theme.softInk)
-    }
-    private var label: String {
-        switch source {
-        case .community: "Community lyrics"
-        case .captions: "Captions"
-        case .audio: "From audio"
-        case .user: "Your lyrics"
-        }
     }
 }
 

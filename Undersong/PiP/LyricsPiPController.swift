@@ -86,6 +86,7 @@ final class LyricsPiPController: NSObject {
         parts.append("\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)")
         parts.append("\(session.isMusicBreak)")
         parts.append(session.sourceChip ?? "")
+        parts.append(session.lyricsCredit ?? "")
         parts.append("\(Int(session.breakCountdown ?? -1))")
         parts.append(session.nextLine?.text ?? "")
         parts.append(session.statusLine ?? "")
@@ -116,6 +117,7 @@ final class LyricsPiPController: NSObject {
                                mashupPart: session.mashupPart,
                                time: session.shownTime,
                                check: session.lyricsCheck,
+                               credit: session.lyricsCredit,
                                settings: settings)
             .frame(width: size.width, height: size.height)
 

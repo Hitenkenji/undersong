@@ -25,6 +25,8 @@ struct PiPCardView: View {
     var time: String?
     /// Whether the lyrics are confirmed as this recording's.
     var check: LyricsSession.LyricsCheck?
+    /// "Lyrics from LRCLIB" / "Transcribed by Undersong", small at the bottom of the card.
+    var credit: String?
     let settings: UserSettings
 
     private var scale: CGFloat { settings.pipTextScale }
@@ -89,6 +91,10 @@ struct PiPCardView: View {
             if !isBreak, let next, !next.text.isEmpty, scale < 1.3 {
                 Text(next.text).font(Theme.lyricFont(script, size: 11))
                     .foregroundStyle(secondary.opacity(0.7)).lineLimit(1)
+            }
+            if let credit, current != nil || isBreak {
+                Text(credit).font(.system(size: 8, weight: .medium, design: .rounded))
+                    .foregroundStyle(secondary.opacity(0.55)).lineLimit(1)
             }
         }
         .multilineTextAlignment(.center)
