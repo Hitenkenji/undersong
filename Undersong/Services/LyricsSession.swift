@@ -908,7 +908,9 @@ final class LyricsSession {
     private func prefetchTimelineSongs() async {
         guard let timeline = mashupTimeline else { return }
         let here = timelineIndex ?? 0
-        let order = Array(timeline.entries.indices).sorted { abs($0 - here) + ($0 < here ? 100 : 0) < abs($1 - here) + ($1 < here ? 100 : 0) }
+        // Songs still to come first, nearest first; earlier ones after.
+        func rank(_ i: Int) -> Int { i >= here ? i - here : 1000 + here - i }
+        let order = timeline.entries.indices.sorted { rank($0) < rank($1) }
         for i in order where timelineSongs[i] == nil && !timelineMisses.contains(i) {
             guard mashupTimeline == timeline, isActive else { return }
             await lyricsForTimelineEntry(i)
