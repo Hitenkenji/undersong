@@ -86,7 +86,9 @@ final class LyricsSession {
     /// Credit for the words on screen: "Lyrics from LRCLIB", or "Transcribed by Undersong"
     /// when they were written down from the singing.
     var lyricsCredit: String? {
-        if phase == .transcribing { return "Transcribed by Undersong" }
+        if phase == .transcribing {
+            return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by Undersong"
+        }
         guard let lyrics else { return nil }
         switch lyrics.source {
         case .audio: return "Transcribed by Undersong"
@@ -1277,6 +1279,31 @@ final class LyricsSession {
             return
         }
 
+        // A remix or other rearranged version: its own lyrics first, when LRCLIB has them.
+        // Screen titles are often cut short ("(Farooq Got Audic…"): the video's full title
+        // names the version.
+        var full = raw
+        if MediaTitleParser.versionLabel(raw) == nil, raw.contains("("), !raw.contains(")") || raw.hasSuffix("…") || raw.hasSuffix("...") {
+            if let video = await YouTubeTimeline.viaBackend(id: nil, query: raw) {
+                if lastScreenTitle == raw { videoTitle = (video.title, raw) }
+                full = video.title
+            }
+        }
+        if let label = MediaTitleParser.versionLabel(full), MediaTitleParser.isRearranged(label),
+           let base = MediaTitleParser.parse(full).candidates.first?.title,
+           let (identity, found) = await lyricsFinder.findVersion(of: base, label: label,
+                                                                  length: playerDuration.flatMap { $0.title == raw ? $0.length : nil }) {
+            print("[Undersong] title → this version's own lyrics: \(identity.title) / \(identity.artist)")
+            titleSong = (identity, SessionClock.now)
+            medley = MedleyTracker()
+            songLyrics = [:]
+            songIdentities = [:]
+            song = identity
+            songIdentities[identity.stableKey] = identity
+            songStartedAt = SessionClock.now
+            await gate(identity) { [weak self] in await self?.present(found.lyrics, for: identity, sourceName: found.sourceName) }
+            return
+        }
         var hit = await lyricsFinder.find(candidates: parsed.candidates)
         if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true {
             // A remix or cover title often doesn't name the song well ("Baazigar (Farooq Got
@@ -1522,8 +1549,21 @@ final class LyricsSession {
             screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
         }
         if !reading.captions.isEmpty { print("[Undersong] screen captions: \(reading.captions)") }
+        for line in reading.captions where !ScreenTextInterpreter.looksEnglish(line) {
+            captionTimes.append(SessionClock.now)
+        }
+        captionTimes.removeAll { $0 < SessionClock.now - 25 }
+        // The video's own captions are the words exactly as sung, in time. When the lyrics
+        // found don't fit this video (a remix, or never placed or confirmed), show the
+        // captions instead, translated.
+        if phase == .following, captionTimes.count >= 3, !reading.captions.isEmpty,
+           isRemixVideo || lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20) {
+            print("[Undersong] the video's captions are flowing and the lyrics don't fit: showing the captions")
+            captionsChosenFor = lastScreenTitle
+            beginTranscribing()
+        }
         for line in reading.captions {
-            if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line) {
+            if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line), phase == .following {
                 useCaptionTranslation(line)
             } else if phase == .transcribing {
                 // No published lyrics: on-screen captions beat what the mic hears.
@@ -1764,6 +1804,8 @@ final class LyricsSession {
 
     private func identifyByWords(force: Bool = false) async {
         let now = SessionClock.now
+        // Showing this video's captions because the lyrics found didn't fit it.
+        if phase == .transcribing, captionsChosenFor != nil, captionsChosenFor == lastScreenTitle, now - lastScreenCaptionAt < 30 { return }
         guard !isIdentifyingByWords, force || now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
         let cloud = cloudWords.filter { $0.time >= now - 20 }
         let heard = cloud.isEmpty ? transcriber.window(seconds: 12) : (cloud + transcriber.window(seconds: 12)).sorted { $0.time < $1.time }
@@ -2031,6 +2073,10 @@ final class LyricsSession {
     private var playerOffsetSong: String?
     private var lastPlayerSeed: TimeInterval = 0
     private var loggedRemixClock = false
+    /// When the video's own (non-English) captions were last seen, over the last 25 s.
+    private var captionTimes: [TimeInterval] = []
+    /// The video whose captions were picked over the lyrics found: don't swap back to those.
+    private var captionsChosenFor: String?
     /// The last exact time read off the player ("1:23"), to check the progress bar against.
     private var lastPlayerTimeReading: (time: TimeInterval, clock: TimeInterval)?
     private var playerOffsetSettled = false
@@ -2515,6 +2561,8 @@ final class LyricsSession {
         heldAt = nil
         ended = nil
         videoTitle = nil
+        captionsChosenFor = nil
+        captionTimes = []
         loggedRemixClock = false
         lastPlayerTimeReading = nil
         playerDuration = nil

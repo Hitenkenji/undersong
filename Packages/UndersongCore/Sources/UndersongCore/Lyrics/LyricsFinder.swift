@@ -123,6 +123,33 @@ public struct LyricsFinder: Sendable {
         return best.map { (identity: $0.0, lyrics: $0.1, confidence: $0.2) }
     }
 
+    /// A remix's (or other version's) own lyrics, when LRCLIB has that version: its name
+    /// must carry the version's words ("Farooq Got Audio Remix") and, when the video's length
+    /// is known, last about as long. Its timing then follows the version itself.
+    public func findVersion(of song: String, label: String, length: TimeInterval?) async -> (SongIdentity, Found)? {
+        let labelTokens = Set(TextNormalizer.tokens(label).filter { $0.count >= 3 })
+        let songKey = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song)).replacingOccurrences(of: " ", with: "")
+        guard !labelTokens.isEmpty, !songKey.isEmpty else { return nil }
+        var seen = Set<Int>()
+        for query in ["\(song) \(label)", "\(song) remix"] {
+            guard let records = try? await lrclib.search([URLQueryItem(name: "q", value: query)]) else { continue }
+            onSearch?("version: \(query)", records.prefix(3).map { "\($0.trackName ?? "?") / \($0.artistName ?? "?")" })
+            for record in records.prefix(10) where seen.insert(record.id).inserted && record.instrumental != true {
+                let name = TextNormalizer.normalize((record.trackName ?? "") + " " + (record.artistName ?? ""))
+                let nameKey = TextNormalizer.normalize(record.trackName ?? "").replacingOccurrences(of: " ", with: "")
+                let shared = labelTokens.filter { name.contains($0) }.count
+                // The same song, in this version: most of the version's words, not just "remix".
+                guard nameKey.contains(songKey) || songKey.contains(nameKey) && nameKey.count >= 4,
+                      shared >= max(1, (labelTokens.count + 1) / 2) else { continue }
+                if let length, let d = record.duration, abs(d - length) > 4 { continue }
+                guard let lyrics = try? LRCLIBClient.lyrics(from: record), lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else { continue }
+                let identity = SongIdentity(title: record.trackName ?? song, artist: record.artistName ?? "", duration: record.duration)
+                return (identity, Found(lyrics: lyrics, sourceName: "LRCLIB (this version)"))
+            }
+        }
+        return nil
+    }
+
     /// Tries each guess from a title (see `MediaTitleParser`) until one has lyrics.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
         for candidate in candidates.prefix(6) {
