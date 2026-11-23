@@ -762,6 +762,7 @@ final class LyricsSession {
                 // Over loud beats (remixes) the phone's own speech recognition hears little:
                 // the online words are then the only ones, so they make the lines too.
                 let text = words.map(\.text).joined(separator: " ")
+                if Self.isMeaningful(text) { self.lastCloudTextAt = SessionClock.now }
                 if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
                    Self.isMeaningful(text), self.lyrics?.lines.last?.text != text {
                     self.appendHeardLine(text)
@@ -1716,11 +1717,54 @@ final class LyricsSession {
             } else if phase == .transcribing {
                 // No published lyrics: on-screen captions beat what the mic hears.
                 lastScreenCaptionAt = SessionClock.now
-                appendHeardLine(line)
+                holdCaption(line)
             } else {
                 screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
             }
         }
+    }
+
+    // MARK: Caption lines, once each
+
+    /// A caption read from the screen, held until it stops changing: the same line is read
+    /// again every second or two, often cut short ("…मैं दिल" then "…मैं दिल बोले").
+    private var pendingCaption: (text: String, key: String, lastSeen: TimeInterval)?
+    private var shownCaptions: [(key: String, at: TimeInterval)] = []
+
+    private func holdCaption(_ line: String) {
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "[संगीत]", "[Music]", "(Applause)": sound tags, not words.
+        if text.range(of: #"^[\[\(♪♫\s]*[^\]\)]{0,24}[\]\)♪♫\s]*$"#, options: .regularExpression) != nil,
+           text.first.map({ "[(♪♫".contains($0) }) == true { return }
+        let key = TextNormalizer.normalize(text)
+        guard key.count >= 2 else { return }
+        let now = SessionClock.now
+        if let pending = pendingCaption {
+            if pending.key == key || pending.key.hasPrefix(key) {
+                pendingCaption?.lastSeen = now
+                return
+            }
+            if key.hasPrefix(pending.key) {
+                pendingCaption = (text, key, now)   // the same line, read further
+                return
+            }
+            flushCaption()
+        }
+        pendingCaption = (text, key, now)
+    }
+
+    /// Shows the held caption once it has settled, unless it was just shown.
+    private func flushCaption(ifStableAt now: TimeInterval? = nil) {
+        guard let pending = pendingCaption else { return }
+        if let now, now - pending.lastSeen < 1.2 { return }
+        pendingCaption = nil
+        let now = SessionClock.now
+        shownCaptions.removeAll { now - $0.at > 30 }
+        let repeated = shownCaptions.contains { $0.key == pending.key || $0.key.hasPrefix(pending.key)
+            || TextNormalizer.similarity($0.key, pending.key) >= 0.85 }
+        shownCaptions.append((pending.key, now))
+        guard !repeated, phase == .transcribing else { return }
+        appendHeardLine(pending.text)
     }
 
     // MARK: Captions read online
@@ -1870,11 +1914,17 @@ final class LyricsSession {
     }
 
     /// In transcription mode each finished phrase becomes a line ("from audio").
+    /// When Whisper last returned real words.
+    private var lastCloudTextAt: TimeInterval = -1000
+
     private func heardPhrase(_ text: String, at time: TimeInterval) {
         switch phase {
         case .transcribing:
             // Captions on screen are more accurate; skip the mic while they're coming in.
-            guard SessionClock.now - lastScreenCaptionAt > 10, Self.isMeaningful(text) else { return }
+            // So is Whisper: the phone's own recogniser is made for talking, and over music it
+            // writes near-misses that read as nonsense. Only use it while Whisper hears nothing.
+            guard SessionClock.now - lastScreenCaptionAt > 10, SessionClock.now - lastCloudTextAt > 20,
+                  Self.isMeaningful(text) else { return }
             // Keep trying to name the song from its words (a mashup's next part, say).
             Task { await identifyByWords() }
             appendHeardLine(text)
@@ -2730,6 +2780,7 @@ final class LyricsSession {
             lastTitleHintCheck = now
             checkTitleHint()
             readScreen()
+            flushCaption(ifStableAt: now)
             followTimeline(at: now)
             updateSinging(at: now)
             updateReadout(at: now)
@@ -2910,6 +2961,8 @@ final class LyricsSession {
         verifiedGroups = []
         wordsNamed = nil
         remixReturnKey = nil
+        pendingCaption = nil
+        shownCaptions = []
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil
