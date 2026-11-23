@@ -413,6 +413,7 @@ final class LyricsSession {
             if captionsTip { return Self.captionsTipText }
             return nil   // the lyrics (or the "finding your place" wave) say enough
         case .transcribing:
+            if remixReturnKey != nil { return "Remix: showing what's sung where it differs from the original" }
             if captionsTip { return Self.captionsTipText }
             return "No lyrics found: translating what it hears"
         default:
@@ -1997,8 +1998,13 @@ final class LyricsSession {
         return guesses.filter { triedTitleGuesses[$0] == nil && seen.insert($0).inserted }.prefix(3).map { $0 }
     }
 
+    /// The song a remix left for its own words: back to its lyrics when the singing matches them.
+    private var remixReturnKey: String?
+
     private func identifyByWords(force: Bool = false) async {
         let now = SessionClock.now
+        // A remix's own part, between lines of the song the title named: not another song.
+        if remixReturnKey != nil, isRemixVideo, !force { return }
         // Showing this video's captions because the lyrics found didn't fit it.
         if phase == .transcribing, captionsChosenFor != nil, captionsChosenFor == lastScreenTitle, now - lastScreenCaptionAt < 30 { return }
         guard !isIdentifyingByWords, force || now - lastWordsSearch > 8, settings.useCommunityLyrics else { return }
@@ -2706,6 +2712,21 @@ final class LyricsSession {
             lastIngest = now
             placeByWords()
             switch medley.ingest(heardWindow(), atClock: now) {
+            case .following(let key) where phase == .transcribing && key == remixReturnKey,
+                 .jumped(let key, _) where phase == .transcribing && key == remixReturnKey:
+                // The remix is back to words the original song has: show its lines again.
+                print("[Undersong] remix: the singing is back on \(song?.title ?? "the song")'s lyrics")
+                remixReturnKey = nil
+                showSong(key, note: false)
+                syncNote = nil
+            case .unknownSegment where phase == .following && isRemixVideo && Self.distinctWords(heardWindow()) >= 8:
+                // A remix sings its own parts (new verses, a rap, a different order): while the
+                // singing isn't in the original's lyrics, show and translate what's sung, and go
+                // back to the lyrics as soon as it matches them again.
+                print("[Undersong] remix: these words aren't in \(song?.title ?? "the original")'s lyrics: showing what's sung")
+                remixReturnKey = song?.stableKey
+                beginTranscribing()
+                return
             case .switched(_, let to):
                 songStartedAt = now
                 showSong(to, note: true)
@@ -2859,6 +2880,7 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups = []
         wordsNamed = nil
+        remixReturnKey = nil
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil
