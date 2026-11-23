@@ -24,4 +24,18 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertTrue(r.isMashup)
         XCTAssertEqual(Array(r.mashupSongs.prefix(3)), ["Kesariya", "Tum Hi Ho", "Raataan Lambiyan"])
     }
+
+    func testRemixCreditsInDescription() {
+        let description = """
+        Baazigar remix by Farooq Got Audio 🔥
+        🎵 Original Song: Baazigar O Baazigar
+        Singers: Kumar Sanu, Alka Yagnik
+        Tracklist: none
+        """
+        let songs = MediaTitleParser.songsInDescription(description)
+        XCTAssertEqual(songs.first, SongIdentity(title: "Baazigar O Baazigar", artist: "Kumar Sanu"))
+        XCTAssertTrue(songs.contains(SongIdentity(title: "Baazigar O Baazigar", artist: "")))
+        XCTAssertEqual(MediaTitleParser.parse("Baazigar (Farooq Got Remix)").candidates.first?.title, "Baazigar")
+        XCTAssertEqual(LRCLIBClient.cleanTitle("Baazigar (DJ Remix)"), "Baazigar")
+    }
 }

@@ -34,7 +34,7 @@ public enum MediaTitleParser {
         text = text.replacingOccurrences(of: #"#\S+"#, with: " ", options: .regularExpression)
         let film = LRCLIBClient.filmName(text)
         text = text.replacingOccurrences(of: #"\[[^\]]*\]|\{[^}]*\}"#, with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster)[^()]*)\)"#,
+        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d)[^()]*)\)"#,
                                          with: " ", options: [.regularExpression, .caseInsensitive])
 
         let parts = text
@@ -70,6 +70,31 @@ public enum MediaTitleParser {
         add(first, "")
         if let film, film.lowercased() != first.lowercased() { add(first, film) }
         return Result(candidates: candidates, mashupSongs: [])
+    }
+
+    /// Songs a video's description credits: remix and cover uploads usually say what they
+    /// remix ("Original Song: Baazigar O Baazigar", "Singers: Kumar Sanu, Alka Yagnik").
+    public static func songsInDescription(_ description: String) -> [SongIdentity] {
+        let lines = description.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        func value(_ line: String, _ labels: String) -> String? {
+            let pattern = #"^[^\p{L}]*(?:"# + labels + #")\s*(?:name)?\s*[:\-–—]\s*(.+)$"#
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let m = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                  let r = Range(m.range(at: 1), in: line) else { return nil }
+            let v = line[r].trimmingCharacters(in: .whitespaces)
+            return v.isEmpty || v.count > 80 ? nil : v
+        }
+        let songs = lines.compactMap { value($0, "original song|original track|song|track|title|remix of") }
+        let artist = lines.compactMap { value($0, "original singers?|singers?|vocals?|artists?|sung by") }.first ?? ""
+        var out: [SongIdentity] = []
+        for song in songs {
+            let title = clean(song.replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression))
+            guard title.count >= 3 else { continue }
+            let identity = SongIdentity(title: title, artist: LRCLIBClient.mainArtist(artist))
+            if !out.contains(identity) { out.append(identity) }
+            if !artist.isEmpty, !out.contains(SongIdentity(title: title, artist: "")) { out.append(SongIdentity(title: title, artist: "")) }
+        }
+        return Array(out.prefix(6))
     }
 
     static func clean(_ s: String) -> String {

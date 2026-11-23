@@ -688,6 +688,15 @@ final class LyricsSession {
                 self.cloudClips.removeAll { $0.time < SessionClock.now - 60 }
                 self.cloudWords.removeAll { $0.time < SessionClock.now - 30 }
                 await self.identifyByWords(force: true)
+                // Over loud beats (remixes) the phone's own speech recognition hears little:
+                // the online words are then the only ones, so they make the lines too.
+                let text = words.map(\.text).joined(separator: " ")
+                if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
+                   Self.isMeaningful(text), self.lyrics?.lines.last?.text != text {
+                    self.appendHeardLine(text)
+                } else {
+                    self.fallBackToHeardWords(text)
+                }
             }
         }
         audio.onLevel = { [weak self] level in
@@ -1068,7 +1077,9 @@ final class LyricsSession {
             // song heard again and again, far more than anything else, is real anyway.
             let hits = recentMatches.filter { $0.group == group }.count
             let rivalHits = Dictionary(grouping: recentMatches.filter { $0.group != group }, by: \.group).values.map(\.count).max() ?? 0
-            let repeated = mashupMode && hits >= 3 && hits >= rivalHits * 2
+            // Remixes stretch and loop a song too: after 30 s of hearing it over and over,
+            // it's the one.
+            let repeated = (mashupMode || now - listeningSince > 30) && hits >= 3 && hits >= rivalHits * 2
             // Recognition wants to replace the song on screen, but the singing still matches
             // its lyrics: recognition is mislabelling this recording (Koi Ladki Hai heard
             // as Chak Dum Dum). The words win.
@@ -1235,7 +1246,19 @@ final class LyricsSession {
             return
         }
 
-        guard let (identity, found) = await lyricsFinder.find(candidates: parsed.candidates),
+        var hit = await lyricsFinder.find(candidates: parsed.candidates)
+        if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true {
+            // A remix or cover title often doesn't name the song well ("Baazigar (Farooq Got
+            // Audio Remix)"). The video's own page usually does: its full title, and the
+            // description's credits ("Original Song: …, Singers: …").
+            if let video = await YouTubeTimeline.viaBackend(id: nil, query: raw) {
+                let fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
+                let fresh = fromVideo.filter { !parsed.candidates.contains($0) }
+                print("[Undersong] title \"\(raw)\": the video is \"\(video.title)\", trying \(fresh.prefix(6).map(\.title))")
+                if !fresh.isEmpty { hit = await lyricsFinder.find(candidates: Array(fresh.prefix(8))) }
+            }
+        }
+        guard let (identity, found) = hit,
               found.lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else {
             print("[Undersong] no usable lyrics for the title \"\(raw)\"")
             return
@@ -1561,16 +1584,29 @@ final class LyricsSession {
             // databases (finds mashup parts and remixes), and only after ~30 s with nothing
             // pending, translate what we hear. Unknown songs never use up the free song.
             Task { await identifyByWords() }
-            let candidatePending = recentMatches.contains { SessionClock.now - $0.clock < 45 }
-            guard SessionClock.now - listeningSince > 30, !candidatePending, !isIdentifyingByWords,
-                  Self.isMeaningful(text) else { return }
-            let stamp = Date.now.formatted(date: .abbreviated, time: .shortened)
-            song = SongIdentity(title: "Song heard \(stamp)", artist: "Unknown artist")
-            beginTranscribing()
-            appendHeardLine(text)
+            fallBackToHeardWords(text)
         default:
             break
         }
+    }
+
+    /// Nothing has named the song (a remix, a cover, a song no database knows): after
+    /// ~30 s, or 60 s while recognition keeps guessing, show and translate the words as
+    /// they're sung instead of waiting. Naming carries on meanwhile and switches to the
+    /// real lyrics when it finds them.
+    private func fallBackToHeardWords(_ text: String) {
+        let now = SessionClock.now
+        guard phase == .listening, song == nil, now - listeningSince > 30, !isIdentifyingByWords || now - listeningSince > 60,
+              pendingVerification == nil, Self.isMeaningful(text) else { return }
+        let candidatePending = recentMatches.contains { now - $0.clock < 45 } && tentativeSong != nil
+        guard !candidatePending || now - listeningSince > 60 else { return }
+        print("[Undersong] no song named after \(Int(now - listeningSince)) s: translating the words as they're sung")
+        let stamp = Date.now.formatted(date: .abbreviated, time: .shortened)
+        song = SongIdentity(title: lastScreenTitle.map { MediaTitleParser.parse($0).candidates.first?.title ?? $0 } ?? "Song heard \(stamp)",
+                            artist: "Unknown artist")
+        tentativeSong = nil
+        beginTranscribing()
+        appendHeardLine(text)
     }
 
     /// Speech recognition on music sometimes returns English-sounding filler written in

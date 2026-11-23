@@ -69,7 +69,7 @@ public struct LRCLIBClient: Sendable {
     /// "Teri Meri (From "Bodyguard")" → "Teri Meri"; also drops "feat." and " - From …" parts.
     public static func cleanTitle(_ title: String) -> String {
         var t = title
-        for pattern in [#"\s*[\(\[][^\)\]]*(from|feat|ft\.|version|remaster|lofi|slowed|reverb|official|vocals?|voice|acapella|a cappella|without music|no music)[^\)\]]*[\)\]]"#,
+        for pattern in [#"\s*[\(\[][^\)\]]*(from|feat|ft\.|version|remaster|lofi|slowed|reverb|official|vocals?|voice|acapella|a cappella|without music|no music|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d)[^\)\]]*[\)\]]"#,
                         #"\s+-\s+(from|feat|ft\.).*$"#] {
             t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
