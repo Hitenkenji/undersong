@@ -32,7 +32,28 @@ public enum TextNormalizer {
     }
 
     public static func tokens(_ text: String) -> [String] {
-        normalize(text).split(separator: " ").map(String.init)
+        normalize(text).split(separator: " ").flatMap { word -> [String] in
+            // Chinese and Japanese don't put spaces between words: each character counts.
+            guard word.unicodeScalars.contains(where: isCJK) else { return [String(word)] }
+            var out: [String] = [], latin = ""
+            for ch in word {
+                if ch.unicodeScalars.contains(where: isCJK) {
+                    if !latin.isEmpty { out.append(latin); latin = "" }
+                    out.append(String(ch))
+                } else {
+                    latin.append(ch)
+                }
+            }
+            if !latin.isEmpty { out.append(latin) }
+            return out
+        }
+    }
+
+    static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF66...0xFF9D: true
+        default: false
+        }
     }
 
     /// 0…1 similarity based on Levenshtein distance over Unicode scalars.

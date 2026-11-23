@@ -27,6 +27,12 @@ export interface Env {
   TRANSLATIONS?: KVNamespace;
   /** YouTube Data API v3 key (free, Google Cloud console), for mashup song lists. */
   YOUTUBE_API_KEY?: string;
+  /** Google Cloud Vision API key, for reading captions in scripts the iPhone can't (POST /v1/ocr). */
+  GOOGLE_VISION_KEY?: string;
+  /** Cloud Vision calls allowed per UTC day (each costs about $0.0015 past the free 1,000 a month). */
+  OCR_DAILY_LIMIT?: string;
+  /** The language models' share of Workers AI neurons per UTC day (see `llmAllowed`). */
+  LLM_DAILY_NEURONS?: string;
   /** Genius API client access token (free): its search matches lyrics text. */
   GENIUS_TOKEN?: string;
 }
@@ -34,11 +40,12 @@ export interface Env {
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CACHE_TTL = 60 * 60 * 24 * 90;
 
-type Language = "ur" | "hi" | "pa" | "es" | "ar" | "fa" | "en" | "pt" | "tr" | "ko" | "fr";
+type Language = "ur" | "hi" | "pa" | "es" | "ar" | "fa" | "en" | "pt" | "tr" | "ko" | "fr" | "ru" | "uz" | "zh" | "ja" | "id";
 
 const LANGUAGE_NAMES: Record<Language, string> = {
   ur: "Urdu", hi: "Hindi", pa: "Punjabi", es: "Spanish", ar: "Arabic", fa: "Farsi",
   en: "English", pt: "Portuguese", tr: "Turkish", ko: "Korean", fr: "French",
+  ru: "Russian", uz: "Uzbek", zh: "Chinese", ja: "Japanese", id: "Indonesian",
 };
 
 interface TranslateRequest {
@@ -126,7 +133,8 @@ export default {
     const isTranscribe = url.pathname === "/v1/transcribe" && request.method === "POST";
     const isIdentify = url.pathname === "/v1/identify" && request.method === "POST";
     const isMemory = url.pathname === "/v1/memory" && (request.method === "GET" || request.method === "POST");
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory) return json({ error: "Not found" }, 404);
+    const isOCR = url.pathname === "/v1/ocr" && request.method === "POST";
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -138,6 +146,7 @@ export default {
     if (isTranscribe) return transcribe(request, url, env);
     if (isIdentify) return identifySong(request, env);
     if (isMemory) return memory(request, url, env);
+    if (isOCR) return readCaptionImage(request, url, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -223,7 +232,7 @@ async function llmNeuronsUsed(env: Env): Promise<number> {
 }
 
 async function llmAllowed(env: Env): Promise<boolean> {
-  return (await llmNeuronsUsed(env)) < LLM_DAILY_NEURONS;
+  return (await llmNeuronsUsed(env)) < (Number(env.LLM_DAILY_NEURONS) || LLM_DAILY_NEURONS);
 }
 
 /** Neurons a language model call used: from its reported tokens, else about 4 characters a token. */
@@ -480,6 +489,47 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
   }
+}
+
+// MARK: - Reading captions (Google Cloud Vision)
+
+const MAX_CAPTION_IMAGE_BYTES = 400_000;
+
+/**
+ * POST /v1/ocr?hints=hi,ur   body: a JPEG of the caption strip of the video (image/jpeg)
+ * Returns { lines } read from it. The iPhone's own text reader can't read Devanagari,
+ * Urdu or Gurmukhi captions; Google's can. Only the caption strip is sent, only while a
+ * video's captions are on screen and the phone couldn't read them, and it isn't kept.
+ */
+async function readCaptionImage(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!env.GOOGLE_VISION_KEY) return json({ error: "Caption reading isn't configured" }, 503);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length < 500) return json({ error: "Image too small" }, 400);
+  if (bytes.length > MAX_CAPTION_IMAGE_BYTES) return json({ error: "Image too large" }, 413);
+  // A daily cap, so a stuck client can't run up the bill.
+  const limit = Number(env.OCR_DAILY_LIMIT) || 1000;
+  const countKey = "ocr1:" + new Date().toISOString().slice(0, 10);
+  const used = env.TRANSLATIONS ? Number((await env.TRANSLATIONS.get(countKey)) || 0) : 0;
+  if (used >= limit) return json({ error: "Today's caption reading is used up" }, 429);
+  const hints = (url.searchParams.get("hints") || "hi,ur,pa,en").split(",").map((h) => h.trim()).filter((h) => /^[a-z]{2}$/.test(h)).slice(0, 5);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const r = await fetch("https://vision.googleapis.com/v1/images:annotate?key=" + encodeURIComponent(env.GOOGLE_VISION_KEY), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      requests: [{ image: { content: btoa(binary) }, features: [{ type: "TEXT_DETECTION" }], imageContext: { languageHints: hints } }],
+    }),
+  });
+  if (env.TRANSLATIONS) await env.TRANSLATIONS.put(countKey, String(used + 1), { expirationTtl: 60 * 60 * 48 });
+  if (!r.ok) {
+    console.log(`ocr: Cloud Vision ${r.status}`);
+    return json({ error: `Cloud Vision ${r.status}` }, r.status === 429 ? 429 : 502);
+  }
+  const data = (await r.json()) as any;
+  const text = String(data?.responses?.[0]?.fullTextAnnotation?.text || "");
+  const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length >= 2).slice(0, 6);
+  return json({ lines, used: used + 1 });
 }
 
 // MARK: - Naming a song from sung words

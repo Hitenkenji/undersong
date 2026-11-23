@@ -37,6 +37,9 @@ final class UserSettings {
     var shareWhatWorks: Bool { didSet { store.set(shareWhatWorks, forKey: "shareWhatWorks") } }
     /// The listener said not to remind them to turn on a video's captions.
     var captionsTipOff: Bool { didSet { store.set(captionsTipOff, forKey: "captionsTipOff") } }
+    /// Have caption strips read online (Google's text reader) when the iPhone can't read
+    /// their script, such as Hindi in Devanagari.
+    var readCaptionsOnline: Bool { didSet { store.set(readCaptionsOnline, forKey: "readCaptionsOnline") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -83,6 +86,7 @@ final class UserSettings {
         pipColor = d.string(forKey: "pipColor").flatMap(PiPColor.init(rawValue:)) ?? .look
         shareWhatWorks = d.object(forKey: "shareWhatWorks") as? Bool ?? true
         captionsTipOff = d.bool(forKey: "captionsTipOff")
+        readCaptionsOnline = d.object(forKey: "readCaptionsOnline") as? Bool ?? true
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }

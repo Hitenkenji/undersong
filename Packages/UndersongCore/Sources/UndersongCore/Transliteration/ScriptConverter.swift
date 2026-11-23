@@ -43,7 +43,7 @@ public enum DisplayScript: String, Codable, CaseIterable, Sendable, Identifiable
         case .devanagari: [.original, .urdu, .gurmukhi, .roman]
         case .nastaliq: [.original, .devanagari, .gurmukhi, .roman]
         case .gurmukhi: [.original, .urdu, .devanagari, .roman]
-        case .arabic, .persian, .hangul: [.original, .roman]
+        case .arabic, .persian, .hangul, .cyrillic, .han, .japanese: [.original, .roman]
         case .latin: [.original]
         }
     }

@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreImage
 import CoreMedia
+import ImageIO
 import ReplayKit
 import Vision
 
@@ -106,6 +107,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 }
                 var body: [String: Any] = ["at": capturedAt, "items": items, "landscape": landscape,
                                            "langs": request.recognitionLanguages]
+                // The caption strip as a picture, for the app to have read online when the
+                // iPhone can't read its script (see `captionCrop`).
+                if SharedStore.defaults.bool(forKey: "wantsCaptionCrops"),
+                   let crop = self?.captionCrop(pixels, orientation: orientation, observations: request.results ?? [], landscape: landscape) {
+                    body["crop"] = crop
+                }
                 if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step; body["barY"] = bar.y }
                 guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
@@ -116,14 +123,64 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// English, plus the scripts of songs' own captions when this iPhone's text reader knows
     /// them (Hindi's Devanagari, Urdu, Punjabi's Gurmukhi aren't known everywhere: without
     /// them those captions come out as nonsense, which the app drops).
-    nonisolated(unsafe) private static var chosenLanguages: [String]?
+    nonisolated(unsafe) private static var chosenLanguages: (codes: [String], at: CFTimeInterval)?
     private static func textLanguages(for request: VNRecognizeTextRequest) -> [String] {
-        if let chosen = chosenLanguages { return chosen }
+        let now = CACurrentMediaTime()
+        if let chosen = chosenLanguages, now - chosen.at < 30 { return chosen.codes }
         let supported = (try? request.supportedRecognitionLanguages()) ?? []
-        let wanted = ["hi-IN", "ur-PK", "pa-IN", "bn-IN", "ta-IN", "te-IN"]
-        let chosen = ["en-US"] + wanted.filter { code in supported.contains { $0.lowercased().hasPrefix(String(code.prefix(2))) } }
-        chosenLanguages = chosen
-        return chosen
+        // The listener's song languages (set in the app), in the text reader's codes.
+        let vision = ["hi": "hi-IN", "ur": "ur-PK", "pa": "pa-IN", "ar": "ar-SA", "fa": "fa-IR", "ru": "ru-RU", "uz": "uz-UZ",
+                      "zh": "zh-Hans", "ja": "ja-JP", "ko": "ko-KR", "es": "es-ES", "fr": "fr-FR", "pt": "pt-BR", "tr": "tr-TR",
+                      "id": "id-ID"]
+        let listening = SharedStore.defaults.stringArray(forKey: "listeningLanguages") ?? ["ur", "hi"]
+        // Urdu and Punjabi songs are often captioned in Hindi letters.
+        let wanted = (listening + (listening.contains { ["ur", "pa"].contains($0) } ? ["hi"] : [])).compactMap { vision[$0] }
+        var codes = ["en-US"]
+        for code in wanted where !codes.contains(code) && codes.count < 4 {
+            if let match = supported.first(where: { $0 == code }) ?? supported.first(where: { $0.lowercased().hasPrefix(String(code.prefix(2))) }),
+               !codes.contains(match) { codes.append(match) }
+        }
+        chosenLanguages = (codes, now)
+        return codes
+    }
+
+    private var lastCropText = ""
+    private var lastCropAt: CFTimeInterval = 0
+    private lazy var cropContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// Saves the strip of the video where captions sit (only that strip, only when its text
+    /// changed, at most every 1.5 s) to the app group, and returns when it was taken.
+    private func captionCrop(_ pixels: CVPixelBuffer, orientation: CGImagePropertyOrientation,
+                             observations: [VNRecognizedTextObservation], landscape: Bool) -> Double? {
+        let now = CACurrentMediaTime()
+        guard now - lastCropAt >= 1.5 else { return nil }
+        // Captions: centred in the lower part of the video (top third of the screen in portrait).
+        let captions = observations.filter { o in
+            let b = o.boundingBox, top = 1 - b.maxY, centre = b.midX
+            guard abs(centre - 0.5) < 0.18 else { return false }
+            return landscape ? (top > 0.6 && top < 0.97) : (top > 0.04 && top < 0.34)
+        }
+        guard !captions.isEmpty else { return nil }
+        let text = captions.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        guard text != lastCropText else { return nil }
+        var box = captions.map(\.boundingBox).reduce(captions[0].boundingBox) { $0.union($1) }
+        box = box.insetBy(dx: -0.03, dy: -box.height * 0.35).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let image = CIImage(cvPixelBuffer: pixels).oriented(orientation)
+        let extent = image.extent
+        let rect = CGRect(x: extent.minX + box.minX * extent.width, y: extent.minY + box.minY * extent.height,
+                          width: box.width * extent.width, height: box.height * extent.height)
+        let strip = image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        let scale = min(1, 1000 / max(1, rect.width))
+        let small = strip.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+                .appendingPathComponent("caption-crop.jpg"),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let data = cropContext.jpegRepresentation(of: small, colorSpace: space,
+                                                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.8]),
+              (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        lastCropText = text
+        lastCropAt = now
+        return Date().timeIntervalSince1970
     }
 
     /// The buffer's sound as 16-bit mono samples, whatever ReplayKit's format (16-bit or

@@ -121,10 +121,11 @@ struct SettingsView: View {
                     }
                     Toggle("Remind me when a video has captions", isOn: Binding(get: { !settings.captionsTipOff },
                                                                                set: { settings.captionsTipOff = !$0 }))
+                    Toggle("Read Hindi, Urdu and other captions online", isOn: $settings.readCaptionsOnline)
                 } header: {
                     Text("Captions")
                 } footer: {
-                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, Undersong reads them and translates them.")
+                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, Undersong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to Undersong's server to be read by Google's text reader. Pictures aren't kept.")
                 }
 
                 Section {

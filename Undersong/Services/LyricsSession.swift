@@ -1621,6 +1621,18 @@ final class LyricsSession {
         if readable.count < reading.captions.count {
             print("[Undersong] screen captions: \(reading.captions.count - readable.count) unreadable line(s) dropped")
         }
+        updateCaptionCrops(language: captionLanguage)
+        if let at = body["crop"] as? Double, at > lastCropAt {
+            lastCropAt = at
+            // The iPhone couldn't read these captions: have the strip read online.
+            if readable.count < reading.captions.count || reading.captions.isEmpty { readCaptionsOnline(language: captionLanguage, seenAt: clock) }
+        }
+        useCaptions(readable, clock: clock)
+        screenWords.removeAll { $0.time < SessionClock.now - 12 }
+    }
+
+    /// Caption lines that were really read (by the iPhone, or online), as the video plays.
+    private func useCaptions(_ readable: [String], clock: TimeInterval) {
         for line in readable where !ScreenTextInterpreter.looksEnglish(line) {
             captionTimes.append(SessionClock.now)
         }
@@ -1645,7 +1657,46 @@ final class LyricsSession {
                 screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
             }
         }
-        screenWords.removeAll { $0.time < SessionClock.now - 12 }
+    }
+
+    // MARK: Captions read online
+
+    private var lastCropAt: Double = 0
+    private var wantsCaptionCrops = false
+    private var captionReadsInFlight = 0
+
+    /// Asks the screen recorder for pictures of the caption strip while they could help:
+    /// the listener allows it, the song's script isn't Latin letters (those the iPhone reads
+    /// well), a video is on screen, and the lyrics aren't already confirmed.
+    private func updateCaptionCrops(language: SongLanguage?) {
+        let script = language?.script ?? .latin
+        let helps = phase != .following || lyricsCheck != .matched || isRemixVideo || captionsChosenFor == lastScreenTitle
+        let want = settings.readCaptionsOnline && CloudConfig.baseURL != nil && isScreenReading && isActive
+            && lastScreenTitle != nil && script != .latin && helps && !adShowing
+        guard want != wantsCaptionCrops else { return }
+        wantsCaptionCrops = want
+        SharedStore.defaults.set(want, forKey: "wantsCaptionCrops")
+        print("[Undersong] captions online: \(want ? "reading the caption strip online when the iPhone can't" : "off")")
+    }
+
+    private func readCaptionsOnline(language: SongLanguage?, seenAt clock: TimeInterval) {
+        guard wantsCaptionCrops, captionReadsInFlight < 2,
+              let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+                .appendingPathComponent("caption-crop.jpg"),
+              let image = try? Data(contentsOf: url) else { return }
+        let hints = [language?.rawValue, "en"].compactMap { $0 } + (language?.isHindustani == true ? ["hi", "ur"] : [])
+        captionReadsInFlight += 1
+        Task { [weak self] in
+            var seen = Set<String>()
+            let lines = await CaptionReader.read(image, hints: hints.filter { seen.insert($0).inserted })
+            guard let self else { return }
+            self.captionReadsInFlight -= 1
+            let readable = lines.filter { ScreenTextInterpreter.isReadableCaption($0, language: language) }
+            guard !readable.isEmpty, self.wantsCaptionCrops else { return }
+            print("[Undersong] screen captions (read online): \(readable)")
+            self.captionsSeen = (title: self.lastScreenTitle, at: SessionClock.now)
+            self.useCaptions(readable, clock: clock)
+        }
     }
 
     /// YouTube's auto-translated English captions, shown for the line being sung.
@@ -2696,6 +2747,10 @@ final class LyricsSession {
         captionedVideo = nil
         captionsSeen = nil
         versionLyricsFor = nil
+        if wantsCaptionCrops {
+            wantsCaptionCrops = false
+            SharedStore.defaults.set(false, forKey: "wantsCaptionCrops")
+        }
         captionChecks = []
         lastBar = nil
         lastMatchAt = 0
@@ -2792,6 +2847,9 @@ final class LyricsSession {
         case .devanagari: return .hindi
         case .gurmukhi: return .punjabi
         case .hangul: return .korean
+        case .cyrillic: return .russian
+        case .han: return .chinese
+        case .japanese: return .japanese
         case .latin: return .spanish
         }
     }

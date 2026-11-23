@@ -192,3 +192,26 @@ enum CloudConfig {
         (Bundle.main.object(forInfoDictionaryKey: "UndersongAPIToken") as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
+
+/// Reads a picture of a video's caption strip online (`POST /v1/ocr`, Google's text
+/// reader), for scripts the iPhone's own reader can't read. The picture isn't kept.
+enum CaptionReader {
+    static func read(_ jpeg: Data, hints: [String]) async -> [String] {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/ocr"), resolvingAgainstBaseURL: false) else { return [] }
+        components.queryItems = [URLQueryItem(name: "hints", value: hints.joined(separator: ","))]
+        guard let url = components.url else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = jpeg
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return [] }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            print("[Undersong] captions online: HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")")
+            return []
+        }
+        return body["lines"] as? [String] ?? []
+    }
+}

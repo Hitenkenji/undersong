@@ -13,6 +13,11 @@ public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable 
     case turkish = "tr"
     case korean = "ko"
     case french = "fr"
+    case russian = "ru"
+    case uzbek = "uz"
+    case chinese = "zh"
+    case japanese = "ja"
+    case indonesian = "id"
 
     public var id: String { rawValue }
 
@@ -32,6 +37,11 @@ public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable 
         case .turkish: "Turkish"
         case .korean: "Korean"
         case .french: "French"
+        case .russian: "Russian"
+        case .uzbek: "Uzbek"
+        case .chinese: "Chinese"
+        case .japanese: "Japanese"
+        case .indonesian: "Indonesian"
         }
     }
 
@@ -49,6 +59,11 @@ public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable 
         case .turkish: "Türkçe"
         case .korean: "한국어"
         case .french: "Français"
+        case .russian: "Русский"
+        case .uzbek: "Oʻzbekcha"
+        case .chinese: "中文"
+        case .japanese: "日本語"
+        case .indonesian: "Bahasa Indonesia"
         }
     }
 
@@ -61,7 +76,11 @@ public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable 
         case .hindi: .devanagari
         case .punjabi: .gurmukhi
         case .korean: .hangul
-        case .spanish, .english, .portuguese, .turkish, .french: .latin
+        case .russian: .cyrillic
+        case .chinese: .han
+        case .japanese: .japanese
+        // Uzbek is written in Latin letters today (Cyrillic in older songs: detected per line).
+        case .spanish, .english, .portuguese, .turkish, .french, .uzbek, .indonesian: .latin
         }
     }
 
@@ -79,13 +98,18 @@ public enum SongLanguage: String, Codable, CaseIterable, Sendable, Identifiable 
         case .turkish: "tr-TR"
         case .korean: "ko-KR"
         case .french: "fr-FR"
+        case .russian: "ru-RU"
+        case .uzbek: "uz-UZ"
+        case .chinese: "zh-CN"
+        case .japanese: "ja-JP"
+        case .indonesian: "id-ID"
         }
     }
 }
 
 /// Writing systems, with the layout facts the lyrics card needs.
 public enum Script: String, Codable, CaseIterable, Sendable {
-    case latin, devanagari, gurmukhi, arabic, persian, nastaliq, hangul
+    case latin, devanagari, gurmukhi, arabic, persian, nastaliq, hangul, cyrillic, han, japanese
 
     public var isRightToLeft: Bool {
         switch self {
@@ -113,7 +137,7 @@ public enum Script: String, Codable, CaseIterable, Sendable {
         case .persian: "Vazirmatn-Regular"
         case .devanagari: "KohinoorDevanagari-Regular"
         case .gurmukhi: "MuktaMahee-Regular"
-        case .hangul, .latin: nil
+        case .hangul, .latin, .cyrillic, .han, .japanese: nil
         }
     }
 
@@ -128,6 +152,11 @@ public enum Script: String, Codable, CaseIterable, Sendable {
             case 0x0900...0x097F: counts[.devanagari, default: 0] += 1
             case 0x0A00...0x0A7F: counts[.gurmukhi, default: 0] += 1
             case 0xAC00...0xD7AF, 0x1100...0x11FF: counts[.hangul, default: 0] += 1
+            case 0x0400...0x04FF: counts[.cyrillic, default: 0] += 1
+            // Kana only appears in Japanese; Han characters alone are Chinese (or Japanese
+            // kanji, decided below by any kana with them).
+            case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9D: counts[.japanese, default: 0] += 1
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF: counts[.han, default: 0] += 1
             case 0x0600...0x06FF, 0x0750...0x077F, 0xFB50...0xFDFF, 0xFE70...0xFEFF:
                 counts[.arabic, default: 0] += 1
                 // ٹ ڈ ڑ ں ے ہ ھ are Urdu-only; پ چ ژ گ ک ی are shared by Urdu and Farsi.
@@ -136,6 +165,11 @@ public enum Script: String, Codable, CaseIterable, Sendable {
             case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F: counts[.latin, default: 0] += 1
             default: break
             }
+        }
+        // Japanese mixes kanji with kana: any kana makes the Han characters Japanese.
+        if let kana = counts[.japanese], kana > 0 {
+            counts[.japanese] = kana + (counts[.han] ?? 0)
+            counts[.han] = nil
         }
         guard let top = counts.max(by: { $0.value < $1.value })?.key else { return .latin }
         if top == .arabic {
