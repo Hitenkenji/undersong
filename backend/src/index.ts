@@ -156,7 +156,12 @@ export default {
         out = await translateWithClaude(env, model, parsed);
       } else {
         if (!env.AI) return json({ error: "Workers AI binding missing." }, 500);
-        out = await translateWithWorkersAI(env.AI, model, parsed);
+        if (!(await llmAllowed(env))) {
+          return json({ error: "Today's online translations are used up: translating on the phone instead." }, 429);
+        }
+        const run = await translateWithWorkersAI(env.AI, model, parsed);
+        out = { lines: run.lines };
+        await recordNeurons(env, run.neurons);
       }
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
@@ -190,6 +195,51 @@ interface TranslatedLine {
 
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
+}
+
+// MARK: - Daily Workers AI allowance
+
+/**
+ * Workers AI's free plan gives 10,000 neurons a day, shared by every model. Hearing the
+ * singing (Whisper) matters most: without it a remix or mashup can't be lined up, while
+ * translation falls back to Apple's on-device translation on the phone. So the language
+ * models (translation, naming songs) stop once they have used their share of the day,
+ * and the rest stays for Whisper. Their use is counted in KV per UTC day, only for those
+ * calls (Whisper isn't counted, which keeps KV writes few).
+ */
+const LLM_DAILY_NEURONS = 5500;
+/** Neurons per million tokens (input, output), from Workers AI's pricing. */
+const NEURON_RATES: Record<string, [number, number]> = {
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast": [26668, 204805],
+  "@cf/meta/llama-4-scout-17b-16e-instruct": [24545, 77273],
+  "@cf/mistralai/mistral-small-3.1-24b-instruct": [31876, 50488],
+};
+
+const budgetKey = () => "nb1:" + new Date().toISOString().slice(0, 10);
+
+async function llmNeuronsUsed(env: Env): Promise<number> {
+  if (!env.TRANSLATIONS) return 0;
+  return Number((await env.TRANSLATIONS.get(budgetKey())) || 0);
+}
+
+async function llmAllowed(env: Env): Promise<boolean> {
+  return (await llmNeuronsUsed(env)) < LLM_DAILY_NEURONS;
+}
+
+/** Neurons a language model call used: from its reported tokens, else about 4 characters a token. */
+function neuronsFor(model: string, result: any, promptChars: number): number {
+  const [inRate, outRate] = NEURON_RATES[model] || [30000, 200000];
+  const usage = result?.usage;
+  const raw = typeof result?.response === "string" ? result.response : JSON.stringify(result?.response ?? "");
+  const input = typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : promptChars / 4;
+  const output = typeof usage?.completion_tokens === "number" ? usage.completion_tokens : raw.length / 4;
+  return (input * inRate + output * outRate) / 1_000_000;
+}
+
+async function recordNeurons(env: Env, neurons: number): Promise<void> {
+  if (!env.TRANSLATIONS || !(neurons > 0)) return;
+  const used = await llmNeuronsUsed(env);
+  await env.TRANSLATIONS.put(budgetKey(), String(Math.round(used + neurons)), { expirationTtl: 60 * 60 * 48 });
 }
 
 async function hashKey(model: string, req: TranslateRequest): Promise<string> {
@@ -265,24 +315,27 @@ const AI_SCHEMA = {
   },
 };
 
-async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
+async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[]; neurons: number }> {
   // Open models stay accurate on shorter batches, and the batches run in parallel.
   const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
   const batches: number[][] = [];
   for (let i = 0; i < indices.length; i += 16) batches.push(indices.slice(i, i + 16));
 
   const system = systemPrompt(req) + "\n" + OPEN_MODEL_GUIDE;
+  let neurons = 0;
   const runBatch = async (batch: number[]): Promise<TranslatedLine[]> => {
+    const user = numbered(req, batch);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = (await (ai as any).run(model, {
       messages: [
         { role: "system", content: system },
-        { role: "user", content: numbered(req, batch) },
+        { role: "user", content: user },
       ],
       response_format: { type: "json_schema", json_schema: AI_SCHEMA },
       max_tokens: 2048,
       temperature: 0.2,
     })) as { response?: unknown };
+    neurons += neuronsFor(model, result, system.length + user.length);
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
     const lines = (parsed as { lines?: TranslatedLine[] })?.lines ?? [];
@@ -295,7 +348,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
     const failure = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
     if (failure) throw failure.reason;
   }
-  return { lines: clean(lines, req).sort((a, b) => a.index - b.index) };
+  return { lines: clean(lines, req).sort((a, b) => a.index - b.index), neurons };
 }
 
 /** Some models wrap JSON in prose or code fences. */
@@ -464,13 +517,20 @@ async function identifySong(request: Request, env: Env): Promise<Response> {
     if (hit) return json(JSON.parse(hit));
   }
   try {
-    // Two free models in parallel: each knows songs the other misses. Plus Genius search.
+    // Three free models in parallel: each knows songs the others miss. Plus Genius search.
+    // Past the language models' share of the day, Genius alone (it costs no neurons).
+    const useModels = await llmAllowed(env);
+    const spent = { neurons: 0 };
+    const ask = (model: string, source: string) =>
+      useModels ? askModel(model, text, language, env, source, true, spent) : Promise.resolve([] as Suggestion[]);
     const [first, second, third, fromGenius] = await Promise.all([
-      askModel(env.AI_MODEL || DEFAULT_AI_MODEL, text, language, env, "ai"),
-      askModel(SECOND_IDENTIFY_MODEL, text, language, env, "ai2"),
-      askModel(THIRD_IDENTIFY_MODEL, text, language, env, "ai3"),
+      ask(env.AI_MODEL || DEFAULT_AI_MODEL, "ai"),
+      ask(SECOND_IDENTIFY_MODEL, "ai2"),
+      ask(THIRD_IDENTIFY_MODEL, "ai3"),
       geniusSearch(text, env),
     ]);
+    if (!useModels) console.log("identify: the language models' share of today's neurons is used: Genius only");
+    await recordNeurons(env, spent.neurons);
     const seen = new Set<string>();
     const tops = [first, second, third].map((l) => l.slice(0, 1)).flat();
     const songs = [...tops, ...first, ...second, ...third, ...fromGenius].filter((s) => {
@@ -499,7 +559,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function askModel(model: string, text: string, language: string, env: Env, source: string, structured = true): Promise<Suggestion[]> {
+async function askModel(model: string, text: string, language: string, env: Env, source: string, structured = true,
+                        spent: { neurons: number } = { neurons: 0 }): Promise<Suggestion[]> {
   try {
     const result = (await withTimeout(env.AI!.run(model as any, {
       messages: [
@@ -518,6 +579,7 @@ async function askModel(model: string, text: string, language: string, env: Env,
       max_tokens: 300,
       temperature: 0,
     } as any), structured ? 9000 : 6000, model)) as { response?: unknown };
+    spent.neurons += neuronsFor(model, result, 900 + text.length);
     const raw = result?.response;
     const parsed = typeof raw === "string" ? JSON.parse(extractJSON(raw)) : raw;
     const list = (parsed as { songs?: unknown[] })?.songs;
@@ -537,7 +599,7 @@ async function askModel(model: string, text: string, language: string, env: Env,
     console.log(`identify: ${model}${structured ? "" : " (plain)"} failed: ${e instanceof Error ? e.message : e}`);
     // Some models reject or ignore the JSON schema: ask once more for plain JSON.
     const timedOut = e instanceof Error && /timed out/.test(e.message);
-    return structured && !timedOut ? askModel(model, text, language, env, source, false) : [];
+    return structured && !timedOut ? askModel(model, text, language, env, source, false, spent) : [];
   }
 }
 
