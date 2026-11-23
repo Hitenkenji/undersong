@@ -1379,6 +1379,28 @@ final class LyricsSession {
             titleSong = (heard, SessionClock.now)
             return
         }
+        // Recognition already named another song (before the title could be read). On
+        // vocals-only and slowed uploads it names look-alikes ("Dhadkan" for "Aaja We
+        // Mahiya"): the title wins unless the singing clearly fits recognition's song better.
+        if let current = song, phase == .following, let shown = lyrics, conflictsWithTitle(current, title: identity) {
+            let heard = cloudWords.filter { $0.time >= SessionClock.now - 40 }
+            let language = settings.listeningLanguages.first
+            let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+            func fit(_ l: Lyrics) -> (words: Int, share: Double) {
+                let a = LyricAligner(lyrics: l)
+                let m = [a.align(roman), a.align(heard)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+                return (m?.matchedWords ?? 0, m?.confidence ?? 0)
+            }
+            let recognised = fit(shown), titled = fit(found.lyrics)
+            if recognised.words >= 6, recognised.share >= titled.share + 0.15 {
+                print("[Undersong] title names \(identity.title), but the singing fits \(current.title) better (\(Int(recognised.share * 100))% vs \(Int(titled.share * 100))%): keeping it")
+                return
+            }
+            print("[Undersong] title names \(identity.title), not \(current.title) (singing \(Int(titled.share * 100))% vs \(Int(recognised.share * 100))%): the title wins")
+            rejectedGroups[Self.songGroup(current)] = SessionClock.now
+            verifiedGroups.remove(Self.songGroup(current))
+            recentMatches.removeAll { $0.group == Self.songGroup(current) }
+        }
         print("[Undersong] title → \(identity.title) / \(identity.artist) from \(found.sourceName)")
         titleSong = (identity, SessionClock.now)
         // A remix whose own copy was found ("Haare Haare" by Nuh Beats for "Nuh Beats -
@@ -1436,6 +1458,14 @@ final class LyricsSession {
 
     /// Video titles of songs are long or punctuated ("Are Re Are Song | Dil To Pagal Hai",
     /// "Tum Hi Ho (Lyrics)"); a two-word banner ("price drop") isn't one.
+    /// Whether the screen's title names the song showing. The first title read while a
+    /// recognised song shows (Undersong was in front until then) must still be checked.
+    private func titleNamesCurrentSong(_ title: String) -> Bool {
+        guard let song else { return false }
+        let name = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song.title))
+        return name.count >= 3 && TextNormalizer.normalize(title).contains(name)
+    }
+
     static func looksLikeSongTitle(_ title: String) -> Bool {
         // Big words on the video itself ("VOCALS ONLY ACAPELLA") describe the version, not the song.
         guard MediaTitleParser.namesASong(title) else { return false }
@@ -1586,7 +1616,7 @@ final class LyricsSession {
             if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
             if !Self.looksLikeSongTitle(title) {
                 if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
-            } else if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
+            } else if (phase != .following || changed || !titleNamesCurrentSong(title)), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
                 Task {
                     if await recallVideo(title) { return }
                     await useTitle(title)
