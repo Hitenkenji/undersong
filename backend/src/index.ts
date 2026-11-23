@@ -526,9 +526,16 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
   if (env.TRANSLATIONS) await env.TRANSLATIONS.put(countKey, String(used + 1), { expirationTtl: 60 * 60 * 48 });
   if (!r.ok) {
     // Google's own reason ("API not enabled", "billing required"…), never the key.
-    const reason = String(((await r.json().catch(() => null)) as any)?.error?.message || "").replaceAll(env.GOOGLE_VISION_KEY, "…").slice(0, 300);
-    console.log(`ocr: Cloud Vision ${r.status}: ${reason}`);
-    return json({ error: `Cloud Vision ${r.status}`, reason }, r.status === 429 ? 429 : 502);
+    const err = ((await r.json().catch(() => null)) as any)?.error;
+    const mask = (v: unknown) => String(v ?? "").replaceAll(env.GOOGLE_VISION_KEY!, "…").slice(0, 300);
+    const reason = mask(err?.message);
+    // Google's machine reason (SERVICE_DISABLED, BILLING_DISABLED, API_KEY_SERVICE_BLOCKED…) and the
+    // project the key belongs to, so a wrong key or an unlinked billing account can be told apart.
+    const details = (Array.isArray(err?.details) ? err.details : [])
+      .filter((d: any) => d?.reason || d?.metadata)
+      .map((d: any) => ({ reason: mask(d.reason), service: mask(d.metadata?.service), project: mask(d.metadata?.consumer ?? d.metadata?.containerInfo) }));
+    console.log(`ocr: Cloud Vision ${r.status}: ${reason} ${JSON.stringify(details)}`);
+    return json({ error: `Cloud Vision ${r.status}`, status: mask(err?.status), reason, details }, r.status === 429 ? 429 : 502);
   }
   const data = (await r.json()) as any;
   const text = String(data?.responses?.[0]?.fullTextAnnotation?.text || "");
