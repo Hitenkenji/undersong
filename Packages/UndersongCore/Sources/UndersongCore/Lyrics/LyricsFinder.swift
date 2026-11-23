@@ -128,6 +128,10 @@ public struct LyricsFinder: Sendable {
     /// is known, last about as long. Its timing then follows the version itself.
     public func findVersion(of song: String, label: String, length: TimeInterval?) async -> (SongIdentity, Found)? {
         let labelTokens = Set(TextNormalizer.tokens(label).filter { $0.count >= 3 })
+        // The remixer's name ("FarooqGotAudio") tells versions apart; "remix", "lofi" don't.
+        let generic: Set<String> = ["remix", "mix", "edit", "version", "lofi", "slowed", "reverb", "sped", "bootleg", "rework",
+                                    "flip", "cover", "official", "audio", "video", "the", "and", "club", "extended", "radio", "original"]
+        let distinctive = labelTokens.subtracting(generic)
         let songKey = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song)).replacingOccurrences(of: " ", with: "")
         guard !labelTokens.isEmpty, !songKey.isEmpty else { return nil }
         var seen = Set<Int>()
@@ -137,10 +141,15 @@ public struct LyricsFinder: Sendable {
             for record in records.prefix(10) where seen.insert(record.id).inserted && record.instrumental != true {
                 let name = TextNormalizer.normalize((record.trackName ?? "") + " " + (record.artistName ?? ""))
                 let nameKey = TextNormalizer.normalize(record.trackName ?? "").replacingOccurrences(of: " ", with: "")
-                let shared = labelTokens.filter { name.contains($0) }.count
-                // The same song, in this version: most of the version's words, not just "remix".
+                let squashed = name.replacingOccurrences(of: " ", with: "")
+                let shared = labelTokens.filter { squashed.contains($0) }.count
+                // The same song, in this version: the remixer named ("Farooq Got Audio" for
+                // "FarooqGotAudio"), not just any "Remix" (a LO-FI remix is another version).
                 guard nameKey.contains(songKey) || songKey.contains(nameKey) && nameKey.count >= 4,
-                      shared >= max(1, (labelTokens.count + 1) / 2) else { continue }
+                      shared >= max(1, (labelTokens.count + 1) / 2),
+                      distinctive.allSatisfy({ squashed.contains($0) }) else { continue }
+                // A label with nothing but "Remix" in it: only the length can tell which one.
+                if distinctive.isEmpty, length == nil || record.duration == nil { continue }
                 if let length, let d = record.duration, abs(d - length) > 4 { continue }
                 guard let lyrics = try? LRCLIBClient.lyrics(from: record), lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else { continue }
                 let identity = SongIdentity(title: record.trackName ?? song, artist: record.artistName ?? "", duration: record.duration)

@@ -1291,13 +1291,22 @@ final class LyricsSession {
     func useTitle(_ raw: String, url: URL? = nil) async {
         let parsed = MediaTitleParser.parse(raw)
         print("[Undersong] title hint \"\(raw)\" → \(parsed.isMashup ? "mashup \(parsed.mashupSongs)" : "\(parsed.candidates.map(\.title))")")
-        guard !parsed.candidates.isEmpty, settings.hasOnboarded else { return }
+        // A mashup's title often names only its singers ("90s Romantic Mashup | Udit Narayan X
+        // Alka Yagnik"): no songs to look up, but its song list can still be found.
+        let isMashupTitle = parsed.isMashup || MediaTitleParser.mashupWords.contains(where: raw.lowercased().contains)
+        guard !parsed.candidates.isEmpty || isMashupTitle, settings.hasOnboarded else { return }
         if !isActive { await start() }
         guard isActive else { return }
         isResolvingTitle = true
         defer { isResolvingTitle = false }
 
-        if parsed.isMashup || MediaTitleParser.mashupWords.contains(where: raw.lowercased().contains) {
+        if isMashupTitle {
+            // A mashup came on after a song: the last song's lyrics don't belong to it.
+            if song != nil, !mashupMode, mashupName != raw, !titleNamesCurrentSong(raw) {
+                let shown = lastScreenTitle ?? raw
+                moveToNextVideo(shown)
+                triedScreenTitles.insert(shown)
+            }
             mashupMode = true
             recognizer.shortWindows = true
             if mashupName == nil { mashupName = raw }
@@ -1322,7 +1331,7 @@ final class LyricsSession {
                     songSources[key] = (found.lyrics.isSynced ? .synced : .plain, found.sourceName)
                 }
             }
-            syncNote = "Mashup: \(songLyrics.count) songs ready from the title"
+            syncNote = songLyrics.isEmpty ? "Mashup: looking for its list of songs…" : "Mashup: \(songLyrics.count) songs ready from the title"
             return
         }
 
@@ -1945,13 +1954,15 @@ final class LyricsSession {
     /// real lyrics when it finds them.
     private func fallBackToHeardWords(_ text: String) {
         let now = SessionClock.now
-        guard phase == .listening, song == nil, now - listeningSince > 30, !isIdentifyingByWords || now - listeningSince > 60,
+        // A mashup with none of its songs ready yet: it moves on quickly, so don't wait as long.
+        let wait: TimeInterval = mashupMode && songLyrics.isEmpty && timelineSongs.isEmpty ? 15 : 30
+        guard phase == .listening, song == nil, now - listeningSince > wait, !isIdentifyingByWords || now - listeningSince > 60,
               pendingVerification == nil, Self.isMeaningful(text) else { return }
         let candidatePending = recentMatches.contains { now - $0.clock < 45 } && tentativeSong != nil
         guard !candidatePending || now - listeningSince > 60 else { return }
         print("[Undersong] no song named after \(Int(now - listeningSince)) s: translating the words as they're sung")
         let stamp = Date.now.formatted(date: .abbreviated, time: .shortened)
-        song = SongIdentity(title: lastScreenTitle.map { MediaTitleParser.parse($0).candidates.first?.title ?? $0 } ?? "Song heard \(stamp)",
+        song = SongIdentity(title: mashupMode ? mashupName ?? lastScreenTitle ?? "Mashup heard \(stamp)" : lastScreenTitle.map { MediaTitleParser.parse($0).candidates.first?.title ?? $0 } ?? "Song heard \(stamp)",
                             artist: "Unknown artist")
         tentativeSong = nil
         beginTranscribing()
