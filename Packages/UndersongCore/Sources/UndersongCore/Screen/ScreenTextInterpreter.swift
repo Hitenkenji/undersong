@@ -279,6 +279,7 @@ public struct ScreenTextInterpreter: Sendable {
         let words = TextNormalizer.tokens(text)
         guard words.count >= 3 else { return false }
         let hits = words.filter { englishWords.contains($0) }.count
-        return Double(hits) / Double(words.count) >= 0.3
+        // At least two: a lone "a" (often a misread "à") isn't English.
+        return hits >= 2 && Double(hits) / Double(words.count) >= 0.3
     }
 }

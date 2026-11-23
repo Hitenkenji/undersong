@@ -1360,11 +1360,13 @@ final class LyricsSession {
         if MediaTitleParser.versionLabel(full).map(MediaTitleParser.isRearranged) == true,
            let artist = found.lyrics.recordArtist.map(TextNormalizer.normalize), artist.count >= 3,
            TextNormalizer.normalize(full).contains(artist),
-           let length = found.lyrics.duration ?? identity.duration,
-           let video = playerDuration.flatMap({ $0.title == raw ? $0.length : nil }) ?? (await lookUpVideo(raw))?.duration,
-           abs(length - video) <= 4 {
-            versionLyricsFor = raw
-            print("[Undersong] title → these are this version's own lyrics (\(found.lyrics.recordArtist ?? "") is named in the title, \(Int(length)) s like the video)")
+           let length = found.lyrics.duration ?? identity.duration {
+            var video = playerDuration.flatMap { $0.title == raw ? $0.length : nil }
+            if video == nil { video = await lookUpVideo(raw)?.duration }
+            if let video, abs(length - video) <= 4 {
+                versionLyricsFor = raw
+                print("[Undersong] title → these are this version's own lyrics (\(found.lyrics.recordArtist ?? "") is named in the title, \(Int(length)) s like the video)")
+            }
         }
         medley = MedleyTracker()
         songLyrics = [:]
