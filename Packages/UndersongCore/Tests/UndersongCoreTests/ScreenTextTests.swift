@@ -101,6 +101,24 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(reader.read(screen).title, "Nuh Beats - \"Haare Haare\" (Remix)")
     }
 
+    func testCutShortSlowedTitleUnderAHandleLine() {
+        var reader = ScreenTextInterpreter()
+        let screen: [Item] = [
+            Item(text: "SLOWED & REVERB", x: 0.3, y: 0.215, w: 0.4, h: 0.04),
+            Item(text: "Peli Waar ft. Imran Khan (Slowed & Rev(e", x: 0.04, y: 0.352, w: 0.85, h: 0.022),
+            Item(text: "@RedlineBasss 2.1M views 1y ago ...more", x: 0.04, y: 0.387, w: 0.7, h: 0.015),
+        ]
+        _ = reader.read(screen)
+        XCTAssertEqual(reader.read(screen).title, "Peli Waar ft. Imran Khan (Slowed & Rev(e")
+        XCTAssertEqual(MediaTitleParser.parse("Peli Waar ft. Imran Khan (Slowed & Rev(e").candidates.first?.title, "Peli Waar")
+        XCTAssertEqual(MediaTitleParser.parse("Peli Waar ft. Imran Khan (Slowed & Reverb)").candidates.first?.title, "Peli Waar")
+    }
+
+    func testJunkIsNotATitle() {
+        XCTAssertTrue(MediaTitleParser.parse("vocals only G").candidates.allSatisfy { $0.title.filter(\.isLetter).count >= 2 })
+        XCTAssertTrue(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Premium for 3 months", range: NSRange(location: 0, length: 20)) != nil)
+    }
+
     func testMisreadCaptionsAreNotLyrics() {
         for junk in ["[irit] à R", "En at far À ER", "ac [i]"] {
             XCTAssertFalse(ScreenTextInterpreter.isReadableCaption(junk, language: .hindi), junk)

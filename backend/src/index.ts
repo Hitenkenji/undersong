@@ -476,7 +476,15 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     // lines the lyrics up with these, so they matter for sync.
     const words: { w: string; s: number; e: number }[] = [];
     const segments: { t: string; s: number; e: number }[] = [];
+    let dropped = 0;
     for (const seg of Array.isArray(out?.segments) ? out.segments : []) {
+      // Whisper makes up video sign-offs over music, echo or silence ("ご視聴ありがとうございました",
+      // "Thanks for watching"): they aren't singing, and they name the wrong song.
+      if (typeof seg?.text === "string" && (isWhisperHallucination(seg.text) ||
+          (typeof seg.no_speech_prob === "number" && seg.no_speech_prob > 0.6 && (seg.avg_logprob ?? 0) < -0.7))) {
+        dropped++;
+        continue;
+      }
       if (typeof seg?.start === "number" && typeof seg?.text === "string" && seg.text.trim()) {
         segments.push({ t: seg.text.trim(), s: seg.start, e: typeof seg.end === "number" ? seg.end : seg.start });
       }
@@ -486,11 +494,30 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
         }
       }
     }
-    return json({ text: (out?.text || "").trim(), language: out?.transcription_info?.language || language || null, words, segments });
+    // When segments were dropped, the text is what's left of them.
+    let text = String(out?.text || "").trim();
+    if (dropped) text = segments.map((x) => x.t).join(" ");
+    else if (isWhisperHallucination(text)) text = "";
+    return json({ text, language: out?.transcription_info?.language || language || null, words, segments, dropped });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
   }
+}
+
+/** Phrases Whisper invents on music without words: YouTube sign-offs, subtitle credits. */
+const WHISPER_HALLUCINATIONS = [
+  /ご視聴ありがとうございました/, /ご覧いただきありがとうございます/, /チャンネル登録/, /お疲れ様でした/,
+  /thank(s| you) (so much )?for watching/i, /please (like and )?subscribe/i, /subscribe to (my|the|our) channel/i,
+  /subtitles? (by|from)/i, /amara\.org/i, /transcri(bed|ption) by/i, /字幕/, /請不吝點贊/, /订阅/, /訂閱/,
+  /спасибо за просмотр/i, /продолжение следует/i, /редактор субтитров/i, /субтитры/i,
+  /sous-titr/i, /untertitel/i, /cc by-sa/i, /www\.\w+\.(com|org)/i,
+  /देखने के लिए धन्यवाद/, /सब्सक्राइब/, /ਸਬਸਕ੍ਰਾਈਬ/, /سبسکرائب/,
+];
+
+function isWhisperHallucination(text: string): boolean {
+  const t = text.trim();
+  return t.length > 0 && WHISPER_HALLUCINATIONS.some((r) => r.test(t));
 }
 
 // MARK: - Reading captions (Google Cloud Vision)

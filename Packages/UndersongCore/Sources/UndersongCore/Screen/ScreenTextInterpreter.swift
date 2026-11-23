@@ -62,7 +62,7 @@ public struct ScreenTextInterpreter: Sendable {
     /// Text that can't be a video's title. Narrower than `uiWords`: titles often say
     /// "Remix", "Mix", "Live", "Clip" or "You", which are also YouTube's buttons and chips.
     static let notTitleWords = try! NSRegularExpression(
-        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|comments?|shorts|live chat|up next|autoplay|sponsored|most replayed|price drop|in this video|hearing devices)\b|^\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|comments?|shorts|live chat|up next|autoplay|sponsored|most replayed|price drop|in this video|hearing devices|free trial|try (it )?free)\b|\bfor \d+ (days?|weeks?|months?)\b|^\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
         options: [.caseInsensitive])
 
     static let adMarkers = try! NSRegularExpression(
@@ -89,7 +89,8 @@ public struct ScreenTextInterpreter: Sendable {
 
     /// The line under a YouTube title: views, age, or the channel's Subscribe row.
     static func isVideoInfoLine(_ text: String) -> Bool {
-        text.range(of: #"\b\d[\d.,]*\s*[KMB]?\s+views?\b|\b\d+\s*(second|minute|hour|day|week|month|year)s?\s+ago\b|^subscribe$|\bsubscribers\b"#,
+        // Newer YouTube puts the channel's handle first: "@RedlineBasss 2.1M views 1y ago …more".
+        text.range(of: #"\b\d[\d.,]*\s*[KMB]?\s+views?\b|\b\d+\s*(second|minute|hour|day|week|month|year)s?\s+ago\b|^subscribe$|\bsubscribers\b|^@[\w.\-]{3,}"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
@@ -136,7 +137,7 @@ public struct ScreenTextInterpreter: Sendable {
         let titleLike: (Item) -> Bool = { item in
             item.text.split(separator: " ").count >= 2 && item.text.count <= 150
                 && Self.notTitleWords.firstMatch(in: item.text, range: NSRange(item.text.startIndex..., in: item.text)) == nil
-                && !Self.looksGarbled(item.text)
+                && !Self.looksGarbledTitle(item.text)
         }
         let band: [Item]
         let anchor = landscape ? nil : usable.filter({ $0.y > 0.28 && $0.y < 0.55 && Self.isVideoInfoLine($0.text) }).min(by: { $0.y < $1.y })
@@ -150,7 +151,8 @@ public struct ScreenTextInterpreter: Sendable {
             // ago" / the channel's Subscribe line. Comments further down are not titles.
             band = usable.filter { $0.y > 0.26 && $0.y < anchor.y && anchor.y - $0.y < 0.1 && titleLike($0) }
         } else {
-            band = usable.filter { $0.y > 0.12 && $0.y < 0.62 && titleLike($0) }
+            // Big words in the video picture ("SLOWED & REVERB") aren't its title.
+            band = usable.filter { $0.y > 0.12 && $0.y < 0.62 && titleLike($0) && !(Self.isCaptionPlace($0, landscape: false) && $0.y + $0.h < 0.3) }
         }
         if let biggest = band.max(by: { $0.h < $1.h }) {
             let heights = usable.map(\.h).sorted()
@@ -194,6 +196,27 @@ public struct ScreenTextInterpreter: Sendable {
     /// Text the iPhone's reader couldn't really read: captions in a script it doesn't know
     /// (Hindi in Devanagari) come out as "TaeR a", "AT Hye faa", "Ba бN đак а Ik à". Never
     /// show or translate these.
+    /// A title misread by the iPhone's text reader. Lighter than `looksGarbled`: titles have
+    /// numbers ("4K", "Pt. 2"), names in mixed case, and are often cut short mid-bracket.
+    public static func looksGarbledTitle(_ text: String) -> Bool {
+        var t = text
+        if let open = t.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { t.removeSubrange(open) }
+        var latin = 0, cyrillic = 0
+        for scalar in t.unicodeScalars where scalar.properties.isAlphabetic {
+            switch scalar.value {
+            case 0x41...0x5A, 0x61...0x7A, 0x00C0...0x024F, 0x1E00...0x1EFF: latin += 1
+            case 0x0400...0x04FF: cyrillic += 1
+            default: break
+            }
+        }
+        if latin > 0, cyrillic > 0 { return true }
+        if t.contains(where: { $0.isLetter && !$0.isASCII && $0.unicodeScalars.first.map({ (0x00C0...0x024F).contains($0.value) || (0x1E00...0x1EFF).contains($0.value) }) == true
+                                && !Self.usedAccents.contains(String($0).lowercased()) }) { return true }
+        let tokens = t.split(whereSeparator: { !$0.isLetter })
+        if tokens.count >= 3, tokens.allSatisfy({ $0.count <= 2 }), Set(tokens.map { $0.lowercased() }).count <= 2 { return true }
+        return false
+    }
+
     public static func looksGarbled(_ text: String) -> Bool {
         var latin = 0, cyrillic = 0, accented = 0, letters = 0
         for scalar in text.unicodeScalars where scalar.properties.isAlphabetic {

@@ -178,9 +178,15 @@ final class LyricsSession {
     /// The lyrics are confirmed for this song (recognition or the sung words agree) and
     /// placed: remember which song and copy it is and how its timing lines up, for this
     /// video and this song, so the next play needs none of the work.
+    /// The song the sung words alone named, and when: not remembered until confirmed later.
+    private var wordsNamed: (key: String, at: TimeInterval)?
+
     private func rememberWhatWorks(at now: TimeInterval) {
         // Only timed lyrics, placed: a plain copy has no timing to share.
         guard let song, let lyrics, lyrics.isSynced, !mashupMode, !medley.isMashup, !songUnplaced, lyrics.source == .community else { return }
+        // Named only from its words: the words that named it can't also confirm it. Wait for
+        // the singing to keep matching a while later (a misheard phrase named "Arigatou").
+        if let named = wordsNamed, named.key == song.stableKey, !(lyricsMatchedAt > named.at + 20) { return }
         lastMemorySave = now
         let offset = medley.versionOffset(songKey: song.stableKey)
         var entry = SongMemory(identity: song, recordID: lyrics.recordID, versionOffset: offset, videoLength: nil, savedAt: .now)
@@ -219,6 +225,17 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups.insert(Self.songGroup(m.identity))
         if let length = m.videoLength { playerDuration = (length, title) }
+        // A remix remembered with its own copy ("Haare Haare" by Nuh Beats): follow the video's clock.
+        versionLyricsFor = nil
+        if MediaTitleParser.versionLabel(title).map(MediaTitleParser.isRearranged) == true {
+            let artist = lyrics.recordArtist.map(TextNormalizer.normalize) ?? ""
+            let named = artist.count >= 3 && TextNormalizer.normalize(title).contains(artist)
+            let sameLength = lyrics.duration.flatMap { d in m.videoLength.map { abs(d - $0) <= 4 } } ?? false
+            if named || sameLength {
+                versionLyricsFor = title
+                print("[Undersong] memory: these are this version's own lyrics (\(lyrics.recordArtist ?? "same length")): following the video's clock")
+            }
+        }
         let translated = saved.map { Self.isTranslated(lyrics, saved: $0, target: settings.targetLanguage) && $0.lyrics?.recordID == lyrics.recordID } ?? false
         await gate(m.identity) { [weak self] in
             await self?.present(lyrics, for: m.identity, alreadyTranslated: translated, sourceName: "LRCLIB (remembered)")
@@ -1583,7 +1600,9 @@ final class LyricsSession {
                 // looked up for another upload of it.
                 if let bar = body["bar"] as? Double, bar > 0.05, t > 15, let total = playerDuration, total.title == lastScreenTitle {
                     let implied = (t + 0.5) / bar
-                    if abs(implied - total.length) / total.length > 0.04 {
+                    // The bar is read to about 1.5% of its width: early in the video that's a
+                    // big share of where it is, so only a clear difference counts.
+                    if abs(implied - total.length) / total.length > max(0.04, 0.015 / bar) {
                         print("[Undersong] video length: \(Int(total.length)) s doesn't fit the bar (\(String(format: "%.3f", bar)) at \(Int(t)) s → \(Int(implied)) s): using \(Int(implied)) s")
                         playerDuration = (implied, total.title)
                         lastBar = nil
@@ -1884,7 +1903,13 @@ final class LyricsSession {
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         singing.latency = soundLatency
-        let language = songLanguage ?? settings.listeningLanguages.first
+        // The song's language only when it's one the listener hears, or recognition named the
+        // song: a wrong guess ("G", a Japanese song) would make Whisper hear Japanese everywhere.
+        var language = settings.listeningLanguages.first
+        if let sung = songLanguage, let song,
+           settings.listeningLanguages.contains(sung) || (verifiedGroups.contains(Self.songGroup(song)) && wordsNamed?.key != song.stableKey) {
+            language = sung
+        }
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
     }
 
@@ -2000,7 +2025,13 @@ final class LyricsSession {
             }
             return
         }
+        // Nothing but the words names it: a few common or misheard words fit many songs.
+        if !(distinct >= 8 && found.confidence >= 0.6) && !(found.confidence >= 0.75 && distinct >= 6) {
+            print("[Undersong] words suggest \(found.identity.title) (\(Int(found.confidence * 100))%, \(distinct) words): too weak to show")
+            return
+        }
         print("[Undersong] words matched \(found.identity.title) (\(Int(found.confidence * 100))%)")
+        wordsNamed = (found.identity.stableKey, SessionClock.now)
         pendingVerification = nil
         verifiedGroups.insert(Self.songGroup(found.identity))
         let identity = found.identity
@@ -2768,6 +2799,7 @@ final class LyricsSession {
         candidateLyrics = [:]
         pendingVerification = nil
         verifiedGroups = []
+        wordsNamed = nil
         timelines = [:]
         mashupOffsets = [:]
         activeTimelineKey = nil

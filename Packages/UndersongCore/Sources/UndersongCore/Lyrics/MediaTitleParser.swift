@@ -34,8 +34,12 @@ public enum MediaTitleParser {
         text = text.replacingOccurrences(of: #"#\S+"#, with: " ", options: .regularExpression)
         let film = LRCLIBClient.filmName(text)
         text = text.replacingOccurrences(of: #"\[[^\]]*\]|\{[^}]*\}"#, with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d)[^()]*)\)"#,
+        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|slowed|reverb|sped|lo-?fi|nightcore)[^()]*)\)"#,
                                          with: " ", options: [.regularExpression, .caseInsensitive])
+        // A title cut short on screen: "Peli Waar ft. Imran Khan (Slowed & Rev(e" ends in a bracket never closed.
+        if let open = text.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { text.removeSubrange(open) }
+        // "Peli Waar ft. Imran Khan": the featured singer isn't part of the song's name.
+        text = text.replacingOccurrences(of: #"\s+(ft\.?|feat\.?|featuring)\s+[^|•–—:\-]+"#, with: " ", options: [.regularExpression, .caseInsensitive])
 
         let parts = text
             .replacingOccurrences(of: "｜", with: "|")
@@ -60,7 +64,9 @@ public enum MediaTitleParser {
         var candidates: [SongIdentity] = []
         func add(_ title: String, _ artist: String) {
             let identity = SongIdentity(title: title, artist: artist)
-            if !title.isEmpty, !candidates.contains(identity) { candidates.append(identity) }
+            // "G" from "vocals only G": a single letter names nothing.
+            guard title.filter(\.isLetter).count >= 2 else { return }
+            if !candidates.contains(identity) { candidates.append(identity) }
         }
         let rest = Array(parts.dropFirst())
         // "Title | Film | Singer": try the title with each other part as the artist.

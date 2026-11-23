@@ -97,9 +97,24 @@ final class CloudSinging: @unchecked Sendable {
             self?.lock.withLock { self?.failures = 0 }
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"): not singing.
+            if Self.isMadeUp(text) {
+                print("[Undersong] singing online: ignored a made-up phrase")
+                return
+            }
             let words = Self.words(in: body, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
             if !words.isEmpty { self?.onWords?(words) }
         }
+    }
+
+    static let madeUpPhrases = ["ご視聴ありがとうございました", "ご覧いただきありがとうございます", "チャンネル登録",
+                                "thank you for watching", "thanks for watching", "please subscribe", "subscribe to",
+                                "subtitles by", "amara.org", "字幕", "спасибо за просмотр", "продолжение следует",
+                                "देखने के लिए धन्यवाद", "सब्सक्राइब"]
+
+    static func isMadeUp(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return madeUpPhrases.contains { t.contains($0) }
     }
 
     /// The heard words with their times: Whisper's own word times when it gave them, else
