@@ -1077,7 +1077,7 @@ final class LyricsSession {
             // three, and none while the current song itself was heard in the last 25 s.
             // After a pause in the music, or once the song has ended, a new song is
             // expected: accept it as quickly as a first song.
-            let newSongLikely = now - songBoundaryAt < 40 && lastCurrentMatchAt < songBoundaryAt || songFinished
+            let newSongLikely = now - songBoundaryAt < 40 && lastCurrentMatchAt < songBoundaryAt || songFinished || playbackStop == .ended
             let noRealSong = song == nil || phase == .transcribing
             var needed = noRealSong || newSongLikely || mashupMode ? 2 : 3
             if conflictsWithTitle(identity) { needed += 1 }
