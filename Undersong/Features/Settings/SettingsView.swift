@@ -184,18 +184,7 @@ struct PiPColorPicker: View {
                     Button {
                         selection = color
                     } label: {
-                        Circle()
-                            .fill(color.fill)
-                            .frame(width: 32, height: 32)
-                            .overlay(Circle().strokeBorder(.white.opacity(color.isLight ? 0 : 0.15), lineWidth: 1))
-                            .overlay(Circle().strokeBorder(Color.gray.opacity(color.isLight ? 0.4 : 0), lineWidth: 1))
-                            .overlay {
-                                if color == .look {
-                                    Image(systemName: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.white)
-                                }
-                            }
-                            .padding(3)
-                            .overlay(Circle().strokeBorder(selection == color ? Theme.accent : .clear, lineWidth: 2.5))
+                        PiPColorSwatch(color: color, isSelected: selection == color)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(color.title)
@@ -203,6 +192,31 @@ struct PiPColorPicker: View {
                 }
             }
             .padding(.vertical, 2)
+        }
+    }
+}
+
+/// One swatch, split out so the compiler type-checks it quickly.
+private struct PiPColorSwatch: View {
+    let color: PiPColor
+    let isSelected: Bool
+
+    var body: some View {
+        let lightEdge: Double = color.isLight ? 0 : 0.15
+        let greyEdge: Double = color.isLight ? 0.4 : 0
+        // Theme.accent is a gradient.
+        let ring: AnyShapeStyle = isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear)
+        return Circle().fill(color.fill).frame(width: 32, height: 32)
+            .overlay(Circle().strokeBorder(Color.white.opacity(lightEdge), lineWidth: 1))
+            .overlay(Circle().strokeBorder(Color.gray.opacity(greyEdge), lineWidth: 1))
+            .overlay { sparkle }
+            .padding(3)
+            .overlay(Circle().strokeBorder(ring, lineWidth: 2.5))
+    }
+
+    @ViewBuilder private var sparkle: some View {
+        if color == .look {
+            Image(systemName: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.white)
         }
     }
 }
