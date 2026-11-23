@@ -145,7 +145,9 @@ public struct ScreenTextInterpreter: Sendable {
         if let biggest = band.max(by: { $0.h < $1.h }) {
             let heights = usable.map(\.h).sorted()
             let median = heights.isEmpty ? 0 : heights[heights.count / 2]
-            if biggest.h >= median * 1.15 {
+            // Just above the video's info line, the row is the title whatever its size
+            // (a big comment further down can lift the median past it).
+            if anchor != nil || biggest.h >= median * 1.15 {
                 var text = biggest.text
                 if let wrap = band.first(where: { $0 != biggest && abs($0.h - biggest.h) < biggest.h * 0.2
                                                   && $0.y > biggest.y && $0.y - (biggest.y + biggest.h) < biggest.h * 0.8
