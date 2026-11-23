@@ -813,7 +813,8 @@ function validMemory(b: any): MemoryEntry | string {
   if (!b || typeof b !== "object") return "Expected a JSON object.";
   const str = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
   const num = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
-  if (!str(b.title, 300) || !str(b.artist, 300)) return "title and artist are required.";
+  // Songs found from a video's title often have no artist ("Teri Meri Prem Kahani").
+  if (!str(b.title, 300) || typeof b.artist !== "string" || b.artist.length > 300) return "title is required, and artist must be text.";
   if (!num(b.versionOffset, -600, 600)) return "versionOffset must be a number of seconds.";
   if (b.isrc != null && !str(b.isrc, 20)) return "Bad isrc.";
   if (b.duration != null && !num(b.duration, 1, 7200)) return "Bad duration.";
