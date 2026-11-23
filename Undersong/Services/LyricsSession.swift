@@ -1329,7 +1329,7 @@ final class LyricsSession {
         // names the version.
         var full = raw
         if MediaTitleParser.versionLabel(raw) == nil, raw.contains("("), !raw.contains(")") || raw.hasSuffix("…") || raw.hasSuffix("...") {
-            if let video = await lookUpVideo(raw) {
+            if let video = await lookUpVideo(raw), Self.isSameVideo(video.title, shownAs: raw) {
                 if lastScreenTitle == raw { videoTitle = (video.title, raw) }
                 full = video.title
             }
@@ -1355,7 +1355,9 @@ final class LyricsSession {
             // A remix or cover title often doesn't name the song well ("Baazigar (Farooq Got
             // Audio Remix)"). The video's own page usually does: its full title, and the
             // description's credits ("Original Song: …, Singers: …").
-            if let video = await lookUpVideo(raw) {
+            // YouTube's search returns its best guess, often another video ("SZA - Saturn
+            // (Acapella)" for "VOCALS ONLY ACAPELLA"): only the video on screen counts.
+            if let video = await lookUpVideo(raw), Self.isSameVideo(video.title, shownAs: raw) {
                 if lastScreenTitle == raw { videoTitle = (video.title, raw) }
                 let fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
                 let fresh = fromVideo.filter { !parsed.candidates.contains($0) }
@@ -1387,7 +1389,7 @@ final class LyricsSession {
            TextNormalizer.normalize(full).contains(artist),
            let length = found.lyrics.duration ?? identity.duration {
             var video = playerDuration.flatMap { $0.title == raw ? $0.length : nil }
-            if video == nil { video = await lookUpVideo(raw)?.duration }
+            if video == nil, let v = await lookUpVideo(raw), Self.isSameVideo(v.title, shownAs: raw) { video = v.duration }
             if let video, abs(length - video) <= 4 {
                 versionLyricsFor = raw
                 print("[Undersong] title → these are this version's own lyrics (\(found.lyrics.recordArtist ?? "") is named in the title, \(Int(length)) s like the video)")
@@ -1435,6 +1437,8 @@ final class LyricsSession {
     /// Video titles of songs are long or punctuated ("Are Re Are Song | Dil To Pagal Hai",
     /// "Tum Hi Ho (Lyrics)"); a two-word banner ("price drop") isn't one.
     static func looksLikeSongTitle(_ title: String) -> Bool {
+        // Big words on the video itself ("VOCALS ONLY ACAPELLA") describe the version, not the song.
+        guard MediaTitleParser.namesASong(title) else { return false }
         let t = title.lowercased()
         // The second line of a wrapped title ("Hai | Shah Rukh Khan, Madhur…"): one word
         // before the first separator isn't a song's name.
@@ -2291,7 +2295,8 @@ final class LyricsSession {
     /// The screen title is often cut short: the video found must start the same way.
     nonisolated static func isSameVideo(_ found: String, shownAs screenTitle: String) -> Bool {
         let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
-        let shown = TextNormalizer.tokens(query), words = Set(TextNormalizer.tokens(found))
+        // Only words that name the song count: "Vocals Only" is in thousands of video titles.
+        let shown = MediaTitleParser.songWords(query), words = Set(TextNormalizer.tokens(found))
         guard !shown.isEmpty else { return false }
         return Double(shown.filter { words.contains($0) }.count) / Double(shown.count) >= 0.7
     }
@@ -2418,7 +2423,7 @@ final class LyricsSession {
         guard pendingVerification?.group == p.group else { return }
         guard let lyrics = candidateLyrics[p.group] ?? nil else {
             // No lyrics to check against: nothing to show either; let the normal path decide.
-            if p.early { pendingVerification = nil } else { accept(p, why: "no lyrics to check") }
+            if p.early || (conflictsWithTitle(p.identity) && isTitleSongShown) { pendingVerification = nil } else { accept(p, why: "no lyrics to check") }
             return
         }
         let heard = cloudWords.filter { $0.time >= p.since - 10 }
@@ -2427,8 +2432,21 @@ final class LyricsSession {
         let aligner = LyricAligner(lyrics: lyrics)
         let match = [aligner.align(roman), aligner.align(heard)].compactMap { $0 }.max { $0.confidence < $1.confidence }
         let words = heard.reduce(0) { $0 + TextNormalizer.tokens($1.text).count }
-        if let match, match.matchedWords >= 3, match.confidence >= 0.4 {
+        // Against a song the screen's title named, recognition needs the words to clearly
+        // agree: on vocals-only and slowed uploads it names look-alikes ("Dhadkan" for
+        // "Aaja We Mahiya"), and silence or a missing copy proves nothing.
+        let againstTitle = conflictsWithTitle(p.identity) && isTitleSongShown
+        let (minWords, minShare) = againstTitle ? (6, 0.6) : (3, 0.4)
+        if let match, match.matchedWords >= minWords, match.confidence >= minShare {
             accept(p, why: "\(match.matchedWords) sung words match (\(Int(match.confidence * 100))%)")
+        } else if againstTitle {
+            if now - p.since > 45 || (words >= 10 && (match?.confidence ?? 0) < 0.4) {
+                print("[Undersong] \(p.identity.title) not taken: the title names \(titleSong?.identity.title ?? "another song") and the singing doesn't clearly match")
+                rejectedGroups[p.group] = now
+                recentMatches.removeAll { $0.group == p.group }
+                pendingVerification = nil
+                tentativeSong = nil
+            }
         } else if p.early {
             // Recognition wasn't sure: never accept or reject on silence; give up after 30 s.
             if now - p.since > 30 { pendingVerification = nil }

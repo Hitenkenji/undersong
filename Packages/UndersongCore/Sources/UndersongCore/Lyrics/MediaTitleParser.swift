@@ -80,6 +80,28 @@ public enum MediaTitleParser {
         return Result(candidates: candidates, mashupSongs: [])
     }
 
+    /// Words that describe a version or upload, never a song: "VOCALS ONLY", "ACAPELLA",
+    /// "Slowed & Reverb", "Official Lyric Video".
+    static let labelWords: Set<String> = [
+        "vocals", "vocal", "voice", "only", "acapella", "acappella", "cappella", "capella", "a", "music", "without", "no",
+        "instrumental", "instrumentals", "karaoke", "slowed", "reverb", "sped", "up", "lofi", "lo", "fi", "nightcore", "8d",
+        "remix", "mix", "edit", "version", "cover", "bass", "boosted", "official", "video", "audio", "lyric", "lyrics",
+        "lyrical", "full", "song", "songs", "hd", "4k", "1080p", "remastered", "new", "latest", "the", "and", "with",
+        "isolated", "removed", "studio", "live", "unplugged", "acoustic", "status", "whatsapp", "shorts", "reels",
+    ]
+
+    /// The words of a title that could name a song: version labels and their misreadings
+    /// ("JACAPELLA", "VOCALSIONLY") left out.
+    public static func songWords(_ title: String) -> [String] {
+        TextNormalizer.tokens(title).filter { word in
+            (word.count >= 2 || word.unicodeScalars.contains(where: TextNormalizer.isCJK)) && !labelWords.contains(word) && !word.contains("capel") && !word.contains("capell")
+                && !word.hasPrefix("vocals") && !word.hasSuffix("only") && !word.allSatisfy(\.isNumber)
+        }
+    }
+
+    /// Whether a title names anything besides the version: "VOCALS ONLY ACAPELLA" doesn't.
+    public static func namesASong(_ title: String) -> Bool { !songWords(title).isEmpty }
+
     static let versionWords = #"remix|re-?mix|mix|edit|bootleg|rework|flip|trap|reprise|cover|unplugged|acoustic|lo-?fi|slowed|reverb|sped up|nightcore|8d|vocals? only|only vocals|voice only|without music|no music|acapp?ella|a cappella|instrumental|karaoke|live|version|refix|club|bass boosted|dj"#
 
     /// The version a video title names, to show beside the song's own name: "Baadshah O
