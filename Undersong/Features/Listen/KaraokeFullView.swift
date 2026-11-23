@@ -19,7 +19,7 @@ struct KaraokeFullView: View {
             [line.text, settings.showKaraoke ? line.transliteration.flatMap { $0 == line.text ? nil : $0 } : nil, line.translation]
                 .compactMap { $0 }.joined(separator: "\n")
         }
-        let head = [session.song?.title, session.song?.artist].compactMap { $0 }.joined(separator: " · ")
+        let head = [session.shownTitle, session.song?.artist].compactMap { $0 }.joined(separator: " · ")
         return ([head] + lines).joined(separator: "\n\n")
     }
 
@@ -108,7 +108,7 @@ struct KaraokeFullView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text(session.song?.title ?? "Lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+            Text(session.shownTitle ?? "Lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
             if let artist = session.song?.artist, !artist.isEmpty {
                 Text(artist).font(.subheadline).foregroundStyle(Theme.softInk)
             }

@@ -88,7 +88,7 @@ final class LyricsPiPController: NSObject {
         parts.append("\(settings.pipTextScale)")
         parts.append(String(describing: session.shownPause))
         parts.append("\(session.mashupPart?.index ?? 0)")
-        parts.append(session.song?.title ?? "")
+        parts.append(session.shownTitle ?? "")
         parts.append("\(settings.showOriginal)\(settings.showKaraoke)\(settings.showTranslation)")
         parts.append("\(session.isMusicBreak)")
         parts.append(session.sourceChip ?? "")
@@ -108,7 +108,7 @@ final class LyricsPiPController: NSObject {
 
         let size = settings.pipLayout.frameSize
         if size != frameSize { frameSize = size }
-        let card = PiPCardView(title: session.song?.title ?? (session.phase == .listening ? session.waitingTitle : "Undersong"),
+        let card = PiPCardView(title: session.shownTitle ?? (session.phase == .listening ? session.waitingTitle : "Undersong"),
                                current: current,
                                next: session.nextLine,
                                position: session.position,

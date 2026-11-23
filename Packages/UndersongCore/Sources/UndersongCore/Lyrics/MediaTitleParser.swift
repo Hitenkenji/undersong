@@ -72,6 +72,32 @@ public enum MediaTitleParser {
         return Result(candidates: candidates, mashupSongs: [])
     }
 
+    static let versionWords = #"remix|re-?mix|mix|edit|bootleg|rework|flip|trap|reprise|cover|unplugged|acoustic|lo-?fi|slowed|reverb|sped up|nightcore|8d|vocals? only|only vocals|voice only|without music|no music|acapp?ella|a cappella|instrumental|karaoke|live|version|refix|club|bass boosted|dj"#
+
+    /// The version a video title names, to show beside the song's own name: "Baadshah O
+    /// Baadshah (Farooq Got Audio Remix)" → "Farooq Got Audio Remix". nil for the original.
+    public static func versionLabel(_ title: String) -> String? {
+        let pattern = #"[\(\[]([^\)\]]*\b(?:"# + versionWords + #")\b[^\)\]]*)[\)\]]"#
+        if let r = title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+            let label = title[r].trimmingCharacters(in: CharacterSet(charactersIn: "()[] "))
+            if label.count <= 60, !label.lowercased().hasPrefix("from") { return label }
+        }
+        // "Song - DJ X Remix", "Song | Hip Hop/Trap Mix"
+        let parts = title.components(separatedBy: CharacterSet(charactersIn: "|｜–—")).flatMap { $0.components(separatedBy: " - ") }
+        for part in parts.dropFirst() {
+            let p = part.trimmingCharacters(in: .whitespaces)
+            if p.count <= 50, p.range(of: #"\b(?:"# + versionWords + #")\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return p }
+        }
+        return nil
+    }
+
+    /// A version whose timeline differs from the original's (a remix rearranges the song),
+    /// as opposed to one that keeps it (vocals only, a lyric video, slowed).
+    public static func isRearranged(_ label: String) -> Bool {
+        label.range(of: #"\b(remix|re-?mix|mix|edit|bootleg|rework|flip|trap|refix|club|dj|mashup|medley)\b"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Songs a video's description credits: remix and cover uploads usually say what they
     /// remix ("Original Song: Baazigar O Baazigar", "Singers: Kumar Sanu, Alka Yagnik").
     public static func songsInDescription(_ description: String) -> [SongIdentity] {

@@ -222,6 +222,34 @@ final class LyricsSession {
         return true
     }
 
+    // MARK: Next video
+
+    /// A different video, not the same title read differently (cut short, wrapped, a
+    /// misread letter), and not one that names the song already showing.
+    private func isNextVideo(_ title: String, after previous: String) -> Bool {
+        guard phase == .following || phase == .transcribing || playbackStop == .ended, Self.looksLikeSongTitle(title) else { return false }
+        let a = TextNormalizer.normalize(title), b = TextNormalizer.normalize(previous)
+        guard !a.isEmpty, !b.isEmpty, !a.hasPrefix(b), !b.hasPrefix(a), TextNormalizer.similarity(a, b) < 0.6 else { return false }
+        if let song {
+            let name = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song.title))
+            if name.count >= 3, a.contains(name) { return false }
+        }
+        return true
+    }
+
+    /// Starts afresh on the next video, keeping listening (and any call pause) going.
+    private func moveToNextVideo(_ title: String) {
+        print("[Undersong] next video: \(title) (was \(song?.title ?? "nothing"))")
+        let pause = micPause
+        reset()
+        micPause = pause
+        lastScreenTitle = title
+        songBoundaryAt = SessionClock.now
+        phase = .listening
+        lastLineIndex = nil
+        pip.render(session: self, settings: settings)
+    }
+
     // MARK: Pause and end
 
     enum PlaybackStop { case paused, ended }
@@ -257,7 +285,7 @@ final class LyricsSession {
             return true
         }
         // A recording's listed length can differ from the video's: only with the sound gone.
-        guard quiet, let total = song.duration, let t = tracker.lyricTime(atClock: now) else { return false }
+        guard quiet, !isRemixVideo, let total = song.duration, let t = tracker.lyricTime(atClock: now) else { return false }
         return t - medley.versionOffset(songKey: song.stableKey) > total - 3
     }
     /// The song that ended and where its lyrics were then.
@@ -346,6 +374,9 @@ final class LyricsSession {
             return "Loading the lyrics…"
         case .following:
             if playbackStop == .ended { return "Song ended" }
+            if isRemixVideo, songUnplaced || isMusicBreak, let since = shownSince, SessionClock.now - since > 15 {
+                return "Remix: the lyrics follow the singing. In Full lyrics, double-tap the line being sung to line them up"
+            }
             if playbackStop == .paused { return "Paused: the lyrics carry on with the music" }
             if pendingVerification != nil { return "Checking it's the right song…" }
             // The video's time ("1:23") places the song exactly, but YouTube hides it while
@@ -1252,6 +1283,7 @@ final class LyricsSession {
             // Audio Remix)"). The video's own page usually does: its full title, and the
             // description's credits ("Original Song: …, Singers: …").
             if let video = await YouTubeTimeline.viaBackend(id: nil, query: raw) {
+                if lastScreenTitle == raw { videoTitle = (video.title, raw) }
                 let fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
                 let fresh = fromVideo.filter { !parsed.candidates.contains($0) }
                 print("[Undersong] title \"\(raw)\": the video is \"\(video.title)\", trying \(fresh.prefix(6).map(\.title))")
@@ -1343,6 +1375,27 @@ final class LyricsSession {
         if !showing { print("[Undersong] ad over: listening again") }
     }
     private var lastScreenTitle: String?
+    /// The playing video's full title from YouTube, for the screen title it belongs to
+    /// (screen titles are often cut short: "Baadshah O Baadshah (Farooq Got Audic…").
+    private var videoTitle: (title: String, screenTitle: String)?
+    /// The version playing, when it isn't the original: "Farooq Got Audio Remix".
+    var versionLabel: String? {
+        guard isTitleSongShown || titleSong != nil, let screen = lastScreenTitle else { return nil }
+        let full = videoTitle.flatMap { $0.screenTitle == screen ? $0.title : nil } ?? screen
+        guard let label = MediaTitleParser.versionLabel(full), let song,
+              !TextNormalizer.normalize(song.title).contains(TextNormalizer.normalize(label)) else { return nil }
+        return label
+    }
+    /// The song's name as shown, with the version: "Baadshah O Baadshah (Farooq Got Audio Remix)".
+    var shownTitle: String? {
+        guard let song else { return nil }
+        guard let label = versionLabel else { return song.title }
+        return "\(song.title) (\(label))"
+    }
+    /// A remix rearranges the song: the video's clock doesn't match the lyrics' timing, so
+    /// only the sung words (and a double-tap on the line) can place them.
+    var isRemixVideo: Bool { versionLabel.map(MediaTitleParser.isRearranged) ?? false }
+
     /// A vocals-only version ("Vocals Only", "Without Music", "Acapella"): song recognition
     /// rarely knows these, so the sung words do the naming and placing.
     var isVocalsOnly: Bool {
@@ -1409,9 +1462,12 @@ final class LyricsSession {
         if let title = reading.title { print("[Undersong] screen title: \(title)") }
         if let title = reading.title {
             // A new title on screen means a new video: expect a new song right away.
-            let changed = lastScreenTitle != nil && lastScreenTitle != title
+            let previous = lastScreenTitle
+            let changed = previous != nil && previous != title
             lastScreenTitle = title
             if changed { songBoundaryAt = SessionClock.now; print("[Undersong] new video on screen") }
+            // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
+            if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
             if !Self.looksLikeSongTitle(title) {
                 if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
             } else if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
@@ -1431,7 +1487,20 @@ final class LyricsSession {
         if let song, phase == .following, isTitleSongShown {
             if let t = reading.playerTime {
                 // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
+                lastPlayerTimeReading = (t + 0.5, clock)
                 followPlayerTime(t...(t + 1), seenAt: clock, song: song, from: "the player's time")
+                // The bar and the time together give the video's real length: correct one
+                // looked up for another upload of it.
+                if let bar = body["bar"] as? Double, bar > 0.05, t > 15, let total = playerDuration, total.title == lastScreenTitle {
+                    let implied = (t + 0.5) / bar
+                    if abs(implied - total.length) / total.length > 0.04 {
+                        print("[Undersong] video length: \(Int(total.length)) s doesn't fit the bar (\(String(format: "%.3f", bar)) at \(Int(t)) s → \(Int(implied)) s): using \(Int(implied)) s")
+                        playerDuration = (implied, total.title)
+                        lastBar = nil
+                    }
+                }
+            } else if let exact = lastPlayerTimeReading, clock - exact.clock < 5 {
+                // The exact time was just read: the bar adds nothing, and can only disagree.
             } else if let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double,
                       let total = playerDuration, total.title == lastScreenTitle {
                 // The red progress bar, measured to a few pixels. YouTube may only move it
@@ -1961,6 +2030,9 @@ final class LyricsSession {
     private var playerOffset: ClosedRange<TimeInterval>?
     private var playerOffsetSong: String?
     private var lastPlayerSeed: TimeInterval = 0
+    private var loggedRemixClock = false
+    /// The last exact time read off the player ("1:23"), to check the progress bar against.
+    private var lastPlayerTimeReading: (time: TimeInterval, clock: TimeInterval)?
     private var playerOffsetSettled = false
 
     /// The video's length from its time label, and the title it was read under.
@@ -1985,6 +2057,7 @@ final class LyricsSession {
                 print("[Undersong] video length: \(video.title) doesn't look like \(screenTitle)")
                 return
             }
+            if self.lastScreenTitle == screenTitle { self.videoTitle = (video.title, screenTitle) }
             if self.playerDuration?.title != screenTitle {
                 self.playerDuration = (length, screenTitle)
                 print("[Undersong] video length \(Int(length)) s from YouTube (\(video.title))")
@@ -1997,6 +2070,11 @@ final class LyricsSession {
         // A paused video shows its time standing still: the pause already holds the lyrics
         // there, and they carry on from it.
         guard playbackStop == nil else { return }
+        // A remix's clock isn't the original song's: its time would put the lyrics anywhere.
+        guard !isRemixVideo else {
+            if !loggedRemixClock { loggedRemixClock = true; print("[Undersong] \(versionLabel ?? "remix"): not following the video's clock, its timing differs from the original's") }
+            return
+        }
         // Screen frames reach the extension a little after they're shown.
         let shownAt = clock - 0.15
         let reading = (shown.lowerBound - shownAt)...(shown.upperBound - shownAt)
@@ -2436,6 +2514,9 @@ final class LyricsSession {
         playbackStop = nil
         heldAt = nil
         ended = nil
+        videoTitle = nil
+        loggedRemixClock = false
+        lastPlayerTimeReading = nil
         playerDuration = nil
         videoLengthLookups = []
         lastBar = nil

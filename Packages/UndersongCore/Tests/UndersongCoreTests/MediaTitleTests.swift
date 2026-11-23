@@ -38,4 +38,14 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertEqual(MediaTitleParser.parse("Baazigar (Farooq Got Remix)").candidates.first?.title, "Baazigar")
         XCTAssertEqual(LRCLIBClient.cleanTitle("Baazigar (DJ Remix)"), "Baazigar")
     }
+
+    func testVersionLabel() {
+        let title = "Baadshah O Baadshah (Farooq Got Audio Remix) | Baadshah | Hip Hop/Trap Mix"
+        XCTAssertEqual(MediaTitleParser.versionLabel(title), "Farooq Got Audio Remix")
+        XCTAssertTrue(MediaTitleParser.isRearranged("Farooq Got Audio Remix"))
+        XCTAssertEqual(MediaTitleParser.versionLabel("Tum Hi Ho (Vocals Only)"), "Vocals Only")
+        XCTAssertFalse(MediaTitleParser.isRearranged("Vocals Only"))
+        XCTAssertNil(MediaTitleParser.versionLabel("Teri Meri (From \"Bodyguard\")"))
+        XCTAssertNil(MediaTitleParser.versionLabel("Main Hoon Na - Full Song | Shah Rukh Khan"))
+    }
 }
