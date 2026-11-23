@@ -1216,7 +1216,15 @@ final class LyricsSession {
         let load: () async -> Void = { [weak self] in
             guard let self else { return }
             if !partOfMashup { self.phase = .loadingLyrics }
-            if let saved = self.savedSong(for: identity), let lyrics = saved.lyrics {
+            let saved = self.savedSong(for: identity)
+            // A copy saved in English letters ("Teri meri prem kahani…") can't be shown in Urdu
+            // or Hindi script: for a Hindi/Urdu listener, look for one in the song's own script first.
+            if let saved, let lyrics = saved.lyrics, lyrics.script == .latin, self.settings.useCommunityLyrics,
+               self.settings.listeningLanguages.contains(where: \.isHindustani),
+               let fresh = await self.fetchCommunityLyrics(identity), fresh.script != .latin {
+                print("[Undersong] saved copy of \(identity.title) is in English letters: using one in \(fresh.script) instead")
+                await self.present(fresh, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
+            } else if let saved, let lyrics = saved.lyrics {
                 await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
                                    songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
@@ -1813,7 +1821,10 @@ final class LyricsSession {
         shownSince = SessionClock.now
         if settings.liveActivityEnabled { liveActivity.start(song: identity) }
         save(lyrics, for: identity)
-        if !alreadyTranslated { await translateAll() }
+        // Even a copy saved as translated may have lines without one (a copy swapped in
+        // mid-translation): translateAll only asks for the missing lines.
+        _ = alreadyTranslated
+        await translateAll()
     }
 
     private func beginTranscribing() {

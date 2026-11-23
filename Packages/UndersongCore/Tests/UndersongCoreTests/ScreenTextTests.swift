@@ -114,6 +114,11 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(MediaTitleParser.parse("Peli Waar ft. Imran Khan (Slowed & Reverb)").candidates.first?.title, "Peli Waar")
     }
 
+    func testVocalsOnlyTitleNamesTheSong() {
+        XCTAssertEqual(MediaTitleParser.parse("Teri Meri Prem Kahani (Vocals Only )...").candidates.first?.title, "Teri Meri Prem Kahani")
+        XCTAssertEqual(MediaTitleParser.parse("Teri Meri Prem Kahani ( Vocals Only ) Without Music").candidates.first?.title.hasPrefix("Teri Meri Prem Kahani"), true)
+    }
+
     func testJunkIsNotATitle() {
         XCTAssertTrue(MediaTitleParser.parse("vocals only G").candidates.allSatisfy { $0.title.filter(\.isLetter).count >= 2 })
         XCTAssertTrue(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Premium for 3 months", range: NSRange(location: 0, length: 20)) != nil)

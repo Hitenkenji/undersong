@@ -34,8 +34,10 @@ public enum MediaTitleParser {
         text = text.replacingOccurrences(of: #"#\S+"#, with: " ", options: .regularExpression)
         let film = LRCLIBClient.filmName(text)
         text = text.replacingOccurrences(of: #"\[[^\]]*\]|\{[^}]*\}"#, with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|slowed|reverb|sped|lo-?fi|nightcore)[^()]*)\)"#,
+        text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|slowed|reverb|sped|lo-?fi|nightcore|vocals?|voice|without music|no music|acapp?ella|a cappella|instrumental|karaoke|unplugged|acoustic)[^()]*)\)"#,
                                          with: " ", options: [.regularExpression, .caseInsensitive])
+        // "Teri Meri Prem Kahani (Vocals Only )...": the screen's cut-off dots.
+        text = text.replacingOccurrences(of: #"\s*(\.{2,}|…)\s*$"#, with: "", options: .regularExpression)
         // A title cut short on screen: "Peli Waar ft. Imran Khan (Slowed & Rev(e" ends in a bracket never closed.
         if let open = text.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { text.removeSubrange(open) }
         // "Peli Waar ft. Imran Khan": the featured singer isn't part of the song's name.
