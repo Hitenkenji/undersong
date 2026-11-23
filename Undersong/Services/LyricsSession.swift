@@ -322,8 +322,25 @@ final class LyricsSession {
     /// Script the lyrics are shown in (the user can show Hindi in Urdu letters, and so on).
     var script: Script { displayScript.script ?? originalScript }
     var displayScript: DisplayScript {
-        let choice = settings.displayScript(for: lyrics?.language)
-        return DisplayScript.options(for: originalScript, language: lyrics?.language).contains(choice) ? choice : .original
+        let language = lyrics?.language
+        let options = DisplayScript.options(for: originalScript, language: language)
+        if settings.hasChosenDisplayScript(for: language) {
+            let choice = settings.displayScript(for: language)
+            return options.contains(choice) ? choice : .original
+        }
+        // Nothing picked for this language yet. Hindi, Urdu and Punjabi share their words and
+        // community lyrics are often in another one's letters (Pehli Waar in Devanagari):
+        // use the script picked for a sibling language, else the listener's first language's.
+        guard originalScript != .latin, language?.isHindustani ?? true else { return .original }
+        for sibling in SongLanguage.allCases where sibling.isHindustani && sibling != language
+            && settings.hasChosenDisplayScript(for: sibling) {
+            let choice = settings.displayScript(for: sibling)
+            if choice != .original, options.contains(choice) { return choice }
+        }
+        let first = settings.listeningLanguages.first
+        if first == .urdu, originalScript != .nastaliq, options.contains(.urdu) { return .urdu }
+        if first == .hindi, originalScript != .devanagari, options.contains(.devanagari) { return .devanagari }
+        return .original
     }
     var scriptOptions: [DisplayScript] {
         lyrics?.lines.isEmpty == false ? DisplayScript.options(for: originalScript, language: lyrics?.language) : []

@@ -88,7 +88,17 @@ final class TranslationCoordinator {
         return lines
     }
 
-    private func translateWithAppleTranslation(_ request: TranslationRequest) async throws -> [TranslatedLine] {
+    private func translateWithAppleTranslation(_ original: TranslationRequest) async throws -> [TranslatedLine] {
+        var request = original
+        // Apple's translator knows Hindi in Devanagari, not Urdu, Punjabi or romanised Hindi.
+        // They're one spoken language: rewrite the lines in Devanagari and translate them as
+        // Hindi. Needed whenever the online service fails too (its daily quota, no network),
+        // not only when it isn't set up.
+        let script = Script.detect(in: request.lines.prefix(12).joined(separator: " "))
+        if let lang = request.source, lang.isHindustani, lang != .hindi || script != .devanagari {
+            request.lines = ScriptConverter.devanagariForTranslation(request.lines, from: script)
+            request.source = .hindi
+        }
         let route = await route(from: request.source, to: request.target)
         print("[Undersong] translation route \(request.source?.rawValue ?? "?") → \(request.target.rawValue): \(route)")
         if route == .onDevice {

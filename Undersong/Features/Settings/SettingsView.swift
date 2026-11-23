@@ -48,6 +48,14 @@ struct SettingsView: View {
                     Picker("Look", selection: $settings.cardStyle) {
                         ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Color")
+                            Spacer()
+                            Text(settings.pipColor.title).foregroundStyle(.secondary)
+                        }
+                        PiPColorPicker(selection: $settings.pipColor)
+                    }
                     VStack(alignment: .leading) {
                         Text("Background")
                         Slider(value: $settings.pipBackground, in: 0...1) {
@@ -162,5 +170,39 @@ private struct LanguageListEditor: View {
         }
         .toolbar { EditButton() }
         .navigationTitle("Music I listen to")
+    }
+}
+
+/// Swatches for the floating window's background colour.
+struct PiPColorPicker: View {
+    @Binding var selection: PiPColor
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(PiPColor.allCases) { color in
+                    Button {
+                        selection = color
+                    } label: {
+                        Circle()
+                            .fill(color.fill)
+                            .frame(width: 32, height: 32)
+                            .overlay(Circle().strokeBorder(.white.opacity(color.isLight ? 0 : 0.15), lineWidth: 1))
+                            .overlay(Circle().strokeBorder(Color.gray.opacity(color.isLight ? 0.4 : 0), lineWidth: 1))
+                            .overlay {
+                                if color == .look {
+                                    Image(systemName: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.white)
+                                }
+                            }
+                            .padding(3)
+                            .overlay(Circle().strokeBorder(selection == color ? Theme.accent : .clear, lineWidth: 2.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(color.title)
+                    .accessibilityAddTraits(selection == color ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 }

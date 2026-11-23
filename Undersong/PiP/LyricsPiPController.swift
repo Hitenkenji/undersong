@@ -76,6 +76,7 @@ final class LyricsPiPController: NSObject {
         parts.append(current?.text ?? "")
         parts.append(current?.translation ?? "")
         parts.append(settings.cardStyle.rawValue)
+        parts.append(settings.pipColor.rawValue)
         parts.append("\(session.phase)")
         parts.append(settings.pipLayout.rawValue)
         parts.append("\(settings.pipBackground)")

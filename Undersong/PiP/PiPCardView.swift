@@ -199,9 +199,10 @@ struct PiPCardView: View {
 
     /// With the background turned right down the card is plain black (Picture in Picture
     /// can't be see-through), so light styles switch to light text to stay readable.
-    private var isDarkBackground: Bool { settings.cardStyle != .light || settings.pipBackground < 0.5 }
-    private var textColor: Color { isDarkBackground ? .white : settings.cardStyle.textColor }
-    private var secondary: Color { isDarkBackground ? .white.opacity(0.65) : settings.cardStyle.secondaryColor }
+    private var isLightColor: Bool { settings.pipColor == .look ? settings.cardStyle == .light : settings.pipColor.isLight }
+    private var isDarkBackground: Bool { !isLightColor || settings.pipBackground < 0.5 }
+    private var textColor: Color { isDarkBackground ? .white : Theme.paperInk }
+    private var secondary: Color { isDarkBackground ? .white.opacity(0.65) : Theme.paperInk.opacity(0.6) }
 
     private var background: some View {
         ZStack {
@@ -211,6 +212,14 @@ struct PiPCardView: View {
     }
 
     @ViewBuilder private var styleBackground: some View {
+        if settings.pipColor != .look {
+            settings.pipColor.fill
+        } else {
+            lookBackground
+        }
+    }
+
+    @ViewBuilder private var lookBackground: some View {
         switch settings.cardStyle {
         case .glass:
             LinearGradient(colors: [Theme.indigo, Theme.dusk, Theme.rose.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)

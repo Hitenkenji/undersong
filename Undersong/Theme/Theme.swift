@@ -46,6 +46,57 @@ enum CardStyle: String, CaseIterable, Identifiable, Codable {
     var secondaryColor: Color { self == .light ? Theme.paperInk.opacity(0.6) : Theme.softInk }
 }
 
+/// Background colours for the floating window. `look` keeps the card look's own colours.
+enum PiPColor: String, CaseIterable, Identifiable, Codable {
+    case look, black, charcoal, navy, royal, teal, emerald, purple, plum, wine, rose, sunset, ocean, aurora, cream, white
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .look: "Match the look"
+        case .black: "Black"
+        case .charcoal: "Charcoal"
+        case .navy: "Navy"
+        case .royal: "Royal blue"
+        case .teal: "Teal"
+        case .emerald: "Emerald"
+        case .purple: "Purple"
+        case .plum: "Plum"
+        case .wine: "Wine"
+        case .rose: "Rose"
+        case .sunset: "Sunset"
+        case .ocean: "Ocean"
+        case .aurora: "Aurora"
+        case .cream: "Cream"
+        case .white: "White"
+        }
+    }
+    /// Light colours need dark text.
+    var isLight: Bool { self == .cream || self == .white }
+    var colors: [Color] {
+        switch self {
+        case .look: [Theme.indigo, Theme.dusk, Theme.rose.opacity(0.55)]
+        case .black: [.black]
+        case .charcoal: [Color(red: 0.17, green: 0.18, blue: 0.20)]
+        case .navy: [Color(red: 0.06, green: 0.11, blue: 0.27)]
+        case .royal: [Color(red: 0.13, green: 0.27, blue: 0.70)]
+        case .teal: [Color(red: 0.03, green: 0.38, blue: 0.40)]
+        case .emerald: [Color(red: 0.03, green: 0.42, blue: 0.27)]
+        case .purple: [Color(red: 0.33, green: 0.16, blue: 0.62)]
+        case .plum: [Color(red: 0.36, green: 0.11, blue: 0.33)]
+        case .wine: [Color(red: 0.42, green: 0.07, blue: 0.15)]
+        case .rose: [Color(red: 0.78, green: 0.25, blue: 0.43)]
+        case .sunset: [Color(red: 0.98, green: 0.45, blue: 0.22), Color(red: 0.84, green: 0.18, blue: 0.47)]
+        case .ocean: [Color(red: 0.05, green: 0.25, blue: 0.62), Color(red: 0.02, green: 0.60, blue: 0.62)]
+        case .aurora: [Color(red: 0.07, green: 0.55, blue: 0.45), Color(red: 0.36, green: 0.18, blue: 0.66)]
+        case .cream: [Theme.cream]
+        case .white: [.white]
+        }
+    }
+    var fill: LinearGradient {
+        LinearGradient(colors: colors.count == 1 ? colors + colors : colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
 struct GlowBackground: View {
     var body: some View {
         ZStack {

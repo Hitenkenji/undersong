@@ -30,6 +30,8 @@ final class UserSettings {
     /// 0 = plain black behind the words (least in the way), 1 = the full card look.
     var pipBackground: Double { didSet { store.set(pipBackground, forKey: "pipBackground") } }
     var pipTextScale: Double { didSet { store.set(pipTextScale, forKey: "pipTextScale") } }
+    /// The floating window's background colour (`look` follows the card look).
+    var pipColor: PiPColor { didSet { store.set(pipColor.rawValue, forKey: "pipColor") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -42,6 +44,11 @@ final class UserSettings {
     var syncNudges: [String: Double] { didSet { store.set(syncNudges, forKey: "syncNudges") } }
     func syncNudge(for songKey: String) -> Double { syncNudges[songKey] ?? 0 }
     func setSyncNudge(_ value: Double, for songKey: String) { syncNudges[songKey] = value == 0 ? nil : value }
+
+    /// Whether the listener picked a script for this language's songs.
+    func hasChosenDisplayScript(for language: SongLanguage?) -> Bool {
+        language.map { displayScripts[$0.rawValue] != nil } ?? false
+    }
 
     func setDisplayScript(_ script: DisplayScript, for language: SongLanguage?) {
         guard let language else { return }
@@ -68,6 +75,7 @@ final class UserSettings {
         pipLayout = d.string(forKey: "pipLayout").flatMap(PiPLayout.init(rawValue:)) ?? .card
         pipBackground = d.object(forKey: "pipBackground") as? Double ?? 1
         pipTextScale = d.object(forKey: "pipTextScale") as? Double ?? 1
+        pipColor = d.string(forKey: "pipColor").flatMap(PiPColor.init(rawValue:)) ?? .look
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
