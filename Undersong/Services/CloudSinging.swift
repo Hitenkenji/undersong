@@ -14,6 +14,9 @@ final class CloudSinging: @unchecked Sendable {
     /// Set by the session: true while a song needs naming and the listener allowed it.
     var isWanted = false
     var language: String?
+    /// The current song's words (when it's known but not yet placed, or a remix): Whisper
+    /// hears faint singing through a heavy beat far better when it knows the vocabulary.
+    var prompt: String?
     /// How long the sound took to reach us (mic or the phone's own sound), set by the session.
     var latency: TimeInterval = 0
 
@@ -71,7 +74,11 @@ final class CloudSinging: @unchecked Sendable {
             lock.withLock { inFlight = false }
             return
         }
-        if let language { components.queryItems = [URLQueryItem(name: "language", value: language)] }
+        var query: [URLQueryItem] = []
+        if let language { query.append(URLQueryItem(name: "language", value: language)) }
+        let prompt = self.prompt
+        if let prompt, !prompt.isEmpty { query.append(URLQueryItem(name: "prompt", value: prompt)) }
+        if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { return }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
@@ -97,8 +104,9 @@ final class CloudSinging: @unchecked Sendable {
             self?.lock.withLock { self?.failures = 0 }
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["language"] as? String ?? "?")): \(text.prefix(80))")
-            // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"): not singing.
-            if Self.isMadeUp(text) {
+            // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
+            // list it was given read back in its own order: not singing.
+            if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) {
                 print("[Undersong] singing online: ignored a made-up phrase")
                 return
             }
@@ -111,6 +119,17 @@ final class CloudSinging: @unchecked Sendable {
                                 "thank you for watching", "thanks for watching", "please subscribe", "subscribe to",
                                 "subtitles by", "amara.org", "字幕", "спасибо за просмотр", "продолжение следует",
                                 "देखने के लिए धन्यवाद", "सब्सक्राइब"]
+
+    /// Whisper sometimes writes out its prompt when it hears no voice. The prompt is the
+    /// song's words in alphabetical order, so a run of them in that order is the prompt.
+    static func repeatsPrompt(_ text: String, prompt: String?) -> Bool {
+        guard let prompt, !prompt.isEmpty else { return false }
+        let order = Dictionary(TextNormalizer.tokens(prompt).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let positions = TextNormalizer.tokens(text).compactMap { order[$0] }
+        guard positions.count >= 5 else { return false }
+        let rising = zip(positions, positions.dropFirst()).filter { $0 < $1 }.count
+        return Double(rising) >= Double(positions.count - 1) * 0.8
+    }
 
     static func isMadeUp(_ text: String) -> Bool {
         let t = text.lowercased()

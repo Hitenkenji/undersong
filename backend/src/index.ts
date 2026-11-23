@@ -469,8 +469,13 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   try {
-    const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe" };
+    // vad_filter drops the stretches with no voice (beats, echo), where Whisper makes things up.
+    const input: Record<string, unknown> = { audio: btoa(binary), task: "transcribe", vad_filter: true };
     if (/^[a-z]{2}$/.test(language)) input.language = language;
+    // The words the song is expected to have (when the app already knows it): through a remix's
+    // beat, Whisper hears faint singing far better when it knows the vocabulary.
+    const prompt = (url.searchParams.get("prompt") || "").slice(0, 400).trim();
+    if (prompt) input.initial_prompt = prompt;
     const out = (await env.AI.run(WHISPER_MODEL as any, input as any)) as any;
     // When each word (or at least each phrase) was sung, in seconds into the clip: the app
     // lines the lyrics up with these, so they matter for sync.

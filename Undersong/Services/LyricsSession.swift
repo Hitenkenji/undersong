@@ -1957,6 +1957,35 @@ final class LyricsSession {
             language = sung
         }
         singing.language = language.map { $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
+        // A known song that still needs placing, or a remix: give Whisper the song's words.
+        let promptKey = remixReturnKey ?? (phase == .following && (songUnplaced || isRemixVideo) ? song?.stableKey : nil)
+        if let key = promptKey, let words = promptLyrics(key) {
+            singing.prompt = words
+        } else {
+            singing.prompt = nil
+        }
+    }
+
+    private var promptCache: (key: String, words: String)?
+
+    /// The song's distinct words, most used first, in alphabetical order (so Whisper can't
+    /// read them back as a line), up to about 380 characters.
+    private func promptLyrics(_ key: String) -> String? {
+        if let cached = promptCache, cached.key == key { return cached.words }
+        guard let lyrics = songLyrics[key] ?? (song?.stableKey == key ? lyrics : nil), lyrics.source != .audio else { return nil }
+        var counts: [String: Int] = [:]
+        for line in lyrics.lines { for word in TextNormalizer.tokens(line.text) where word.count >= 2 { counts[word, default: 0] += 1 } }
+        var picked: [String] = []
+        var length = 0
+        for (word, _) in counts.sorted(by: { $0.value > $1.value || $0.value == $1.value && $0.key < $1.key }) {
+            if length + word.count + 1 > 380 { break }
+            picked.append(word)
+            length += word.count + 1
+        }
+        guard picked.count >= 5 else { return nil }
+        let words = picked.sorted().joined(separator: " ")
+        promptCache = (key, words)
+        return words
     }
 
     /// Whisper's recent clips (text, start), for guessing titles from the words.
