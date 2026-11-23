@@ -48,7 +48,10 @@ enum CardStyle: String, CaseIterable, Identifiable, Codable {
 
 /// Background colours for the floating window. `look` keeps the card look's own colours.
 enum PiPColor: String, CaseIterable, Identifiable, Codable {
-    case look, black, charcoal, navy, royal, teal, emerald, purple, plum, wine, rose, sunset, ocean, aurora, cream, white
+    case look, black, charcoal, navy, royal, teal, emerald, purple, plum, wine, rose
+    // Pinks
+    case babyPink, blush, millennialPink, dustyRose, roseGold, hotPink, fuchsia, pinkDream, cottonCandy
+    case sunset, ocean, aurora, cream, white
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -63,6 +66,15 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
         case .plum: "Plum"
         case .wine: "Wine"
         case .rose: "Rose"
+        case .babyPink: "Baby pink"
+        case .blush: "Blush"
+        case .millennialPink: "Millennial pink"
+        case .dustyRose: "Dusty rose"
+        case .roseGold: "Rose gold"
+        case .hotPink: "Hot pink"
+        case .fuchsia: "Fuchsia"
+        case .pinkDream: "Pink dream"
+        case .cottonCandy: "Cotton candy"
         case .sunset: "Sunset"
         case .ocean: "Ocean"
         case .aurora: "Aurora"
@@ -71,7 +83,7 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
         }
     }
     /// Light colours need dark text.
-    var isLight: Bool { self == .cream || self == .white }
+    var isLight: Bool { [.cream, .white, .babyPink, .blush, .millennialPink, .cottonCandy].contains(self) }
     var colors: [Color] {
         switch self {
         case .look: [Theme.indigo, Theme.dusk, Theme.rose.opacity(0.55)]
@@ -85,6 +97,15 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
         case .plum: [Color(red: 0.36, green: 0.11, blue: 0.33)]
         case .wine: [Color(red: 0.42, green: 0.07, blue: 0.15)]
         case .rose: [Color(red: 0.78, green: 0.25, blue: 0.43)]
+        case .babyPink: [Color(red: 0.98, green: 0.80, blue: 0.86)]
+        case .blush: [Color(red: 0.96, green: 0.74, blue: 0.76)]
+        case .millennialPink: [Color(red: 0.95, green: 0.78, blue: 0.75)]
+        case .dustyRose: [Color(red: 0.71, green: 0.47, blue: 0.53)]
+        case .roseGold: [Color(red: 0.72, green: 0.48, blue: 0.45), Color(red: 0.86, green: 0.65, blue: 0.58)]
+        case .hotPink: [Color(red: 0.96, green: 0.25, blue: 0.58)]
+        case .fuchsia: [Color(red: 0.79, green: 0.10, blue: 0.56)]
+        case .pinkDream: [Color(red: 0.98, green: 0.45, blue: 0.68), Color(red: 0.62, green: 0.30, blue: 0.86)]
+        case .cottonCandy: [Color(red: 1.00, green: 0.78, blue: 0.88), Color(red: 0.76, green: 0.84, blue: 1.00)]
         case .sunset: [Color(red: 0.98, green: 0.45, blue: 0.22), Color(red: 0.84, green: 0.18, blue: 0.47)]
         case .ocean: [Color(red: 0.05, green: 0.25, blue: 0.62), Color(red: 0.02, green: 0.60, blue: 0.62)]
         case .aurora: [Color(red: 0.07, green: 0.55, blue: 0.45), Color(red: 0.36, green: 0.18, blue: 0.66)]
