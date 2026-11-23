@@ -89,11 +89,25 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(r.captions, [])
     }
 
+    func testRemixTitlesAreTitles() {
+        var reader = ScreenTextInterpreter()
+        let screen: [Item] = [
+            Item(text: "Nuh Beats - \"Haare Haare\" (Remix)", x: 0.04, y: 0.36, w: 0.8, h: 0.028),
+            Item(text: "1.2M views 2y ago", x: 0.04, y: 0.40, w: 0.4, h: 0.016),
+            Item(text: "Nuh Beats", x: 0.16, y: 0.45, w: 0.2, h: 0.018),
+            Item(text: "Subscribe", x: 0.7, y: 0.45, w: 0.2, h: 0.018),
+        ]
+        _ = reader.read(screen)
+        XCTAssertEqual(reader.read(screen).title, "Nuh Beats - \"Haare Haare\" (Remix)")
+    }
+
     func testUnreadableCaptionsAreDropped() {
-        for junk in ["TaeR a", "ar yEh Faey Si", "SH ài fan SRề", "a чо taer nui", "aRa аRt"] {
+        for junk in ["TaeR a", "ar yEh Faey Si", "SH ài fan SRề", "a чо taer nui", "aRa аRt", "Heai ași à kinlal", "4 ac",
+                     "151 ề", "G Ki) Ha Â À", "-XF 44341", "ER ER ER", "AR ER ER", "SINR AHE À JEÌ YŘ", "Kia] [ ai] faci", "ar pina]"] {
             XCTAssertTrue(ScreenTextInterpreter.looksGarbled(junk), junk)
         }
-        for line in ["Tere bina zindagi se koi", "Kal ho na ho", "O re piya", "Te quiero mi amor", "In the moonlit night I thought of you"] {
+        for line in ["Tere bina zindagi se koi", "Kal ho na ho", "O re piya", "Tu hi re", "Te quiero mi amor", "Je t'aime à la folie",
+                     "Coração não é tão simples", "Gönlüm şarkı söylüyor", "(Music)", "HAARE HAARE", "In the moonlit night I thought of you"] {
             XCTAssertFalse(ScreenTextInterpreter.looksGarbled(line), line)
         }
     }

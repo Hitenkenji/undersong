@@ -1423,6 +1423,10 @@ final class LyricsSession {
     }
     private var lastScreenTitle: String?
     private var screenLanguages: [String] = []
+    #if DEBUG
+    private var lastTitleSeenAt: TimeInterval = 0
+    private var lastTitleDump: TimeInterval = 0
+    #endif
     /// The playing video's full title from YouTube, for the screen title it belongs to
     /// (screen titles are often cut short: "Baadshah O Baadshah (Farooq Got Audic…").
     private var videoTitle: (title: String, screenTitle: String)?
@@ -1512,6 +1516,16 @@ final class LyricsSession {
         }
 
         if let title = reading.title { print("[Undersong] screen title: \(title)") }
+        #if DEBUG
+        // No title for a while: show what was on screen where titles sit, to see why.
+        if reading.title != nil { lastTitleSeenAt = SessionClock.now }
+        else if SessionClock.now - lastTitleSeenAt > 12, SessionClock.now - lastTitleDump > 20 {
+            lastTitleDump = SessionClock.now
+            let rows = items.filter { $0.y > 0.2 && $0.y < 0.65 }.sorted { $0.y < $1.y }.prefix(12)
+                .map { String(format: "%.3f/%.3f/%.2f ", $0.y, $0.h, $0.x) + "\"\($0.text.prefix(60))\"" }
+            print("[Undersong] no screen title for \(Int(SessionClock.now - lastTitleSeenAt)) s (landscape \(body["landscape"] as? Bool ?? false)); rows y/h/x: \(rows.joined(separator: " · "))")
+        }
+        #endif
         if let title = reading.title {
             // A new title on screen means a new video: expect a new song right away.
             let previous = lastScreenTitle

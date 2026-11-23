@@ -59,6 +59,12 @@ public struct ScreenTextInterpreter: Sendable {
         pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored|most replayed|replayed|price drop|in this video|hearing devices|history)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
         options: [.caseInsensitive])
 
+    /// Text that can't be a video's title. Narrower than `uiWords`: titles often say
+    /// "Remix", "Mix", "Live", "Clip" or "You", which are also YouTube's buttons and chips.
+    static let notTitleWords = try! NSRegularExpression(
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|comments?|shorts|live chat|up next|autoplay|sponsored|most replayed|price drop|in this video|hearing devices)\b|^\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
+        options: [.caseInsensitive])
+
     static let adMarkers = try! NSRegularExpression(
         pattern: #"^(ad|ads|sponsored|skip|skip ad|skip ads|visit advertiser|visit site|ad\s*\d+\s*of\s*\d+)$|^(ad|sponsored)\s*[·•:|]|^ad\s+\d{1,2}:\d{2}$|^skip\s*(ad|ads)?\s*[›>▶]"#,
         options: [.caseInsensitive])
@@ -127,7 +133,11 @@ public struct ScreenTextInterpreter: Sendable {
         // Title: the largest multi-word text in the middle band (below the player in
         // portrait), merged with the line under it when the title wraps.
         var title: String?
-        let titleLike: (Item) -> Bool = { $0.text.split(separator: " ").count >= 2 && $0.text.count <= 150 && !Self.isUI($0.text) }
+        let titleLike: (Item) -> Bool = { item in
+            item.text.split(separator: " ").count >= 2 && item.text.count <= 150
+                && Self.notTitleWords.firstMatch(in: item.text, range: NSRange(item.text.startIndex..., in: item.text)) == nil
+                && !Self.looksGarbled(item.text)
+        }
         let band: [Item]
         let anchor = landscape ? nil : usable.filter({ $0.y > 0.28 && $0.y < 0.55 && Self.isVideoInfoLine($0.text) }).min(by: { $0.y < $1.y })
         let commentsHeader = landscape ? nil : usable.filter({ $0.y > 0.26 && $0.y < 0.5 && Self.isCommentsHeader($0.text) }).min(by: { $0.y < $1.y })
@@ -198,6 +208,18 @@ public struct ScreenTextInterpreter: Sendable {
         guard letters > 0 else { return false }
         // Latin and Cyrillic letters mixed in one line.
         if latin > 0, cyrillic > 0 { return true }
+        // Accented letters no song language here uses ("ș", "Ř", "Ì", "ề").
+        if text.contains(where: { $0.isLetter && !$0.isASCII && $0.unicodeScalars.first.map({ (0x00C0...0x024F).contains($0.value) || (0x1E00...0x1EFF).contains($0.value) }) == true
+                                   && !Self.usedAccents.contains(String($0).lowercased()) }) { return true }
+        // Brackets left open or closed alone: "Kia] [ ai] faci", "G Ki) Ha".
+        let opens = text.filter { "([{".contains($0) }.count, closes = text.filter { ")]}".contains($0) }.count
+        if opens != closes { return true }
+        // Letters and numbers jumbled: "XF 4434", "4 ac", "151 ề". Lyrics rarely have digits.
+        let digits = text.filter(\.isNumber).count
+        if digits > 0, letters > 0, digits * 2 >= letters || text.split(separator: " ").contains(where: { $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }) { return true }
+        // The same tiny fragment over and over: "ER ER ER", "AR ER ER".
+        let tokens = text.split(whereSeparator: { !$0.isLetter })
+        if tokens.count >= 3, tokens.allSatisfy({ $0.count <= 2 }), Set(tokens.map { $0.lowercased() }).count <= 2 { return true }
         // Vietnamese-style stacked accents ("ề", "đ") in a line that isn't mostly accented
         // (romanised Hindi and Urdu captions are plain ASCII, or a few macrons).
         if text.unicodeScalars.contains(where: { (0x1EA0...0x1EF9).contains($0.value) || $0.value == 0x0111 }), accented * 3 < latin { return true }
@@ -210,6 +232,10 @@ public struct ScreenTextInterpreter: Sendable {
         // Short words are normal in Hindi and Urdu ("Kal ho na ho"), so they don't count.
         return oddCaps >= 1 && oddCaps * 4 >= words.count
     }
+
+    /// Accented letters the song languages use when written in Latin letters: Spanish,
+    /// French, Portuguese, Turkish, and learner spellings of Hindi and Urdu.
+    static let usedAccents: Set<String> = Set("áéíóúñüàâçèêëîïôûùÿœãõğışöāīūṅṇṭḍṛṣśḥṃ".map(String.init))
 
     /// True for English sentences (YouTube's auto-translated captions), false for
     /// romanised Hindi/Urdu, which share the alphabet but not these words.
