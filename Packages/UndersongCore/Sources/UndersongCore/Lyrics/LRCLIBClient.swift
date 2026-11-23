@@ -63,13 +63,37 @@ public struct LRCLIBClient: Sendable {
                   let lyrics = try? Self.lyrics(from: best) else { continue }
             return lyrics
         }
+        // LRCLIB's search needs every word to match, so one odd spelling ("Dilka" for
+        // "Dil Ka", a recognition typo like "Haj") finds nothing. Search on part of the
+        // title instead, and accept only a record whose whole title is spelt nearly the same.
+        for query in Self.partialQueries(title: title, artist: artist) {
+            guard let results = try? await search([.init(name: "q", value: query)]),
+                  let best = Self.bestMatch(results, for: song, strict: true),
+                  let lyrics = try? Self.lyrics(from: best) else { continue }
+            return lyrics
+        }
         throw Failure.notFound
+    }
+
+    /// Searches on part of a title: its first three and two words, and its last three,
+    /// with the artist when known. Titles of two words or fewer have nothing to drop.
+    public static func partialQueries(title: String, artist: String) -> [String] {
+        let words = title.split(whereSeparator: { $0 == " " }).map(String.init).filter { !$0.isEmpty }
+        guard words.count >= 3 else { return [] }
+        var parts = [words.prefix(3).joined(separator: " "), words.prefix(2).joined(separator: " ")]
+        if words.count >= 4 { parts.append(words.suffix(3).joined(separator: " ")) }
+        var out: [String] = []
+        for part in parts {
+            if !artist.isEmpty { out.append("\(part) \(artist)") }
+            out.append(part)
+        }
+        return out
     }
 
     /// "Teri Meri (From "Bodyguard")" → "Teri Meri"; also drops "feat." and " - From …" parts.
     public static func cleanTitle(_ title: String) -> String {
         var t = title
-        for pattern in [#"\s*[\(\[][^\)\]]*(from|feat|ft\.|version|remaster|lofi|slowed|reverb|official|vocals?|voice|acapella|a cappella|without music|no music|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d)[^\)\]]*[\)\]]"#,
+        for pattern in [#"\s*[\(\[][^\)\]]*(from|feat|ft\.|version|remaster|lofi|slowed|reverb|official|vocals?|voice|acapella|a cappella|without music|no music|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|full song|full video|lyric|audio|video song|\bhd\b|4k)[^\)\]]*[\)\]]"#,
                         #"\s+-\s+(from|feat|ft\.).*$"#] {
             t = t.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
@@ -163,7 +187,9 @@ public struct LRCLIBClient: Sendable {
     }
 
     /// Prefers synced lyrics, matching artist, and the closest duration (within 10 s).
-    static func bestMatch(_ records: [Record], for song: SongIdentity) -> Record? {
+    /// `strict`: for searches on part of the title, the whole title must be spelt nearly
+    /// the same (spaces aside), not merely contain or be contained in the one asked for.
+    static func bestMatch(_ records: [Record], for song: SongIdentity, strict: Bool = false) -> Record? {
         let artist = TextNormalizer.normalize(song.artist)
         let wanted = TextNormalizer.normalize(cleanTitle(song.title)).replacingOccurrences(of: " ", with: "")
         /// How much the record's title looks like the one we asked for (spaces and
@@ -172,6 +198,10 @@ public struct LRCLIBClient: Sendable {
             guard !wanted.isEmpty else { return 1 }
             let got = TextNormalizer.normalize(cleanTitle(r.trackName ?? "")).replacingOccurrences(of: " ", with: "")
             guard !got.isEmpty else { return 0 }
+            if strict {
+                let t = TextNormalizer.similarity(got, wanted)
+                return t >= 0.8 ? t : 0
+            }
             if got.contains(wanted) || wanted.contains(got) && got.count >= 4 { return 1 }
             return TextNormalizer.similarity(got, wanted)
         }
