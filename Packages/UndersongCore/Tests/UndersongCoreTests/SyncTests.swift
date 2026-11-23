@@ -30,6 +30,14 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(p?.upcomingLineIndex, 3)
     }
 
+    func testHeldLinesAreNotBreaks() {
+        // Slow singing: short lines held for 8 s each, one after another. No "music playing" between them.
+        let slow = LRCParser.parse("[00:10.00]tere bina\n[00:18.00]jiya jaye na\n[00:26.00]tere bina\n[00:34.00]jiya jaye na")
+        for t in stride(from: 10.5, to: 34, by: 1.0) {
+            XCTAssertEqual(LyricsTracker.position(in: slow, at: t)?.isBreak, false, "at \(t) s")
+        }
+    }
+
     func testOutroIsABreak() {
         XCTAssertEqual(LyricsTracker.position(in: song, at: 60)?.isBreak, true)
     }

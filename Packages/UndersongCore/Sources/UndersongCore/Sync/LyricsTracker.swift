@@ -316,11 +316,15 @@ public struct LyricsTracker: Sendable {
         let sung = singingDuration(of: line)
         let next = upcoming(after: t)
 
-        // An empty LRC line marks a break; so does a long gap after the line is sung.
+        // An empty LRC line marks a break; so does a long gap after the line is sung. Singers
+        // hold notes and lines run into each other far longer than the words take to say, so
+        // only a clearly instrumental stretch counts: the line's slot is long, its words are
+        // well past, and the next line is a while off. Otherwise the line stays up until the next.
         let isEmpty = line.text.trimmingCharacters(in: .whitespaces).isEmpty
-        let pastSinging = t > start + sung
+        let slot = (nextStart ?? .infinity) - start
+        let pastSinging = t > start + sung + 4
         let gapAhead = next.map { $0.1 } ?? .infinity
-        if (isEmpty && gapAhead > 1) || (pastSinging && gapAhead > 2.5) {
+        if (isEmpty && gapAhead > 1) || (pastSinging && gapAhead > 4 && slot >= max(12, sung + 8)) {
             return Position(lineIndex: idx, lineProgress: 1, wordIndex: line.words.count,
                             isBreak: true, upcomingLineIndex: next?.0, upcomingIn: next?.1)
         }
