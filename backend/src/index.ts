@@ -504,7 +504,7 @@ const MAX_CAPTION_IMAGE_BYTES = 400_000;
  * video's captions are on screen and the phone couldn't read them, and it isn't kept.
  */
 async function readCaptionImage(request: Request, url: URL, env: Env): Promise<Response> {
-  if (!env.GOOGLE_VISION_KEY) return json({ error: "Caption reading isn't configured" }, 503);
+  if (!env.GOOGLE_VISION_KEY && !env.AI) return json({ error: "Caption reading isn't configured" }, 503);
   const bytes = new Uint8Array(await request.arrayBuffer());
   if (bytes.length < 500) return json({ error: "Image too small" }, 400);
   if (bytes.length > MAX_CAPTION_IMAGE_BYTES) return json({ error: "Image too large" }, 413);
@@ -516,13 +516,16 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
   const hints = (url.searchParams.get("hints") || "hi,ur,pa,en").split(",").map((h) => h.trim()).filter((h) => /^[a-z]{2}$/.test(h)).slice(0, 5);
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const image = btoa(binary);
+  // ?engine=ai skips Google (for testing the fallback).
+  if (!env.GOOGLE_VISION_KEY || url.searchParams.get("engine") === "ai") return readCaptionWithWorkersAI(image, hints, env, used + 1, null);
   // A pasted key can carry a stray space or newline; Google then refuses it.
   const key = env.GOOGLE_VISION_KEY.trim();
   const r = await fetch("https://vision.googleapis.com/v1/images:annotate?key=" + encodeURIComponent(key), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      requests: [{ image: { content: btoa(binary) }, features: [{ type: "TEXT_DETECTION" }], imageContext: { languageHints: hints } }],
+      requests: [{ image: { content: image }, features: [{ type: "TEXT_DETECTION" }], imageContext: { languageHints: hints } }],
     }),
   });
   if (env.TRANSLATIONS) await env.TRANSLATIONS.put(countKey, String(used + 1), { expirationTtl: 60 * 60 * 48 });
@@ -539,12 +542,60 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
     console.log(`ocr: Cloud Vision ${r.status}: ${reason} ${JSON.stringify(details)}`);
     // The key's shape only (never the key): Google keys are 39 characters starting "AIza".
     const keyShape = { length: key.length, google: /^AIza[0-9A-Za-z_-]{35}$/.test(key), trimmed: key !== env.GOOGLE_VISION_KEY };
-    return json({ error: `Cloud Vision ${r.status}`, status: mask(err?.status), reason, details, keyShape }, r.status === 429 ? 429 : 502);
+    const google = { error: `Cloud Vision ${r.status}`, status: mask(err?.status), reason, details, keyShape };
+    // Google refused: read it with Workers AI's vision model instead, so captions still work.
+    if (env.AI) return readCaptionWithWorkersAI(image, hints, env, used + 1, google);
+    return json(google, r.status === 429 ? 429 : 502);
   }
   const data = (await r.json()) as any;
   const text = String(data?.responses?.[0]?.fullTextAnnotation?.text || "");
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length >= 2).slice(0, 6);
-  return json({ lines, used: used + 1 });
+  return json({ lines, used: used + 1, engine: "google" });
+}
+
+const CAPTION_VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+
+const SCRIPT_NAMES: Record<string, string> = {
+  hi: "Hindi (Devanagari)", ur: "Urdu (Perso-Arabic)", pa: "Punjabi (Gurmukhi)", bn: "Bengali", ta: "Tamil", te: "Telugu",
+  ru: "Russian (Cyrillic)", zh: "Chinese", ja: "Japanese", ar: "Arabic", ko: "Korean",
+};
+
+/**
+ * Reads the caption strip with Workers AI's vision model: the fallback when Google's text
+ * reader isn't available. It's told to copy only what's in the picture, never to complete
+ * or recall lyrics, and its lines are capped so a made-up verse can't come back.
+ */
+async function readCaptionWithWorkersAI(image: string, hints: string[], env: Env, used: number, google: unknown): Promise<Response> {
+  if (!env.AI) return json({ error: "Workers AI isn't bound", google }, 502);
+  if (!(await llmAllowed(env))) return json({ error: "Today's caption reading is used up", google }, 429);
+  const scripts = hints.map((h) => SCRIPT_NAMES[h]).filter(Boolean).join(", ");
+  const prompt =
+    "This picture is the caption strip of a music video. Copy the caption text exactly as written, " +
+    "in its original script" + (scripts ? ` (likely ${scripts}, or English)` : "") + ", one caption line per output line. " +
+    "Copy only characters you can see. Don't translate, transliterate, correct, complete or add anything. " +
+    "If there's no readable caption, reply with nothing at all.";
+  let result: any;
+  try {
+    result = await env.AI.run(CAPTION_VISION_MODEL as any, {
+      messages: [{ role: "user", content: [
+        { type: "text", text: prompt },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } },
+      ] }],
+      max_tokens: 160,
+      temperature: 0,
+    } as any);
+  } catch (e) {
+    console.log(`ocr: Workers AI failed: ${String(e).slice(0, 200)}`);
+    return json({ error: "Workers AI couldn't read it", google }, 502);
+  }
+  // An image is roughly 1,600 prompt tokens if the model doesn't report usage.
+  await recordNeurons(env, neuronsFor(CAPTION_VISION_MODEL, result, 6400 + prompt.length));
+  const text = typeof result?.response === "string" ? result.response : "";
+  const lines = text.split("\n")
+    .map((l: string) => l.replace(/^[-*•\d.)\s"“]+|["”]+$/g, "").trim())
+    .filter((l: string) => l.length >= 2 && l.length <= 90 && !/^(there is|there's|no (readable )?caption|the (caption|image|text))/i.test(l))
+    .slice(0, 3);
+  return json({ lines, used, engine: "workers-ai", ...(google ? { google } : {}) });
 }
 
 // MARK: - Naming a song from sung words
