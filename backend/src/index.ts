@@ -516,7 +516,9 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
   const hints = (url.searchParams.get("hints") || "hi,ur,pa,en").split(",").map((h) => h.trim()).filter((h) => /^[a-z]{2}$/.test(h)).slice(0, 5);
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  const r = await fetch("https://vision.googleapis.com/v1/images:annotate?key=" + encodeURIComponent(env.GOOGLE_VISION_KEY), {
+  // A pasted key can carry a stray space or newline; Google then refuses it.
+  const key = env.GOOGLE_VISION_KEY.trim();
+  const r = await fetch("https://vision.googleapis.com/v1/images:annotate?key=" + encodeURIComponent(key), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -535,7 +537,9 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
       .filter((d: any) => d?.reason || d?.metadata)
       .map((d: any) => ({ reason: mask(d.reason), service: mask(d.metadata?.service), project: mask(d.metadata?.consumer ?? d.metadata?.containerInfo) }));
     console.log(`ocr: Cloud Vision ${r.status}: ${reason} ${JSON.stringify(details)}`);
-    return json({ error: `Cloud Vision ${r.status}`, status: mask(err?.status), reason, details }, r.status === 429 ? 429 : 502);
+    // The key's shape only (never the key): Google keys are 39 characters starting "AIza".
+    const keyShape = { length: key.length, google: /^AIza[0-9A-Za-z_-]{35}$/.test(key), trimmed: key !== env.GOOGLE_VISION_KEY };
+    return json({ error: `Cloud Vision ${r.status}`, status: mask(err?.status), reason, details, keyShape }, r.status === 429 ? 429 : 502);
   }
   const data = (await r.json()) as any;
   const text = String(data?.responses?.[0]?.fullTextAnnotation?.text || "");
