@@ -56,7 +56,7 @@ public struct ScreenTextInterpreter: Sendable {
     public init() {}
 
     static let uiWords = try! NSRegularExpression(
-        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored|most replayed|replayed|price drop)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|likes?|comments?|share|download|clip|save|remix|shorts|thanks|join|live chat|up next|autoplay|playlist|mix|home|library|you|explore|search|skip|ad|sponsored|most replayed|replayed|price drop|in this video|hearing devices|history)\b|\d+(\.\d+)?\s?[KMB]\b|•|@\w+"#,
         options: [.caseInsensitive])
 
     static let adMarkers = try! NSRegularExpression(
@@ -162,7 +162,7 @@ public struct ScreenTextInterpreter: Sendable {
         let texts = usable.map(\.text)
         let fresh = texts.filter { text in
             !previousTexts.contains(text) && !olderTexts.contains(text) && !Self.isUI(text)
-                && text != title && text.split(separator: " ").count >= 2
+                && text != title && text.split(separator: " ").count >= 2 && !Self.looksGarbled(text)
         }
         olderTexts = previousTexts
         previousTexts = Set(texts)
@@ -178,6 +178,36 @@ public struct ScreenTextInterpreter: Sendable {
         "my", "love", "heart", "with", "for", "this", "that", "what", "when", "we", "not", "don't", "can", "without",
         "all", "so", "on", "there", "here", "be", "was", "have", "who", "how", "now", "never", "always",
     ]
+
+    /// Text the iPhone's reader couldn't really read: captions in a script it doesn't know
+    /// (Hindi in Devanagari) come out as "TaeR a", "AT Hye faa", "Ba бN đак а Ik à". Never
+    /// show or translate these.
+    public static func looksGarbled(_ text: String) -> Bool {
+        var latin = 0, cyrillic = 0, accented = 0, letters = 0
+        for scalar in text.unicodeScalars where scalar.properties.isAlphabetic {
+            letters += 1
+            switch scalar.value {
+            case 0x41...0x5A, 0x61...0x7A: latin += 1
+            case 0x00C0...0x024F, 0x1E00...0x1EFF: latin += 1; accented += 1
+            case 0x0400...0x04FF: cyrillic += 1
+            default: break
+            }
+        }
+        guard letters > 0 else { return false }
+        // Latin and Cyrillic letters mixed in one line.
+        if latin > 0, cyrillic > 0 { return true }
+        // Vietnamese-style stacked accents ("ề", "đ") in a line that isn't mostly accented
+        // (romanised Hindi and Urdu captions are plain ASCII, or a few macrons).
+        if text.unicodeScalars.contains(where: { (0x1EA0...0x1EF9).contains($0.value) || $0.value == 0x0111 }), accented * 3 < latin { return true }
+        // Capitals in the middle of words: "TaeR", "faeR", "yEh", "aRa", "auRa".
+        let words = text.split(whereSeparator: { !$0.isLetter }).filter { $0.count >= 2 }
+        guard words.count >= 1 else { return false }
+        let oddCaps = words.filter { word in
+            word.dropFirst().contains(where: \.isUppercase) && !word.allSatisfy(\.isUppercase)
+        }.count
+        // Short words are normal in Hindi and Urdu ("Kal ho na ho"), so they don't count.
+        return oddCaps >= 1 && oddCaps * 4 >= words.count
+    }
 
     /// True for English sentences (YouTube's auto-translated captions), false for
     /// romanised Hindi/Urdu, which share the alphabet but not these words.

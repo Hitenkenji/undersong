@@ -89,6 +89,15 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(r.captions, [])
     }
 
+    func testUnreadableCaptionsAreDropped() {
+        for junk in ["TaeR a", "ar yEh Faey Si", "SH ài fan SRề", "a чо taer nui", "aRa аRt"] {
+            XCTAssertTrue(ScreenTextInterpreter.looksGarbled(junk), junk)
+        }
+        for line in ["Tere bina zindagi se koi", "Kal ho na ho", "O re piya", "Te quiero mi amor", "In the moonlit night I thought of you"] {
+            XCTAssertFalse(ScreenTextInterpreter.looksGarbled(line), line)
+        }
+    }
+
     func testEnglishCaptionDetection() {
         XCTAssertTrue(ScreenTextInterpreter.looksEnglish("I am here for you, don't be afraid"))
         XCTAssertFalse(ScreenTextInterpreter.looksEnglish("main hoon na tere saath"))

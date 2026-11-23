@@ -74,6 +74,11 @@ public struct MedleyTracker: Sendable {
         trackers[songKey]?.seed(songTime: songTime, atClock: clock)
     }
 
+    /// Unsynced lyrics: the listener tapped the line being sung (see `LyricsTracker.placeUntimed`).
+    public mutating func placeUntimed(songKey: String, line: Int, atClock clock: TimeInterval) {
+        trackers[songKey]?.placeUntimed(line: line, atClock: clock)
+    }
+
     /// Applies a lyrics offset remembered for this song's copy.
     public mutating func useVersionOffset(_ offset: TimeInterval, songKey: String) {
         trackers[songKey]?.useVersionOffset(offset)

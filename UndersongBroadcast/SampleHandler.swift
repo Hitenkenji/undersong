@@ -93,7 +93,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 request.recognitionLevel = .accurate
                 // Romanised Hindi/Urdu isn't a dictionary language: don't "correct" it.
                 request.usesLanguageCorrection = false
-                request.recognitionLanguages = ["en-US"]
+                request.recognitionLanguages = Self.textLanguages(for: request)
                 request.minimumTextHeight = 0.012
                 let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: orientation, options: [:])
                 guard (try? handler.perform([request])) != nil else { return }
@@ -104,12 +104,26 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     let box = observation.boundingBox   // normalised, origin bottom-left
                     return ["t": text, "x": box.minX, "y": 1 - box.maxY, "w": box.width, "h": box.height]
                 }
-                var body: [String: Any] = ["at": capturedAt, "items": items, "landscape": landscape]
+                var body: [String: Any] = ["at": capturedAt, "items": items, "landscape": landscape,
+                                           "langs": request.recognitionLanguages]
                 if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step; body["barY"] = bar.y }
                 guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
             }
         }
+    }
+
+    /// English, plus the scripts of songs' own captions when this iPhone's text reader knows
+    /// them (Hindi's Devanagari, Urdu, Punjabi's Gurmukhi aren't known everywhere: without
+    /// them those captions come out as nonsense, which the app drops).
+    nonisolated(unsafe) private static var chosenLanguages: [String]?
+    private static func textLanguages(for request: VNRecognizeTextRequest) -> [String] {
+        if let chosen = chosenLanguages { return chosen }
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        let wanted = ["hi-IN", "ur-PK", "pa-IN", "bn-IN", "ta-IN", "te-IN"]
+        let chosen = ["en-US"] + wanted.filter { code in supported.contains { $0.lowercased().hasPrefix(String(code.prefix(2))) } }
+        chosenLanguages = chosen
+        return chosen
     }
 
     /// The buffer's sound as 16-bit mono samples, whatever ReplayKit's format (16-bit or

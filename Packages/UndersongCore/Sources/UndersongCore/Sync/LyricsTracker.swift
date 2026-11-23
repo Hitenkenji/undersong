@@ -55,6 +55,9 @@ public struct LyricsTracker: Sendable {
     /// For unsynced lyrics we can only follow the line the aligner last heard.
     private var unsyncedLine = 0
     private var unsyncedWord = 0
+    /// Unsynced lyrics: the line the listener tapped as being sung, and when. Lines after it
+    /// follow at about the time each takes to sing, until the sung words place them again.
+    private var tappedLine: (line: Int, clock: TimeInterval)?
 
     /// Fraction of matched words below which a window counts as "not matching".
     public var mismatchThreshold = 0.6
@@ -134,6 +137,7 @@ public struct LyricsTracker: Sendable {
     /// Playback was paused for `seconds`: the song didn't move on meanwhile, so it carries
     /// on from where it stopped.
     public mutating func hold(for seconds: TimeInterval) {
+        if seconds > 0, let tapped = tappedLine { tappedLine = (line: tapped.line, clock: tapped.clock + seconds) }
         guard seconds > 0, anchorLyricTime != nil else { return }
         anchorClock += seconds
         lastPreciseSeed = lastPreciseSeed.map { $0 + seconds }
@@ -221,11 +225,49 @@ public struct LyricsTracker: Sendable {
     public func position(atClock clock: TimeInterval) -> Position? {
         guard !lyrics.lines.isEmpty else { return nil }
         guard lyrics.isSynced, let t = lyricTime(atClock: clock) else {
+            if !lyrics.isSynced, let tapped = tappedLine, (lastAlignment?.heardAt ?? -.infinity) < tapped.clock {
+                return Self.estimatedPosition(in: lyrics, from: tapped.line, after: clock - tapped.clock)
+            }
             guard lastAlignment != nil else { return nil }
             let words = max(1, lyrics.lines[unsyncedLine].words.count)
             return Position(lineIndex: unsyncedLine, lineProgress: Double(unsyncedWord + 1) / Double(words), wordIndex: unsyncedWord)
         }
         return Self.position(in: lyrics, at: t)
+    }
+
+    /// Unsynced lyrics: the listener says this line is being sung now.
+    public mutating func placeUntimed(line: Int, atClock clock: TimeInterval) {
+        guard !lyrics.isSynced, lyrics.lines.indices.contains(line) else { return }
+        tappedLine = (line: line, clock: clock)
+        unsyncedLine = line
+        unsyncedWord = 0
+        status = .locked
+    }
+
+    /// Where untimed lyrics have likely got to, `elapsed` seconds after `line` began: each
+    /// line takes about as long as it does to sing, with a short breath between lines and a
+    /// longer one at a verse break (a blank line).
+    static func estimatedPosition(in lyrics: Lyrics, from line: Int, after elapsed: TimeInterval) -> Position? {
+        var index = line, left = max(0, elapsed)
+        while lyrics.lines.indices.contains(index) {
+            let current = lyrics.lines[index]
+            let isBlank = current.text.trimmingCharacters(in: .whitespaces).isEmpty
+            let length = isBlank ? 3 : singingDuration(of: current) + 0.6
+            if left < length {
+                if isBlank {
+                    return Position(lineIndex: index, lineProgress: 0, wordIndex: -1, isBreak: true,
+                                    upcomingLineIndex: index + 1, upcomingIn: length - left)
+                }
+                let progress = min(1, left / max(0.1, length - 0.6))
+                let words = max(1, current.words.count)
+                return Position(lineIndex: index, lineProgress: progress, wordIndex: min(words - 1, Int(progress * Double(words))))
+            }
+            left -= length
+            index += 1
+        }
+        // Past the last line: stay on it.
+        guard let last = lyrics.lines.indices.last else { return nil }
+        return Position(lineIndex: last, lineProgress: 1, wordIndex: max(0, lyrics.lines[last].words.count - 1))
     }
 
     /// Rough time it takes to sing a line, so we can tell when singing has stopped

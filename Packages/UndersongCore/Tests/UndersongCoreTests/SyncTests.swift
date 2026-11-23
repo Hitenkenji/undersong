@@ -64,4 +64,17 @@ final class SyncTests: XCTestCase {
         tracker.hold(for: 30)
         XCTAssertEqual(tracker.lyricTime(atClock: 132) ?? 0, 17, accuracy: 0.01)
     }
+
+    func testTappedUntimedLyricsFollowOn() {
+        let lyrics = LRCParser.plain("one two three four\nfive six seven eight\n\nnine ten", source: .community)
+        var tracker = LyricsTracker(lyrics: lyrics)
+        XCTAssertNil(tracker.position(atClock: 100))
+        tracker.placeUntimed(line: 0, atClock: 100)
+        XCTAssertEqual(tracker.position(atClock: 100.5)?.lineIndex, 0)
+        // A few seconds later it has moved on to the next line, not stayed put.
+        XCTAssertGreaterThan(tracker.position(atClock: 108)?.lineIndex ?? 0, 0)
+        // Paused for 60 s: it carries on from where it was.
+        tracker.hold(for: 60)
+        XCTAssertEqual(tracker.position(atClock: 160.5)?.lineIndex, 0)
+    }
 }

@@ -179,7 +179,8 @@ final class LyricsSession {
     /// placed: remember which song and copy it is and how its timing lines up, for this
     /// video and this song, so the next play needs none of the work.
     private func rememberWhatWorks(at now: TimeInterval) {
-        guard let song, let lyrics, !mashupMode, !medley.isMashup, !songUnplaced, lyrics.source == .community else { return }
+        // Only timed lyrics, placed: a plain copy has no timing to share.
+        guard let song, let lyrics, lyrics.isSynced, !mashupMode, !medley.isMashup, !songUnplaced, lyrics.source == .community else { return }
         lastMemorySave = now
         let offset = medley.versionOffset(songKey: song.stableKey)
         var entry = SongMemory(identity: song, recordID: lyrics.recordID, versionOffset: offset, videoLength: nil, savedAt: .now)
@@ -203,7 +204,8 @@ final class LyricsSession {
         if lyrics?.recordID != m.recordID || lyrics?.lines.isEmpty != false, let id = m.recordID {
             lyrics = (try? await LRCLIBClient().lyrics(recordID: id)) ?? lyrics
         }
-        guard let lyrics, !lyrics.lines.isEmpty, lastScreenTitle == title else { return false }
+        // Copies remembered before only timed lyrics were saved may be plain text.
+        guard let lyrics, !lyrics.lines.isEmpty, lyrics.isSynced, lastScreenTitle == title else { return false }
         print("[Undersong] memory: \(title) is \(m.identity.title), as confirmed before")
         let now = SessionClock.now
         medley = MedleyTracker()
@@ -388,6 +390,9 @@ final class LyricsSession {
                let since = shownSince, SessionClock.now - since > 12 {
                 return "Tap the video once to show its time, so Undersong can line up the lyrics"
             }
+            if hasUntimedLyrics, position == nil {
+                return "These lyrics have no timing: open Full lyrics to read along, and double-tap the line being sung"
+            }
             if captionsTip { return Self.captionsTipText }
             return nil   // the lyrics (or the "finding your place" wave) say enough
         case .transcribing:
@@ -401,14 +406,26 @@ final class LyricsSession {
     /// The listener tapped the line being sung right now (in the full lyrics): start the
     /// song's clock there. Recognition still refines it when it next hears the song.
     func placeAt(line index: Int) {
-        guard phase == .following, let song, let lyrics, let start = lyrics.lines[safe: index]?.start else { return }
+        guard phase == .following, let song, let lyrics, lyrics.lines.indices.contains(index) else { return }
         let now = SessionClock.now
+        guard let start = lyrics.lines[index].start else {
+            // Untimed lyrics: follow on from this line at singing pace.
+            medley.placeUntimed(songKey: song.stableKey, line: index, atClock: now)
+            playbackStop = nil
+            heldAt = nil
+            print("[Undersong] untimed lyrics: following on from line \(index) by a tap")
+            return
+        }
         let songTime = start - medley.versionOffset(songKey: song.stableKey) - syncNudge
         medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
         playbackStop = nil
         heldAt = nil
         print("[Undersong] placed \(song.title) at line \(index) (\(String(format: "%.1f", start)) s) by a tap")
     }
+
+    /// The lyrics found have no timing (LRCLIB only has plain text for this song): they can
+    /// be read along in Full lyrics, and a double-tap there follows on from a line.
+    var hasUntimedLyrics: Bool { phase == .following && lyrics.map { !$0.isSynced && !$0.lines.isEmpty } == true }
 
     /// The user's earlier/later adjustment for the song on screen.
     var syncNudge: TimeInterval { song.map { settings.syncNudge(for: $0.stableKey) } ?? 0 }
@@ -1405,6 +1422,7 @@ final class LyricsSession {
         if !showing { print("[Undersong] ad over: listening again") }
     }
     private var lastScreenTitle: String?
+    private var screenLanguages: [String] = []
     /// The playing video's full title from YouTube, for the screen title it belongs to
     /// (screen titles are often cut short: "Baadshah O Baadshah (Farooq Got Audic…").
     private var videoTitle: (title: String, screenTitle: String)?
@@ -1459,6 +1477,10 @@ final class LyricsSession {
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let at = body["at"] as? Double, at > lastScreenAt else { return }
         lastScreenAt = at
+        if let langs = body["langs"] as? [String], langs != screenLanguages {
+            screenLanguages = langs
+            print("[Undersong] screen text reader languages: \(langs)")
+        }
         let age = Date().timeIntervalSince1970 - at
         guard age < 5 else { return }
         let items = (body["items"] as? [[String: Any]] ?? []).compactMap { item -> ScreenTextInterpreter.Item? in
@@ -1604,7 +1626,7 @@ final class LyricsSession {
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
         // The copy that worked before for this song (here or for other listeners).
         if let remembered = await memory.recall(SongMemoryStore.songKey(identity), shared: settings.shareWhatWorks),
-           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id) {
+           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id), lyrics.isSynced {
             print("[Undersong] lyrics for \(identity.title): the remembered copy (LRCLIB \(id)), \(lyrics.lines.count) lines")
             lastFoundSourceName = "LRCLIB (remembered)"
             return lyrics
