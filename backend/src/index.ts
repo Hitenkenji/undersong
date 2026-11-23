@@ -216,7 +216,9 @@ class HttpError extends Error {
  * and the rest stays for Whisper. Their use is counted in KV per UTC day, only for those
  * calls (Whisper isn't counted, which keeps KV writes few).
  */
-const LLM_DAILY_NEURONS = 5500;
+// On Workers Paid, neurons past the free 10,000 a day are billed ($0.011 per 1,000), so
+// this is only a cost guard: 200,000 is about $2 a day at most.
+const LLM_DAILY_NEURONS = 200_000;
 /** Neurons per million tokens (input, output), from Workers AI's pricing. */
 const NEURON_RATES: Record<string, [number, number]> = {
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast": [26668, 204805],
