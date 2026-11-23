@@ -48,3 +48,67 @@ private struct BroadcastPicker: UIViewRepresentable {
         }
     }
 }
+
+/// How to turn on a video's closed captions: Undersong reads them off the screen (with
+/// screen reading on), and they're the exact words as sung, in time.
+struct CaptionsHowToView: View {
+    /// Shown inside onboarding, which has its own title and button.
+    var compact = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !compact {
+                Text("When a video has closed captions, Undersong reads them off the screen and translates them. They're the exact words as sung, in time, so they're the most accurate lyrics there are. Captions are read while screen reading is on.")
+                    .font(.subheadline).foregroundStyle(Theme.softInk)
+            }
+            group("For the video you're watching", icon: "captions.bubble", steps: [
+                "Tap the video once to show the player's buttons.",
+                "Tap CC at the top of the player. It turns white when captions are on.",
+                "No CC button? Tap the gear, then Captions, and pick a language.",
+            ])
+            group("On for every video", icon: "checkmark.circle", steps: [
+                "In the YouTube app, tap You (your picture), then the gear for Settings.",
+                "Tap Captions and turn captions on.",
+                "Or for most video apps: iPhone Settings › Accessibility › Subtitles & Captioning › Closed Captions + SDH.",
+            ])
+            Label("Pick the song's own language (Hindi, Urdu, Punjabi…) when you can. Undersong does the translating.",
+                  systemImage: "character.bubble")
+                .font(.footnote).foregroundStyle(Theme.softInk)
+        }
+    }
+
+    private func group(_ title: String, icon: String, steps: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon).font(.headline).foregroundStyle(Theme.ink)
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .top, spacing: 10) {
+                    Text("\(index + 1)")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .frame(width: 20, height: 20)
+                        .background(Theme.saffron.opacity(0.25), in: Circle())
+                        .foregroundStyle(Theme.ink)
+                    Text(step).font(.subheadline).foregroundStyle(Theme.softInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// The how-to as its own screen, from Settings or the lyrics card's tip.
+struct CaptionsHowToScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    var showsDone = false
+
+    var body: some View {
+        ScrollView {
+            CaptionsHowToView().padding(20)
+        }
+        .background(GlowBackground())
+        .navigationTitle("Turn on captions")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}

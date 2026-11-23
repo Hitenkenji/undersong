@@ -8,6 +8,7 @@ struct LyricsCardView: View {
     @Environment(LyricsSession.self) private var session
     @State private var shareLine: LyricLine?
     @State private var showSources = false
+    @State private var showCaptionsHowTo = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -20,7 +21,8 @@ struct LyricsCardView: View {
                     .foregroundStyle(Theme.ink)
                     .help(session.mashupTitles.joined(separator: " · "))
             }
-            if let status = session.statusLine, session.currentLine != nil || session.isMusicBreak {
+            if session.captionsTip { captionsTip }
+            if let status = cardStatus, session.currentLine != nil || session.isMusicBreak {
                 Text(status)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(Theme.softInk)
@@ -116,6 +118,37 @@ struct LyricsCardView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .animation(.spring(duration: 0.45), value: session.position?.lineIndex)
         .sheet(item: $shareLine) { line in ShareCardSheet(line: line, song: session.song, script: session.script) }
+        .sheet(isPresented: $showCaptionsHowTo) {
+            NavigationStack { CaptionsHowToScreen(showsDone: true) }.presentationDetents([.medium, .large])
+        }
+    }
+
+    /// The status line, less the captions tip (which has its own box here).
+    private var cardStatus: String? {
+        session.statusLine == LyricsSession.captionsTipText ? nil : session.statusLine
+    }
+
+    /// The video has captions that aren't on: they'd give the exact words.
+    private var captionsTip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("This video has closed captions. Turn them on (CC in the player) and Undersong uses the exact words as sung.",
+                  systemImage: "captions.bubble.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.ink)
+            HStack(spacing: 16) {
+                Button("Show me how") { showCaptionsHowTo = true }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.saffron)
+                Button("Don't remind me") { session.turnOffCaptionsTip() }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.softInk)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.saffron.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .transition(.opacity)
     }
 
     private var header: some View {
@@ -183,7 +216,7 @@ struct LyricsCardView: View {
 
     private var placeholder: some View {
         VStack(spacing: 8) {
-            if session.phase == .following, session.statusLine == nil {
+            if session.phase == .following, cardStatus == nil {
                 FindingPlaceView(size: 17 * settings.textScale)
             } else {
                 Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
@@ -209,7 +242,7 @@ struct LyricsCardView: View {
     }
 
     private var placeholderText: String {
-        if let status = session.statusLine { return status }
+        if let status = cardStatus { return status }
         if session.shownPause != nil, session.phase == .listening {
             return "Paused for now"
         }

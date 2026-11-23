@@ -342,7 +342,7 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       candidates = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
       if (candidates.length === 0) return json({ error: "No video found" }, 404);
     }
-    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv1:" + candidates[0]) : null;
+    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv2:" + candidates[0]) : null;
     if (cached) return json(JSON.parse(cached));
 
     const details = await api("videos", { part: "snippet,contentDetails", id: candidates.join(",") });
@@ -351,6 +351,8 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       title: (v.snippet?.title || "") as string,
       description: (v.snippet?.description || "") as string,
       duration: isoSeconds(v.contentDetails?.duration || ""),
+      // The uploader added captions (YouTube's own automatic ones don't count here).
+      captions: v.contentDetails?.caption === "true",
     }));
     // Prefer the first result whose description has at least two timestamps.
     const timed = (d: string) => (d.match(/\b\d{1,2}:\d{2}\b/g) || []).length >= 2;
@@ -369,7 +371,7 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       }
     }
     if (env.TRANSLATIONS) {
-      await env.TRANSLATIONS.put("yv1:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
+      await env.TRANSLATIONS.put("yv2:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
       if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
     }
     return json(best);

@@ -1,7 +1,8 @@
 import SwiftUI
 import UndersongCore
 
-/// Four screens: languages, a live demo, microphone permission, then the trial offer.
+/// Five screens: languages, a live demo, turning on captions, microphone permission, then
+/// the trial offer.
 struct OnboardingView: View {
     @Environment(UserSettings.self) private var settings
     @State private var page = 0
@@ -14,7 +15,8 @@ struct OnboardingView: View {
                 welcome.tag(0)
                 LanguagesStep(onNext: { page = 2 }).tag(1)
                 DemoStep(onNext: { page = 3 }).tag(2)
-                MicrophoneStep(onNext: { showPaywall = true }).tag(3)
+                CaptionsStep(onNext: { page = 4 }).tag(3)
+                MicrophoneStep(onNext: { showPaywall = true }).tag(4)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .animation(.easeInOut, value: page)
@@ -143,6 +145,29 @@ private struct DemoStep: View {
         }
         .padding(.horizontal, 28)
         .onReceive(timer) { _ in withAnimation(.spring(duration: 0.6)) { index = (index + 1) % demo.count } }
+    }
+}
+
+/// A video's own captions are the most accurate lyrics: show how to turn them on.
+private struct CaptionsStep: View {
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer(minLength: 20)
+            Image(systemName: "captions.bubble.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
+            Text("Turn on captions").font(.title.bold()).foregroundStyle(Theme.ink)
+            Text("When a YouTube video has closed captions, Undersong reads them off the screen and translates them. They're the exact words as sung, so the lyrics are as accurate as they get.")
+                .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+            ScrollView {
+                CaptionsHowToView(compact: true)
+                    .padding(18)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner))
+            }
+            Button("Continue", action: onNext).buttonStyle(PrimaryButtonStyle())
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
     }
 }
 

@@ -42,6 +42,9 @@ enum YouTubeTimeline {
         var title: String
         var description: String
         var duration: Double?
+        /// The uploader added captions (from YouTube's `contentDetails.caption`). Missing
+        /// for lookups cached before this was asked.
+        var captions: Bool?
     }
 
     static func viaBackend(id: String?, query: String) async -> Video? {

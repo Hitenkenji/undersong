@@ -370,6 +370,7 @@ final class LyricsSession {
             if let p = pendingVerification { return p.early ? "\(source): checking a possible match…" : "Found \(p.identity.title)? Checking the words…" }
             if let tentativeSong { return "Found \(tentativeSong.title)? Checking the words…" }
             if mashupMode { return "Mashup: naming each song as it plays…" }
+            if captionsTip { return Self.captionsTipText }
             if SessionClock.now - listeningSince > 20 { return "Can't name this one yet: listening for the words…" }
             return "\(source): recognising the song…"
         case .loadingLyrics:
@@ -387,8 +388,10 @@ final class LyricsSession {
                let since = shownSince, SessionClock.now - since > 12 {
                 return "Tap the video once to show its time, so Undersong can line up the lyrics"
             }
+            if captionsTip { return Self.captionsTipText }
             return nil   // the lyrics (or the "finding your place" wave) say enough
         case .transcribing:
+            if captionsTip { return Self.captionsTipText }
             return "No lyrics found: translating what it hears"
         default:
             return nil
@@ -1284,7 +1287,7 @@ final class LyricsSession {
         // names the version.
         var full = raw
         if MediaTitleParser.versionLabel(raw) == nil, raw.contains("("), !raw.contains(")") || raw.hasSuffix("…") || raw.hasSuffix("...") {
-            if let video = await YouTubeTimeline.viaBackend(id: nil, query: raw) {
+            if let video = await lookUpVideo(raw) {
                 if lastScreenTitle == raw { videoTitle = (video.title, raw) }
                 full = video.title
             }
@@ -1309,7 +1312,7 @@ final class LyricsSession {
             // A remix or cover title often doesn't name the song well ("Baazigar (Farooq Got
             // Audio Remix)"). The video's own page usually does: its full title, and the
             // description's credits ("Original Song: …, Singers: …").
-            if let video = await YouTubeTimeline.viaBackend(id: nil, query: raw) {
+            if let video = await lookUpVideo(raw) {
                 if lastScreenTitle == raw { videoTitle = (video.title, raw) }
                 let fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
                 let fresh = fromVideo.filter { !parsed.candidates.contains($0) }
@@ -1503,6 +1506,9 @@ final class LyricsSession {
                     await useTitle(title)
                 }
             }
+            if Self.looksLikeSongTitle(title), captionedVideo?.title != title, captionChecks.insert(title).inserted {
+                checkForCaptions(title)
+            }
         }
         let clock = SessionClock.now - age
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
@@ -1548,7 +1554,11 @@ final class LyricsSession {
         for line in reading.newLines where !reading.captions.contains(line) {
             screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
         }
-        if !reading.captions.isEmpty { print("[Undersong] screen captions: \(reading.captions)") }
+        if !reading.captions.isEmpty {
+            print("[Undersong] screen captions: \(reading.captions)")
+            if captionsTip { print("[Undersong] captions tip: captions are on now") }
+            captionsSeen = (title: lastScreenTitle, at: SessionClock.now)
+        }
         for line in reading.captions where !ScreenTextInterpreter.looksEnglish(line) {
             captionTimes.append(SessionClock.now)
         }
@@ -2077,6 +2087,7 @@ final class LyricsSession {
     private var captionTimes: [TimeInterval] = []
     /// The video whose captions were picked over the lyrics found: don't swap back to those.
     private var captionsChosenFor: String?
+    private var captionChecks: Set<String> = []
     /// The last exact time read off the player ("1:23"), to check the progress bar against.
     private var lastPlayerTimeReading: (time: TimeInterval, clock: TimeInterval)?
     private var playerOffsetSettled = false
@@ -2091,15 +2102,11 @@ final class LyricsSession {
     private func lookUpVideoLength(_ screenTitle: String) {
         guard CloudConfig.baseURL != nil, videoLengthLookups.insert(screenTitle).inserted else { return }
         Task { [weak self] in
-            let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
-            guard let video = await YouTubeTimeline.viaBackend(id: nil, query: query), let length = video.duration, length > 20 else {
+            guard let self, let video = await self.lookUpVideo(screenTitle), let length = video.duration, length > 20 else {
                 print("[Undersong] video length: not found for \(screenTitle)")
                 return
             }
-            // The screen title is often cut short: the video found must start the same way.
-            let shown = TextNormalizer.tokens(query), found = Set(TextNormalizer.tokens(video.title))
-            let shared = shown.filter { found.contains($0) }.count
-            guard let self, !shown.isEmpty, Double(shared) / Double(shown.count) >= 0.7 else {
+            guard Self.isSameVideo(video.title, shownAs: screenTitle) else {
                 print("[Undersong] video length: \(video.title) doesn't look like \(screenTitle)")
                 return
             }
@@ -2109,6 +2116,63 @@ final class LyricsSession {
                 print("[Undersong] video length \(Int(length)) s from YouTube (\(video.title))")
             }
         }
+    }
+
+    /// YouTube lookups by screen title, shared by everything that asks (the version's full
+    /// title, the description's credits, the length, captions), so each video costs one.
+    private var videoLookups: [String: Task<YouTubeTimeline.Video?, Never>] = [:]
+
+    private func lookUpVideo(_ screenTitle: String) async -> YouTubeTimeline.Video? {
+        let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
+        if let pending = videoLookups[query] { return await pending.value }
+        let task = Task { await YouTubeTimeline.viaBackend(id: nil, query: query) }
+        videoLookups[query] = task
+        if videoLookups.count > 50, let other = videoLookups.keys.first(where: { $0 != query }) { videoLookups[other] = nil }
+        return await task.value
+    }
+
+    /// The screen title is often cut short: the video found must start the same way.
+    nonisolated static func isSameVideo(_ found: String, shownAs screenTitle: String) -> Bool {
+        let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
+        let shown = TextNormalizer.tokens(query), words = Set(TextNormalizer.tokens(found))
+        guard !shown.isEmpty else { return false }
+        return Double(shown.filter { words.contains($0) }.count) / Double(shown.count) >= 0.7
+    }
+
+    // MARK: Captions tip
+
+    /// The video on screen whose uploader added captions, and when it was found to have them.
+    private var captionedVideo: (title: String, since: TimeInterval)?
+    /// The screen title captions were last seen under, and when.
+    private var captionsSeen: (title: String?, at: TimeInterval)?
+
+    /// Asks YouTube once per video whether it has captions, so the listener can be told to
+    /// turn them on: they're the exact words as sung, in time.
+    private func checkForCaptions(_ screenTitle: String) {
+        guard CloudConfig.baseURL != nil, !settings.captionsTipOff else { return }
+        Task { [weak self] in
+            guard let self, let video = await self.lookUpVideo(screenTitle), video.captions == true,
+                  Self.isSameVideo(video.title, shownAs: screenTitle), self.lastScreenTitle == screenTitle,
+                  self.captionedVideo?.title != screenTitle else { return }
+            print("[Undersong] captions: \(video.title) has captions on YouTube")
+            self.captionedVideo = (title: screenTitle, since: SessionClock.now)
+        }
+    }
+
+    /// The playing video has captions but none are on screen: tell the listener to turn them on.
+    var captionsTip: Bool {
+        guard isActive, isScreenReading, !settings.captionsTipOff, !adShowing, playbackStop == nil,
+              let video = captionedVideo, video.title == lastScreenTitle else { return false }
+        let now = SessionClock.now
+        if let seen = captionsSeen, seen.title == video.title || now - seen.at < 30 { return false }
+        return now - video.since > 12
+    }
+
+    static let captionsTipText = "This video has captions: tap CC in the player for the most accurate lyrics"
+
+    func turnOffCaptionsTip() {
+        settings.captionsTipOff = true
+        print("[Undersong] captions tip: turned off")
     }
 
     private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
@@ -2567,6 +2631,9 @@ final class LyricsSession {
         lastPlayerTimeReading = nil
         playerDuration = nil
         videoLengthLookups = []
+        captionedVideo = nil
+        captionsSeen = nil
+        captionChecks = []
         lastBar = nil
         lastMatchAt = 0
         appAudio.isYielding = false

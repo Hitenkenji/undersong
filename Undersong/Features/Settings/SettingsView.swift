@@ -114,6 +114,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        CaptionsHowToScreen()
+                    } label: {
+                        Label("Turn on closed captions", systemImage: "captions.bubble")
+                    }
+                    Toggle("Remind me when a video has captions", isOn: Binding(get: { !settings.captionsTipOff },
+                                                                               set: { settings.captionsTipOff = !$0 }))
+                } header: {
+                    Text("Captions")
+                } footer: {
+                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, Undersong reads them and translates them.")
+                }
+
+                Section {
                     Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
                 } footer: {
                     Text("For mashups and songs Undersong can't name: while it's finding the song, short clips of the music go to Undersong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")

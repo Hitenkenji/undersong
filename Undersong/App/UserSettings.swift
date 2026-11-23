@@ -35,6 +35,8 @@ final class UserSettings {
     /// Share which song and lyrics copy worked for a video, and its timing (never lyric
     /// text or audio), and use what other listeners confirmed for the same video or song.
     var shareWhatWorks: Bool { didSet { store.set(shareWhatWorks, forKey: "shareWhatWorks") } }
+    /// The listener said not to remind them to turn on a video's captions.
+    var captionsTipOff: Bool { didSet { store.set(captionsTipOff, forKey: "captionsTipOff") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -80,6 +82,7 @@ final class UserSettings {
         pipTextScale = d.object(forKey: "pipTextScale") as? Double ?? 1
         pipColor = d.string(forKey: "pipColor").flatMap(PiPColor.init(rawValue:)) ?? .look
         shareWhatWorks = d.object(forKey: "shareWhatWorks") as? Bool ?? true
+        captionsTipOff = d.bool(forKey: "captionsTipOff")
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
