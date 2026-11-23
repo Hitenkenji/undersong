@@ -81,6 +81,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
     /// The LRCLIB record these came from, so a copy that worked can be found again (and
     /// pointed to for other listeners) without anyone storing the text.
     public var recordID: Int?
+    /// That record's artist and length, to tell an original from a remix's own copy.
+    public var recordArtist: String?
+    public var duration: TimeInterval?
 
     public init(lines: [LyricLine], language: SongLanguage? = nil, source: LyricsSource) {
         self.lines = lines

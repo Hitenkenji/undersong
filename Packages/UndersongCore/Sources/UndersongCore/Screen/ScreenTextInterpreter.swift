@@ -233,6 +233,42 @@ public struct ScreenTextInterpreter: Sendable {
         return oddCaps >= 1 && oddCaps * 4 >= words.count
     }
 
+    /// Whether a caption line can be trusted as the words being sung, for a song in
+    /// `language`. Captions in a song's own non-Latin script (Hindi in Devanagari) are
+    /// readable when the text reader really read that script. Latin-letter captions for
+    /// such a song are usually the reader misreading that script ("En at far À ER"), so
+    /// they must be English or recognisably romanised Hindi or Urdu.
+    public static func isReadableCaption(_ text: String, language: SongLanguage?) -> Bool {
+        guard !looksGarbled(text) else { return false }
+        let script = Script.detect(in: text)
+        if script != .latin { return true }
+        let words = TextNormalizer.tokens(text)
+        guard words.count >= 2 else { return false }
+        // A Latin-script song: Vision reads Latin letters well.
+        if let language, language.script == .latin { return true }
+        if looksEnglish(text) { return true }
+        let known = words.filter { romanisedWords.contains($0) }.count
+        return Double(known) / Double(words.count) >= 0.3
+    }
+
+    /// The commonest words of Hindi, Urdu and Punjabi songs as they're spelled in English
+    /// letters, for telling real romanised captions from misread ones.
+    static let romanisedWords: Set<String> = [
+        "main", "mein", "mai", "hai", "hain", "ho", "hoon", "hu", "tu", "tum", "tera", "teri", "tere", "mera", "meri", "mere",
+        "dil", "pyaar", "pyar", "ishq", "jaan", "yaar", "na", "nahi", "nahin", "kya", "ki", "ka", "ke", "ko", "se", "ye", "yeh",
+        "wo", "woh", "aur", "bhi", "hum", "ham", "mujhe", "tujhe", "mujhko", "tujhko", "kar", "karo", "kare", "karu", "hua",
+        "re", "aa", "ja", "jaa", "de", "do", "le", "lo", "haan", "sab", "koi", "kahin", "kabhi", "phir", "fir", "ab", "jab",
+        "tab", "raat", "din", "baat", "saath", "sath", "pal", "aankh", "aankhen", "ankhiyan", "nazar", "sapne", "sapna",
+        "zindagi", "duniya", "mohabbat", "chaand", "chand", "rang", "dard", "jaana", "jana", "sanam", "saajan", "piya",
+        "balam", "gori", "dekho", "dekha", "suno", "kaha", "tha", "thi", "the", "gaya", "gayi", "rahe", "raha", "rahi",
+        "hoga", "hogi", "kaise", "kyun", "kyon", "kahan", "yahan", "wahan", "apna", "apni", "apne", "sang", "bina", "bin",
+        "liye", "laga", "lage", "lagi", "aaja", "mahi", "mahiya", "soniye", "sohniye", "ve", "tainu", "menu", "mainu", "nu",
+        "da", "di", "haare", "haara", "hare", "dil", "dhadkan", "khuda", "rab", "ji", "jee", "jiya", "jiye", "pe", "par",
+        "mohe", "tose", "tohe", "sajna", "sajan", "baby", "oh", "ooh", "hey", "aaye", "aayi", "aaya", "gaye", "chal", "chalo",
+        "nachle", "nach", "naina", "nain", "mann", "man", "dilbar", "dilruba", "shaam", "subah", "pehli", "pehla", "baar",
+        "waar", "ek", "do", "teen", "kuch", "kuchh", "bas", "sirf", "hi", "to", "toh", "ne", "tak", "ya", "agar", "magar",
+    ]
+
     /// Accented letters the song languages use when written in Latin letters: Spanish,
     /// French, Portuguese, Turkish, and learner spellings of Hindi and Urdu.
     static let usedAccents: Set<String> = Set("áéíóúñüàâçèêëîïôûùÿœãõğışöāīūṅṇṭḍṛṣśḥṃ".map(String.init))

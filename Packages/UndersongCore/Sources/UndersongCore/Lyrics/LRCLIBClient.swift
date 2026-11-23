@@ -152,6 +152,8 @@ public struct LRCLIBClient: Sendable {
             throw Failure.notFound
         }
         lyrics.recordID = record.id
+        lyrics.recordArtist = record.artistName
+        lyrics.duration = record.duration
         return lyrics
     }
 

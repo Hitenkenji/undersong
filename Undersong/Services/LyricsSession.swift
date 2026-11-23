@@ -1315,6 +1315,7 @@ final class LyricsSession {
                                                                   length: playerDuration.flatMap { $0.title == raw ? $0.length : nil }) {
             print("[Undersong] title → this version's own lyrics: \(identity.title) / \(identity.artist)")
             titleSong = (identity, SessionClock.now)
+            versionLyricsFor = raw
             medley = MedleyTracker()
             songLyrics = [:]
             songIdentities = [:]
@@ -1353,6 +1354,18 @@ final class LyricsSession {
         }
         print("[Undersong] title → \(identity.title) / \(identity.artist) from \(found.sourceName)")
         titleSong = (identity, SessionClock.now)
+        // A remix whose own copy was found ("Haare Haare" by Nuh Beats for "Nuh Beats -
+        // Haare Haare (Remix)"): its artist is named in the title and it's as long as the video.
+        versionLyricsFor = nil
+        if MediaTitleParser.versionLabel(full).map(MediaTitleParser.isRearranged) == true,
+           let artist = found.lyrics.recordArtist.map(TextNormalizer.normalize), artist.count >= 3,
+           TextNormalizer.normalize(full).contains(artist),
+           let length = found.lyrics.duration ?? identity.duration,
+           let video = playerDuration.flatMap({ $0.title == raw ? $0.length : nil }) ?? (await lookUpVideo(raw))?.duration,
+           abs(length - video) <= 4 {
+            versionLyricsFor = raw
+            print("[Undersong] title → these are this version's own lyrics (\(found.lyrics.recordArtist ?? "") is named in the title, \(Int(length)) s like the video)")
+        }
         medley = MedleyTracker()
         songLyrics = [:]
         songIdentities = [:]
@@ -1446,7 +1459,13 @@ final class LyricsSession {
     }
     /// A remix rearranges the song: the video's clock doesn't match the lyrics' timing, so
     /// only the sung words (and a double-tap on the line) can place them.
-    var isRemixVideo: Bool { versionLabel.map(MediaTitleParser.isRearranged) ?? false }
+    var isRemixVideo: Bool {
+        // The version's own lyrics (the remix's, from the title) follow the video's clock.
+        if let own = versionLyricsFor, own == lastScreenTitle { return false }
+        return versionLabel.map(MediaTitleParser.isRearranged) ?? false
+    }
+    /// The screen title whose version (a remix) has its own lyrics showing.
+    private var versionLyricsFor: String?
 
     /// A vocals-only version ("Vocals Only", "Without Music", "Acapella"): song recognition
     /// rarely knows these, so the sung words do the naming and placing.
@@ -1595,20 +1614,27 @@ final class LyricsSession {
             if captionsTip { print("[Undersong] captions tip: captions are on now") }
             captionsSeen = (title: lastScreenTitle, at: SessionClock.now)
         }
-        for line in reading.captions where !ScreenTextInterpreter.looksEnglish(line) {
+        // Only captions the text reader really read: Hindi captions it can't read come
+        // out as nonsense, which mustn't replace good lyrics or be translated.
+        let captionLanguage = songLanguage ?? lyrics?.language ?? settings.listeningLanguages.first
+        let readable = reading.captions.filter { ScreenTextInterpreter.isReadableCaption($0, language: captionLanguage) }
+        if readable.count < reading.captions.count {
+            print("[Undersong] screen captions: \(reading.captions.count - readable.count) unreadable line(s) dropped")
+        }
+        for line in readable where !ScreenTextInterpreter.looksEnglish(line) {
             captionTimes.append(SessionClock.now)
         }
         captionTimes.removeAll { $0 < SessionClock.now - 25 }
         // The video's own captions are the words exactly as sung, in time. When the lyrics
         // found don't fit this video (a remix, or never placed or confirmed), show the
         // captions instead, translated.
-        if phase == .following, captionTimes.count >= 3, !reading.captions.isEmpty,
+        if phase == .following, captionTimes.count >= 3, !readable.isEmpty,
            isRemixVideo || lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20) {
             print("[Undersong] the video's captions are flowing and the lyrics don't fit: showing the captions")
             captionsChosenFor = lastScreenTitle
             beginTranscribing()
         }
-        for line in reading.captions {
+        for line in readable {
             if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line), phase == .following {
                 useCaptionTranslation(line)
             } else if phase == .transcribing {
@@ -2669,6 +2695,7 @@ final class LyricsSession {
         videoLengthLookups = []
         captionedVideo = nil
         captionsSeen = nil
+        versionLyricsFor = nil
         captionChecks = []
         lastBar = nil
         lastMatchAt = 0

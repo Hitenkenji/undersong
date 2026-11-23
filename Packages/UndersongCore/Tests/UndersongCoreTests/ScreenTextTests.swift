@@ -101,6 +101,15 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(reader.read(screen).title, "Nuh Beats - \"Haare Haare\" (Remix)")
     }
 
+    func testMisreadCaptionsAreNotLyrics() {
+        for junk in ["[irit] à R", "En at far À ER", "ac [i]"] {
+            XCTAssertFalse(ScreenTextInterpreter.isReadableCaption(junk, language: .hindi), junk)
+        }
+        XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("Haare haare hum to dil se haare", language: .hindi))
+        XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("हारे हारे हम तो दिल से हारे", language: .hindi))
+        XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("Te quiero mi amor", language: .spanish))
+    }
+
     func testUnreadableCaptionsAreDropped() {
         for junk in ["TaeR a", "ar yEh Faey Si", "SH ài fan SRề", "a чо taer nui", "aRa аRt", "Heai ași à kinlal", "4 ac",
                      "151 ề", "G Ki) Ha Â À", "-XF 44341", "ER ER ER", "AR ER ER", "SINR AHE À JEÌ YŘ", "Kia] [ ai] faci", "ar pina]"] {
