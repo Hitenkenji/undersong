@@ -523,8 +523,10 @@ async function readCaptionImage(request: Request, url: URL, env: Env): Promise<R
   });
   if (env.TRANSLATIONS) await env.TRANSLATIONS.put(countKey, String(used + 1), { expirationTtl: 60 * 60 * 48 });
   if (!r.ok) {
-    console.log(`ocr: Cloud Vision ${r.status}`);
-    return json({ error: `Cloud Vision ${r.status}` }, r.status === 429 ? 429 : 502);
+    // Google's own reason ("API not enabled", "billing required"…), never the key.
+    const reason = String(((await r.json().catch(() => null)) as any)?.error?.message || "").replaceAll(env.GOOGLE_VISION_KEY, "…").slice(0, 300);
+    console.log(`ocr: Cloud Vision ${r.status}: ${reason}`);
+    return json({ error: `Cloud Vision ${r.status}`, reason }, r.status === 429 ? 429 : 502);
   }
   const data = (await r.json()) as any;
   const text = String(data?.responses?.[0]?.fullTextAnnotation?.text || "");
