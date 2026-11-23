@@ -7,6 +7,7 @@ struct LibraryView: View {
     @Query(sort: \SavedSong.lastPlayed, order: .reverse) private var songs: [SavedSong]
     @Environment(\.modelContext) private var modelContext
     @State private var search = ""
+    @State private var favouritesOnly = false
 
     var body: some View {
         NavigationStack {
@@ -35,12 +36,21 @@ struct LibraryView: View {
             }
             .background(GlowBackground())
             .navigationTitle("Library")
+            .toolbar {
+                if songs.contains(where: \.isFavorite) {
+                    Button { favouritesOnly.toggle() } label: {
+                        Image(systemName: favouritesOnly ? "heart.fill" : "heart")
+                    }
+                    .accessibilityLabel(favouritesOnly ? "Show all songs" : "Show favourites only")
+                }
+            }
         }
     }
 
     private var filtered: [SavedSong] {
-        guard !search.isEmpty else { return songs }
-        return songs.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
+        let pool = favouritesOnly ? songs.filter(\.isFavorite) : songs
+        guard !search.isEmpty else { return pool }
+        return pool.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.artist.localizedCaseInsensitiveContains(search) }
     }
 
     private func row(_ song: SavedSong) -> some View {
@@ -92,5 +102,11 @@ struct SongDetailView: View {
         .background(GlowBackground())
         .navigationTitle(song.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button { song.isFavorite.toggle() } label: {
+                Image(systemName: song.isFavorite ? "heart.fill" : "heart").foregroundStyle(Theme.rose)
+            }
+            .accessibilityLabel(song.isFavorite ? "Remove from favourites" : "Add to favourites")
+        }
     }
 }

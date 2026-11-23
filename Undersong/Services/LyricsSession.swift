@@ -362,6 +362,18 @@ final class LyricsSession {
         }
     }
 
+    /// The listener tapped the line being sung right now (in the full lyrics): start the
+    /// song's clock there. Recognition still refines it when it next hears the song.
+    func placeAt(line index: Int) {
+        guard phase == .following, let song, let lyrics, let start = lyrics.lines[safe: index]?.start else { return }
+        let now = SessionClock.now
+        let songTime = start - medley.versionOffset(songKey: song.stableKey) - syncNudge
+        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
+        playbackStop = nil
+        heldAt = nil
+        print("[Undersong] placed \(song.title) at line \(index) (\(String(format: "%.1f", start)) s) by a tap")
+    }
+
     /// The user's earlier/later adjustment for the song on screen.
     var syncNudge: TimeInterval { song.map { settings.syncNudge(for: $0.stableKey) } ?? 0 }
     func nudgeSync(by delta: TimeInterval) {

@@ -11,6 +11,17 @@ struct KaraokeFullView: View {
     /// When the listener last scrolled by hand: following pauses for a while after.
     @State private var scrolledAt: Date = .distantPast
     @State private var now = Date()
+    @State private var copied = false
+
+    /// Every line with its transliteration and translation, for the clipboard.
+    private var wholeSong: String {
+        let lines = (session.lyrics?.lines ?? []).map(session.display).filter { !$0.text.isEmpty }.map { line in
+            [line.text, settings.showKaraoke ? line.transliteration.flatMap { $0 == line.text ? nil : $0 } : nil, line.translation]
+                .compactMap { $0 }.joined(separator: "\n")
+        }
+        let head = [session.song?.title, session.song?.artist].compactMap { $0 }.joined(separator: " · ")
+        return ([head] + lines).joined(separator: "\n\n")
+    }
 
     private var following: Bool { now.timeIntervalSince(scrolledAt) > 6 }
     private var currentIndex: Int? {
@@ -26,6 +37,12 @@ struct KaraokeFullView: View {
                         header.padding(.top, 70)
                         ForEach(session.lyrics?.lines ?? []) { line in
                             row(session.display(line)).id(line.id)
+                                .contentShape(Rectangle())
+                                // Out of sync? Tap the line being sung to jump there.
+                                .onTapGesture(count: 2) {
+                                    session.placeAt(line: line.id)
+                                    scrolledAt = .distantPast
+                                }
                         }
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
@@ -62,6 +79,13 @@ struct KaraokeFullView: View {
                 }
             }
             HStack {
+                Button {
+                    UIPasteboard.general.string = wholeSong
+                    copied = true
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Copy the lyrics with their translation")
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
@@ -70,6 +94,9 @@ struct KaraokeFullView: View {
             }
             .padding()
         }
+        // Reading along: keep the screen on while this is open.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         // Re-check "following" now and then, so it picks the song up again by itself.
         .task {
             while !Task.isCancelled {
@@ -84,6 +111,10 @@ struct KaraokeFullView: View {
             Text(session.song?.title ?? "Lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
             if let artist = session.song?.artist, !artist.isEmpty {
                 Text(artist).font(.subheadline).foregroundStyle(Theme.softInk)
+            }
+            if session.lyrics?.isSynced == true {
+                Text("Out of time? Double-tap the line being sung.")
+                    .font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 6)
             }
         }
         .multilineTextAlignment(.center)
