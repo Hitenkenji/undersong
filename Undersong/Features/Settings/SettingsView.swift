@@ -80,7 +80,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Floating window")
                 } footer: {
-                    Text("The floating window works over YouTube and any other app. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the Undersong extension gives you a truly transparent overlay.")
+                    Text("The floating window works over YouTube and any other app. The Video colours match YouTube's dark and light themes. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the Undersong extension gives you a truly transparent overlay.")
                 }
 
                 Section {

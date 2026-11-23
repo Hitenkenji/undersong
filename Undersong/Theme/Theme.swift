@@ -48,7 +48,10 @@ enum CardStyle: String, CaseIterable, Identifiable, Codable {
 
 /// Background colours for the floating window. `look` keeps the card look's own colours.
 enum PiPColor: String, CaseIterable, Identifiable, Codable {
-    case look, black, charcoal, navy, royal, teal, emerald, purple, plum, wine, rose
+    case look
+    // To sit with the video app's own dark and light themes.
+    case playerDark, playerGrey, playerLight, playerRed, redGlow
+    case black, charcoal, navy, royal, teal, emerald, purple, plum, wine, rose
     // Pinks
     case babyPink, blush, millennialPink, dustyRose, roseGold, hotPink, fuchsia, pinkDream, cottonCandy
     case sunset, ocean, aurora, cream, white
@@ -56,6 +59,11 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .look: "Match the look"
+        case .playerDark: "Video dark"
+        case .playerGrey: "Video grey"
+        case .playerLight: "Video light"
+        case .playerRed: "Video red"
+        case .redGlow: "Red glow"
         case .black: "Black"
         case .charcoal: "Charcoal"
         case .navy: "Navy"
@@ -83,10 +91,15 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
         }
     }
     /// Light colours need dark text.
-    var isLight: Bool { [.cream, .white, .babyPink, .blush, .millennialPink, .cottonCandy].contains(self) }
+    var isLight: Bool { [.cream, .white, .playerLight, .babyPink, .blush, .millennialPink, .cottonCandy].contains(self) }
     var colors: [Color] {
         switch self {
         case .look: [Theme.indigo, Theme.dusk, Theme.rose.opacity(0.55)]
+        case .playerDark: [Color(red: 0.06, green: 0.06, blue: 0.06)]
+        case .playerGrey: [Color(red: 0.15, green: 0.15, blue: 0.15)]
+        case .playerLight: [Color(red: 0.95, green: 0.95, blue: 0.95)]
+        case .playerRed: [Color(red: 0.90, green: 0.0, blue: 0.0)]
+        case .redGlow: [Color(red: 0.06, green: 0.06, blue: 0.06), Color(red: 0.55, green: 0.02, blue: 0.04)]
         case .black: [.black]
         case .charcoal: [Color(red: 0.17, green: 0.18, blue: 0.20)]
         case .navy: [Color(red: 0.06, green: 0.11, blue: 0.27)]
