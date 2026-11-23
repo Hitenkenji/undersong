@@ -2266,9 +2266,16 @@ final class LyricsSession {
     private func checkForCaptions(_ screenTitle: String) {
         guard CloudConfig.baseURL != nil, !settings.captionsTipOff else { return }
         Task { [weak self] in
-            guard let self, let video = await self.lookUpVideo(screenTitle), video.captions == true,
-                  Self.isSameVideo(video.title, shownAs: screenTitle), self.lastScreenTitle == screenTitle,
-                  self.captionedVideo?.title != screenTitle else { return }
+            guard let self else { return }
+            guard let video = await self.lookUpVideo(screenTitle), Self.isSameVideo(video.title, shownAs: screenTitle) else {
+                print("[Undersong] captions: no YouTube match for \(screenTitle)")
+                return
+            }
+            guard video.captions == true else {
+                print("[Undersong] captions: \(video.title) has no captions on YouTube")
+                return
+            }
+            guard self.lastScreenTitle == screenTitle, self.captionedVideo?.title != screenTitle else { return }
             print("[Undersong] captions: \(video.title) has captions on YouTube")
             self.captionedVideo = (title: screenTitle, since: SessionClock.now)
         }
