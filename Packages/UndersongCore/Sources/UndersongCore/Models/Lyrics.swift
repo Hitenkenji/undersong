@@ -78,6 +78,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var lines: [LyricLine]
     public var language: SongLanguage?
     public var source: LyricsSource
+    /// The LRCLIB record these came from, so a copy that worked can be found again (and
+    /// pointed to for other listeners) without anyone storing the text.
+    public var recordID: Int?
 
     public init(lines: [LyricLine], language: SongLanguage? = nil, source: LyricsSource) {
         self.lines = lines

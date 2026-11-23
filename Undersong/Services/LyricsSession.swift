@@ -148,6 +148,7 @@ final class LyricsSession {
             check = .unconfirmed
         }
         if check != lyricsCheck { lyricsCheck = check }
+        if check == .matched, now - lastMemorySave > 20 { rememberWhatWorks(at: now) }
 
         var time: String?
         let playAt = heldAt ?? now
@@ -168,6 +169,57 @@ final class LyricsSession {
         }
         if let shown = time, playbackStop == .paused { time = "⏸ " + shown }
         if time != shownTime { shownTime = time }
+    }
+
+    // MARK: Memory
+
+    /// The lyrics are confirmed for this song (recognition or the sung words agree) and
+    /// placed: remember which song and copy it is and how its timing lines up, for this
+    /// video and this song, so the next play needs none of the work.
+    private func rememberWhatWorks(at now: TimeInterval) {
+        guard let song, let lyrics, !mashupMode, !medley.isMashup, !songUnplaced, lyrics.source == .community else { return }
+        lastMemorySave = now
+        let offset = medley.versionOffset(songKey: song.stableKey)
+        var entry = SongMemory(identity: song, recordID: lyrics.recordID, versionOffset: offset, videoLength: nil, savedAt: .now)
+        memory.remember(entry, for: SongMemoryStore.songKey(song), shared: settings.shareWhatWorks)
+        // The video on screen, when its title names this song.
+        guard isScreenReading, let title = lastScreenTitle, let key = SongMemoryStore.videoKey(title) else { return }
+        let name = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song.title))
+        guard name.count >= 3, TextNormalizer.normalize(title).contains(name) else { return }
+        entry.videoLength = playerDuration.flatMap { $0.title == title ? $0.length : nil }
+        memory.remember(entry, for: key, shared: settings.shareWhatWorks)
+    }
+
+    /// A video whose song and lyrics were confirmed before (here or by other listeners):
+    /// show them straight away. False when nothing is remembered or the lyrics can't load.
+    private func recallVideo(_ title: String) async -> Bool {
+        guard let key = SongMemoryStore.videoKey(title),
+              let m = await memory.recall(key, shared: settings.shareWhatWorks),
+              lastScreenTitle == title, song?.stableKey != m.identity.stableKey else { return false }
+        let saved = savedSong(for: m.identity)
+        var lyrics = saved?.lyrics
+        if lyrics?.recordID != m.recordID || lyrics?.lines.isEmpty != false, let id = m.recordID {
+            lyrics = (try? await LRCLIBClient().lyrics(recordID: id)) ?? lyrics
+        }
+        guard let lyrics, !lyrics.lines.isEmpty, lastScreenTitle == title else { return false }
+        print("[Undersong] memory: \(title) is \(m.identity.title), as confirmed before")
+        let now = SessionClock.now
+        medley = MedleyTracker()
+        songLyrics = [:]
+        songIdentities = [:]
+        song = m.identity
+        songIdentities[m.identity.stableKey] = m.identity
+        songStartedAt = now
+        titleSong = (m.identity, now)
+        tentativeSong = nil
+        pendingVerification = nil
+        verifiedGroups.insert(Self.songGroup(m.identity))
+        if let length = m.videoLength { playerDuration = (length, title) }
+        let translated = saved.map { Self.isTranslated(lyrics, saved: $0, target: settings.targetLanguage) && $0.lyrics?.recordID == lyrics.recordID } ?? false
+        await gate(m.identity) { [weak self] in
+            await self?.present(lyrics, for: m.identity, alreadyTranslated: translated, sourceName: "LRCLIB (remembered)")
+        }
+        return true
     }
 
     // MARK: Pause and end
@@ -391,6 +443,10 @@ final class LyricsSession {
     private let appAudio = AppAudioFeed()
     private let recognizer = SongRecognizer()
     private let transcriber = LiveTranscriber()
+    /// What worked for each video and song (see `SongMemory`).
+    private let memory = SongMemoryStore()
+    private var lastMemorySave: TimeInterval = 0
+
     private let lyricsFinder: LyricsFinder = {
         var finder = LyricsFinder()
         finder.onAttempt = { source, hit in print("[Undersong] lyrics source \(source): \(hit ? "hit" : "miss")") }
@@ -431,6 +487,13 @@ final class LyricsSession {
             guard let self else { return }
             print("[Undersong] floating window: \(playing ? "listen" : "stop")")
             if playing { Task { await self.start() } } else { self.stop(keepPiP: true) }
+        }
+        pip.onSkip = { [weak self] forward in
+            guard let self else { return }
+            if forward { self.settings.showKaraoke.toggle() } else { self.settings.showTranslation.toggle() }
+            self.syncNote = forward ? "Karaoke \(self.settings.showKaraoke ? "on" : "off")" : "Translation \(self.settings.showTranslation ? "on" : "off")"
+            print("[Undersong] floating window: \(self.syncNote ?? "")")
+            self.pip.render(session: self, settings: self.settings)
         }
         calls.onChange = { [weak self] onCall in
             Task { @MainActor in self?.callChanged(onCall: onCall) }
@@ -1317,7 +1380,10 @@ final class LyricsSession {
             if !Self.looksLikeSongTitle(title) {
                 if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
             } else if (phase != .following || changed), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
-                Task { await useTitle(title) }
+                Task {
+                    if await recallVideo(title) { return }
+                    await useTitle(title)
+                }
             }
         }
         let clock = SessionClock.now - age
@@ -1382,6 +1448,13 @@ final class LyricsSession {
     private var lastFoundSourceName: String?
 
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
+        // The copy that worked before for this song (here or for other listeners).
+        if let remembered = await memory.recall(SongMemoryStore.songKey(identity), shared: settings.shareWhatWorks),
+           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id) {
+            print("[Undersong] lyrics for \(identity.title): the remembered copy (LRCLIB \(id)), \(lyrics.lines.count) lines")
+            lastFoundSourceName = "LRCLIB (remembered)"
+            return lyrics
+        }
         guard let found = await lyricsFinder.find(identity) else {
             print("[Undersong] no lyrics found for \(identity.title)")
             return nil
@@ -1441,6 +1514,13 @@ final class LyricsSession {
         songLyrics[key] = lyrics
         songIdentities[key] = identity
         medley.activate(songKey: key, lyrics: lyrics, songTime: songTime, atClock: SessionClock.now)
+        // A timing shift learned for this copy before: start with it, not from scratch.
+        let remembered = lastScreenTitle.flatMap(SongMemoryStore.videoKey).flatMap(memory.local).flatMap { $0.identity.stableKey == key ? $0 : nil }
+            ?? memory.local(SongMemoryStore.songKey(identity))
+        if let remembered, remembered.recordID == nil || remembered.recordID == lyrics.recordID, abs(remembered.versionOffset) > 0.3 {
+            medley.useVersionOffset(remembered.versionOffset, songKey: key)
+            print("[Undersong] memory: \(identity.title) lyrics shifted \(String(format: "%+.1f", remembered.versionOffset)) s, as before")
+        }
         phase = .following
         shownSince = SessionClock.now
         if settings.liveActivityEnabled { liveActivity.start(song: identity) }

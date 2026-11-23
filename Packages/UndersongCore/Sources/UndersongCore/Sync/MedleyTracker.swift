@@ -74,6 +74,11 @@ public struct MedleyTracker: Sendable {
         trackers[songKey]?.seed(songTime: songTime, atClock: clock)
     }
 
+    /// Applies a lyrics offset remembered for this song's copy.
+    public mutating func useVersionOffset(_ offset: TimeInterval, songKey: String) {
+        trackers[songKey]?.useVersionOffset(offset)
+    }
+
     /// Playback of the active song was paused for `seconds` (see `LyricsTracker.hold`).
     public mutating func hold(for seconds: TimeInterval) {
         guard let activeKey else { return }

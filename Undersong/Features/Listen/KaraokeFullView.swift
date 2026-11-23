@@ -1,37 +1,93 @@
 import SwiftUI
 import UndersongCore
 
-/// Full-screen karaoke: every line, the current one big and glowing, auto-scrolling.
+/// The whole song: every line with its transliteration and translation, the current one
+/// big and glowing, scrolling along with the song. Scroll freely to read ahead or back;
+/// it follows the song again a few seconds later, or at once with "Now".
 struct KaraokeFullView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    /// When the listener last scrolled by hand: following pauses for a while after.
+    @State private var scrolledAt: Date = .distantPast
+    @State private var now = Date()
+
+    private var following: Bool { now.timeIntervalSince(scrolledAt) > 6 }
+    private var currentIndex: Int? {
+        session.position?.isBreak == true ? session.position?.upcomingLineIndex : session.position?.lineIndex
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             GlowBackground()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 26) {
-                        Color.clear.frame(height: 120)
+                        header.padding(.top, 70)
                         ForEach(session.lyrics?.lines ?? []) { line in
                             row(session.display(line)).id(line.id)
+                        }
+                        if let credit = session.lyricsCredit {
+                            Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
                         }
                         Color.clear.frame(height: 300)
                     }
                     .padding(.horizontal, 24)
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: session.position?.isBreak == true ? session.position?.upcomingLineIndex : session.position?.lineIndex) { _, index in
-                    guard let index else { return }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting || phase == .decelerating { scrolledAt = Date(); now = Date() }
+                }
+                .onChange(of: currentIndex) { _, index in
+                    now = Date()
+                    guard let index, following else { return }
                     withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(index, anchor: .center) }
                 }
+                .onAppear {
+                    if let index = currentIndex { proxy.scrollTo(index, anchor: .center) }
+                }
+                .overlay(alignment: .bottom) {
+                    if !following, let index = currentIndex {
+                        Button {
+                            scrolledAt = .distantPast
+                            now = Date()
+                            withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(index, anchor: .center) }
+                        } label: {
+                            Label("Now", systemImage: "arrow.down.to.line")
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(.bottom, 30)
+                        .transition(.opacity)
+                    }
+                }
             }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+            HStack {
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Close")
             }
             .padding()
         }
+        // Re-check "following" now and then, so it picks the song up again by itself.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                now = Date()
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text(session.song?.title ?? "Lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+            if let artist = session.song?.artist, !artist.isEmpty {
+                Text(artist).font(.subheadline).foregroundStyle(Theme.softInk)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.bottom, 20)
     }
 
     @ViewBuilder private func row(_ line: LyricLine) -> some View {

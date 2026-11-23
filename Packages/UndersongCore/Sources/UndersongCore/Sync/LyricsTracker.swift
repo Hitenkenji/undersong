@@ -123,6 +123,14 @@ public struct LyricsTracker: Sendable {
         return error
     }
 
+    /// Uses a lyrics offset learned earlier for this copy (see `versionOffset`).
+    public mutating func useVersionOffset(_ offset: TimeInterval) {
+        let delta = offset - versionOffset
+        guard abs(delta) > 0.01 else { return }
+        versionOffset = offset
+        anchorLyricTime = anchorLyricTime.map { $0 + delta }
+    }
+
     /// Playback was paused for `seconds`: the song didn't move on meanwhile, so it carries
     /// on from where it stopped.
     public mutating func hold(for seconds: TimeInterval) {

@@ -32,6 +32,9 @@ final class UserSettings {
     var pipTextScale: Double { didSet { store.set(pipTextScale, forKey: "pipTextScale") } }
     /// The floating window's background colour (`look` follows the card look).
     var pipColor: PiPColor { didSet { store.set(pipColor.rawValue, forKey: "pipColor") } }
+    /// Share which song and lyrics copy worked for a video, and its timing (never lyric
+    /// text or audio), and use what other listeners confirmed for the same video or song.
+    var shareWhatWorks: Bool { didSet { store.set(shareWhatWorks, forKey: "shareWhatWorks") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -76,6 +79,7 @@ final class UserSettings {
         pipBackground = d.object(forKey: "pipBackground") as? Double ?? 1
         pipTextScale = d.object(forKey: "pipTextScale") as? Double ?? 1
         pipColor = d.string(forKey: "pipColor").flatMap(PiPColor.init(rawValue:)) ?? .look
+        shareWhatWorks = d.object(forKey: "shareWhatWorks") as? Bool ?? true
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }

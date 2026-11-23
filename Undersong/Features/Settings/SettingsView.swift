@@ -108,6 +108,12 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Share what works", isOn: $settings.shareWhatWorks)
+                } footer: {
+                    Text("Once a video's lyrics are confirmed, Undersong remembers the song, which copy of its lyrics fit, and how its timing lines up, so the next play is instant. When on, this is shared with anyone who plays the same video or song, and you get theirs. Only the video's title, the song's name and the timing are shared, never lyrics, audio or anything about you.")
+                }
+
+                Section {
                     Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
                 } footer: {
                     Text("For mashups and songs Undersong can't name: while it's finding the song, short clips of the music go to Undersong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")

@@ -125,7 +125,8 @@ export default {
     const isVideo = url.pathname === "/v1/video" && request.method === "GET";
     const isTranscribe = url.pathname === "/v1/transcribe" && request.method === "POST";
     const isIdentify = url.pathname === "/v1/identify" && request.method === "POST";
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify) return json({ error: "Not found" }, 404);
+    const isMemory = url.pathname === "/v1/memory" && (request.method === "GET" || request.method === "POST");
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -136,6 +137,7 @@ export default {
     if (isVideo) return videoInfo(url, env);
     if (isTranscribe) return transcribe(request, url, env);
     if (isIdentify) return identifySong(request, env);
+    if (isMemory) return memory(request, url, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -573,4 +575,81 @@ async function geniusSearch(text: string, env: Env): Promise<Suggestion[]> {
   } catch {
     return [];
   }
+}
+
+// MARK: Shared memory
+
+/**
+ * GET  /v1/memory?key=t:<video title> | s:<song key>
+ *   -> { title, artist, isrc?, duration?, recordID?, versionOffset, videoLength? } or 404
+ * POST /v1/memory?key=…  (same body): one listener confirming what worked.
+ *
+ * What a listener's phone confirmed for a video or song: which song it is, which LRCLIB
+ * record's lyrics fit, and how their timing lines up. Only that pointer and the timing are
+ * kept, never lyric text, audio, or anything about who sent it. Each confirmation is a
+ * vote; the reading most listeners agree on is the one served.
+ */
+interface MemoryEntry {
+  title: string;
+  artist: string;
+  isrc?: string;
+  duration?: number;
+  recordID?: number;
+  versionOffset: number;
+  videoLength?: number;
+}
+interface MemoryCandidate extends MemoryEntry { votes: number; updated: number }
+
+const MEMORY_TTL = 60 * 60 * 24 * 365;
+
+function validMemory(b: any): MemoryEntry | string {
+  if (!b || typeof b !== "object") return "Expected a JSON object.";
+  const str = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+  const num = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  if (!str(b.title, 300) || !str(b.artist, 300)) return "title and artist are required.";
+  if (!num(b.versionOffset, -600, 600)) return "versionOffset must be a number of seconds.";
+  if (b.isrc != null && !str(b.isrc, 20)) return "Bad isrc.";
+  if (b.duration != null && !num(b.duration, 1, 7200)) return "Bad duration.";
+  if (b.videoLength != null && !num(b.videoLength, 1, 36000)) return "Bad videoLength.";
+  if (b.recordID != null && !(Number.isInteger(b.recordID) && b.recordID > 0)) return "Bad recordID.";
+  return {
+    title: b.title.trim(), artist: b.artist.trim(),
+    isrc: b.isrc ?? undefined, duration: b.duration ?? undefined,
+    recordID: b.recordID ?? undefined, versionOffset: b.versionOffset, videoLength: b.videoLength ?? undefined,
+  };
+}
+
+const sameSong = (a: MemoryEntry, b: MemoryEntry) =>
+  a.recordID === b.recordID && a.title.toLowerCase() === b.title.toLowerCase() && a.artist.toLowerCase() === b.artist.toLowerCase();
+
+async function memory(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!env.TRANSLATIONS) return json({ error: "Memory store not set up." }, 503);
+  const key = url.searchParams.get("key") ?? "";
+  if (!/^[ts]:/.test(key) || key.length > 200) return json({ error: "key must start with t: or s:." }, 400);
+  const storeKey = "m1:" + key;
+  const stored: MemoryCandidate[] = (await env.TRANSLATIONS.get(storeKey, "json")) ?? [];
+
+  if (request.method === "GET") {
+    const best = [...stored].sort((a, b) => b.votes - a.votes || b.updated - a.updated)[0];
+    if (!best) return json({ error: "Not remembered." }, 404);
+    const { votes, updated, ...entry } = best;
+    return json({ ...entry, votes });
+  }
+
+  const parsed = validMemory(await request.json().catch(() => null));
+  if (typeof parsed === "string") return json({ error: parsed }, 400);
+  const match = stored.find((c) => sameSong(c, parsed) && Math.abs(c.versionOffset - parsed.versionOffset) <= 1.5);
+  if (match) {
+    // Average the timing over everyone who confirmed it.
+    match.versionOffset = (match.versionOffset * match.votes + parsed.versionOffset) / (match.votes + 1);
+    match.votes += 1;
+    match.updated = Date.now();
+    match.videoLength = parsed.videoLength ?? match.videoLength;
+  } else {
+    stored.push({ ...parsed, votes: 1, updated: Date.now() });
+  }
+  // Keep the few readings most agreed on.
+  stored.sort((a, b) => b.votes - a.votes || b.updated - a.updated);
+  await env.TRANSLATIONS.put(storeKey, JSON.stringify(stored.slice(0, 4)), { expirationTtl: MEMORY_TTL });
+  return json({ ok: true });
 }

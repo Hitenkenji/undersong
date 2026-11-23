@@ -89,7 +89,7 @@ struct ListenView: View {
             }
             .buttonStyle(SecondaryButtonStyle())
 
-            Button { showKaraoke = true } label: { Label("Karaoke", systemImage: "music.mic") }
+            Button { showKaraoke = true } label: { Label("Full lyrics", systemImage: "text.alignleft") }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(session.lyrics?.lines.isEmpty ?? true)
 

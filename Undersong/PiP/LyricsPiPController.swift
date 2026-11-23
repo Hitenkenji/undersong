@@ -29,6 +29,9 @@ final class LyricsPiPController: NSObject {
     private(set) var frameSize = PiPLayout.card.frameSize
     /// The window's play/pause button: true to start listening, false to stop.
     var onPlayPause: ((Bool) -> Void)?
+    /// The window's skip buttons: forward switches karaoke (the lyrics in English letters)
+    /// on or off, back switches the translation.
+    var onSkip: ((_ forward: Bool) -> Void)?
     /// Read by PiP off the main thread, so it shows ⏸ while listening and ▶ when stopped.
     nonisolated(unsafe) private var listening = false
 
@@ -46,7 +49,9 @@ final class LyricsPiPController: NSObject {
         let controller = AVPictureInPictureController(contentSource: source)
         controller.delegate = self
         controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.requiresLinearPlayback = true
+        // iOS lets no app put its own buttons in the floating window. Its skip buttons are
+        // the only ones besides play/pause, so they switch karaoke and the translation.
+        controller.requiresLinearPlayback = false
         self.controller = controller
         possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
             Task { @MainActor in self?.isPossible = c.isPictureInPicturePossible }
@@ -189,7 +194,10 @@ extension LyricsPiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
 
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {
+        let forward = CMTimeGetSeconds(skipInterval) >= 0
+        await MainActor.run { self.onSkip?(forward) }
+    }
 }
 
 /// Hosts the display layer in the app's UI. PiP can only start from a layer that's on screen,

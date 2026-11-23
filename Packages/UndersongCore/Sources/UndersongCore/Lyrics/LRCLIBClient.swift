@@ -143,9 +143,21 @@ public struct LRCLIBClient: Sendable {
 
     static func lyrics(from record: Record) throws -> Lyrics {
         if record.instrumental == true { throw Failure.instrumental }
-        if let synced = record.syncedLyrics, !synced.isEmpty { return LRCParser.parse(synced, source: .community) }
-        if let plain = record.plainLyrics, !plain.isEmpty { return LRCParser.plain(plain, source: .community) }
-        throw Failure.notFound
+        var lyrics: Lyrics
+        if let synced = record.syncedLyrics, !synced.isEmpty {
+            lyrics = LRCParser.parse(synced, source: .community)
+        } else if let plain = record.plainLyrics, !plain.isEmpty {
+            lyrics = LRCParser.plain(plain, source: .community)
+        } else {
+            throw Failure.notFound
+        }
+        lyrics.recordID = record.id
+        return lyrics
+    }
+
+    /// One LRCLIB record by its id: the exact copy that worked before.
+    public func lyrics(recordID id: Int) async throws -> Lyrics {
+        try Self.lyrics(from: try await fetch(baseURL.appendingPathComponent("get/\(id)")))
     }
 
     /// Prefers synced lyrics, matching artist, and the closest duration (within 10 s).
