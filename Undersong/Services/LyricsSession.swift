@@ -373,6 +373,13 @@ final class LyricsSession {
         return b.length
     }
     private var currentBreak: (next: Int?, length: TimeInterval)?
+    private var lastVoiceBreakLog: TimeInterval = 0
+
+    /// Singing (or a voice) heard in the last few seconds, online or by the phone.
+    private func voiceHeardRecently(at now: TimeInterval) -> Bool {
+        if Self.distinctWords(cloudWords.filter { $0.time >= now - 10 }) >= 2 { return true }
+        return Self.distinctWords(transcriber.window(seconds: 5)) >= 2
+    }
 
     /// What Undersong is doing, in a few plain words, until the lyrics are flowing.
     var statusLine: String? {
@@ -1111,6 +1118,12 @@ final class LyricsSession {
             tentativeSong = nil
             let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
+            // Recognition puts the song far from where the video's clock did: this video's
+            // timeline isn't the lyrics' (a remix, a longer intro). Stop following its clock.
+            if abs(error) > 5, now - lastPlayerSeed < 30, let title = lastScreenTitle, videoClockUnreliable != title {
+                videoClockUnreliable = title
+                print("[Undersong] the video's clock is \(Int(abs(error))) s off the song's: following the singing instead")
+            }
             return
         }
         // The title on screen comes first: while it's being looked up, or once its song is
@@ -1694,7 +1707,12 @@ final class LyricsSession {
                 // once a second, so the reading can be up to a second old. Only trust it when
                 // it was in the same place last time and moved on with the clock.
                 let t = bar * total.length, slack = step * total.length
-                if let last = lastBar, abs(last.y - barY) < 0.004, t >= last.time - slack - 0.5,
+                // The exact time read in the last minute, carried on by the clock, is better
+                // than the bar: the bar only counts when it shows a real jump (a seek).
+                let exactNow = lastPlayerTimeReading.flatMap { clock - $0.clock < 60 ? $0.time + (clock - $0.clock) : nil }
+                if let exactNow, abs(t - exactNow) < max(3, slack + 1.5) {
+                    // Agrees with the exact time: nothing new.
+                } else if let last = lastBar, abs(last.y - barY) < 0.004, t >= last.time - slack - 0.5,
                    t <= last.time + (clock - last.clock) + slack + 1.5 {
                     followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
                 } else if let last = lastBar {
@@ -2031,7 +2049,9 @@ final class LyricsSession {
         let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
         // A song found from its title has no position until its words are heard.
         let unplaced = phase == .following && songUnplaced
-        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced
+        // A remix, or a video whose clock isn't the lyrics': only the sung words keep it in time.
+        let followsWords = phase == .following && (isRemixVideo || (videoClockUnreliable != nil && videoClockUnreliable == lastScreenTitle))
+        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         singing.latency = soundLatency
@@ -2405,6 +2425,8 @@ final class LyricsSession {
     private var captionChecks: Set<String> = []
     /// The last exact time read off the player ("1:23"), to check the progress bar against.
     private var lastPlayerTimeReading: (time: TimeInterval, clock: TimeInterval)?
+    /// The video (by screen title) whose clock turned out not to be the lyrics' timeline.
+    private var videoClockUnreliable: String?
     private var playerOffsetSettled = false
 
     /// The video's length from its time label, and the title it was read under.
@@ -2514,7 +2536,7 @@ final class LyricsSession {
         // there, and they carry on from it.
         guard playbackStop == nil else { return }
         // A remix's clock isn't the original song's: its time would put the lyrics anywhere.
-        guard !isRemixVideo else {
+        guard !isRemixVideo, videoClockUnreliable != lastScreenTitle else {
             if !loggedRemixClock { loggedRemixClock = true; print("[Undersong] \(versionLabel ?? "remix"): not following the video's clock, its timing differs from the original's") }
             return
         }
@@ -2956,6 +2978,22 @@ final class LyricsSession {
             // little before it): show each line a moment later so it lands on the singing.
             // Stopped: hold the line that was showing when it paused; nothing after the end.
             position = playbackStop == .ended ? nil : medley.position(atClock: (heldAt ?? now) + lead + syncNudge - Self.displayDelay)
+            // "(music playing)" only when nobody is singing: a voice heard means the timing
+            // is a little off, so show the line coming up (or keep the last one) instead.
+            if let p = position, p.isBreak, playbackStop == nil, let shown = lyrics, voiceHeardRecently(at: now) {
+                let lines = shown.lines
+                let hasWords: (Int) -> Bool = { lines.indices.contains($0) && !lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty }
+                let intro = (lines.first?.start ?? 0) > (medley.activeTracker?.lyricTime(atClock: now) ?? 0)
+                if let next = p.upcomingLineIndex, hasWords(next), (p.upcomingIn ?? .infinity) < (intro ? 10 : 6) {
+                    position = .init(lineIndex: next, lineProgress: 0, wordIndex: 0)
+                } else if !intro, hasWords(p.lineIndex) {
+                    position = .init(lineIndex: p.lineIndex, lineProgress: 1, wordIndex: max(0, lines[p.lineIndex].words.count - 1))
+                }
+                if position?.isBreak == false, now - lastVoiceBreakLog > 20 {
+                    lastVoiceBreakLog = now
+                    print("[Undersong] a voice is heard where the lyrics have a break: showing line \(position?.lineIndex ?? -1) instead")
+                }
+            }
             if let p = position, p.isBreak {
                 if currentBreak == nil || currentBreak?.next != p.upcomingLineIndex {
                     currentBreak = (p.upcomingLineIndex, max(1, p.upcomingIn ?? 6))
@@ -3038,6 +3076,7 @@ final class LyricsSession {
         captionTimes = []
         loggedRemixClock = false
         lastPlayerTimeReading = nil
+        videoClockUnreliable = nil
         playerDuration = nil
         videoLengthLookups = []
         captionedVideo = nil

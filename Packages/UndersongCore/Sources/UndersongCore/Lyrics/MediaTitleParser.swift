@@ -112,6 +112,12 @@ public enum MediaTitleParser {
             let label = title[r].trimmingCharacters(in: CharacterSet(charactersIn: "()[] "))
             if label.count <= 60, !label.lowercased().hasPrefix("from") { return label }
         }
+        // A producer's tag on its own: "Tumhe Jo Maine Dekha (FarooqGotAudio)", often cut
+        // short on screen ("(FarooqGotAudio…").
+        if let r = title.range(of: producerTag, options: .regularExpression) {
+            let label = title[r].trimmingCharacters(in: CharacterSet(charactersIn: "()[] .…"))
+            if !label.isEmpty { return label }
+        }
         // "Song - DJ X Remix", "Song | Hip Hop/Trap Mix"
         let parts = title.components(separatedBy: CharacterSet(charactersIn: "|｜–—")).flatMap { $0.components(separatedBy: " - ") }
         for part in parts.dropFirst() {
@@ -126,7 +132,11 @@ public enum MediaTitleParser {
     public static func isRearranged(_ label: String) -> Bool {
         label.range(of: #"\b(remix|re-?mix|mix|edit|bootleg|rework|flip|trap|refix|club|dj|mashup|medley)\b"#,
                     options: [.regularExpression, .caseInsensitive]) != nil
+            || label.range(of: #"^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*){2,}$"#, options: .regularExpression) != nil
     }
+
+    /// A bracketed name written as one CamelCase word, the way remix producers tag uploads.
+    static let producerTag = #"[\(\[]\s*[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*){2,}\s*(?:[\)\]]|…|\.\.\.|$)"#
 
     /// Songs a video's description credits: remix and cover uploads usually say what they
     /// remix ("Original Song: Baazigar O Baazigar", "Singers: Kumar Sanu, Alka Yagnik").

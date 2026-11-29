@@ -48,4 +48,11 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertNil(MediaTitleParser.versionLabel("Teri Meri (From \"Bodyguard\")"))
         XCTAssertNil(MediaTitleParser.versionLabel("Main Hoon Na - Full Song | Shah Rukh Khan"))
     }
+
+    func testProducerTagIsARemix() {
+        XCTAssertEqual(MediaTitleParser.versionLabel("Tumhe Jo Maine Dekha (FarooqGotAudio)"), "FarooqGotAudio")
+        XCTAssertEqual(MediaTitleParser.versionLabel("Tumhe Jo Maine Dekha (FarooqGotAudio…"), "FarooqGotAudio")
+        XCTAssertTrue(MediaTitleParser.isRearranged("FarooqGotAudio"))
+        XCTAssertNil(MediaTitleParser.versionLabel("Tumhe Jo Maine Dekha (Main Hoon Na)"))
+    }
 }
