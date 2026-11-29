@@ -1138,7 +1138,11 @@ final class LyricsSession {
             if noRealSong {
                 // Don't show a guess that looks unlikely for this listener (an English rap
                 // track while a Hindi song plays): say "Checking the song…" instead.
-                let plausible = recentMatches.filter { !looksForeign($0.identity) }
+                // Nor one already found to have no lyrics anywhere (a library beat), or turned down.
+                let plausible = recentMatches.filter { m in
+                    !looksForeign(m.identity) && rejectedGroups[m.group].map { now - $0 >= 300 } ?? true
+                        && !(candidateLyrics[m.group].map { $0 == nil } ?? false)
+                }
                 let leader = Set(plausible.map(\.group)).max { playbackChain($0) < playbackChain($1) }
                 // Only a song heard twice in step with the clock: matches that jump around the
                 // song ("Barz" at 12 s, then 17 s, then 5 s) are recognition guessing.
@@ -2569,7 +2573,17 @@ final class LyricsSession {
         guard pendingVerification?.group == p.group else { return }
         guard let lyrics = candidateLyrics[p.group] ?? nil else {
             // No lyrics to check against: nothing to show either; let the normal path decide.
-            if p.early || (conflictsWithTitle(p.identity) && isTitleSongShown) { pendingVerification = nil } else { accept(p, why: "no lyrics to check") }
+            // Clear singing over a match with no lyrics anywhere: recognition heard the beat (a
+            // remix's library loop, "Focused Riverlight"), not the song being sung.
+            let singing = Self.distinctWords(cloudWords.filter { $0.time >= p.since - 15 })
+            if p.early || (conflictsWithTitle(p.identity) && isTitleSongShown) || singing >= 5 {
+                if singing >= 5 {
+                    print("[Undersong] \(p.identity.title): no lyrics, but \(singing) sung words heard: the beat, not the song")
+                    rejectedGroups[p.group] = now
+                    if let shown = tentativeSong, matchingGroup(for: shown) == p.group { tentativeSong = nil }
+                }
+                pendingVerification = nil
+            } else { accept(p, why: "no lyrics to check") }
             return
         }
         let heard = cloudWords.filter { $0.time >= p.since - 10 }

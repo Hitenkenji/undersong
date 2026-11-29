@@ -42,9 +42,14 @@ export interface Env {
   GEMINI_API_KEY?: string;
   /** Gemini model id (default below). */
   GEMINI_MODEL?: string;
+  /** Used while the main model is over its quota (a free-tier key allows the newest model little). */
+  GEMINI_FALLBACK_MODEL?: string;
 }
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const DEFAULT_GEMINI_FALLBACK = "gemini-2.5-flash";
+/** Models that said "quota exceeded", until when (per Worker instance): skipped till then. */
+const geminiOverQuota = new Map<string, number>();
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CACHE_TTL = 60 * 60 * 24 * 90;
@@ -340,8 +345,10 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
  * One generateContent call. Thinking is kept low (the song is playing); a model that
  * doesn't take that setting gets the call again without it.
  */
-async function gemini(env: Env, model: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
+async function gemini(env: Env, wanted: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
                       timeoutMs: number, thinkingLevel = "low"): Promise<any> {
+  const fallback = env.GEMINI_FALLBACK_MODEL || DEFAULT_GEMINI_FALLBACK;
+  let model = (geminiOverQuota.get(wanted) ?? 0) > Date.now() && fallback !== wanted ? fallback : wanted;
   const deadline = Date.now() + timeoutMs;
   const started = Date.now();
   const call = async (thinking: boolean) => {
@@ -360,8 +367,15 @@ async function gemini(env: Env, model: string, system: string, parts: unknown[],
     });
   };
   let r = await call(true);
-  // Busy for a moment (503) or rate-limited: one more try while there's time.
-  if ((r.status === 503 || r.status === 429) && deadline - Date.now() > 3000) {
+  // Over this model's quota: use the fallback model for the next 10 minutes.
+  if (r.status === 429 && model !== fallback && deadline - Date.now() > 2000) {
+    geminiOverQuota.set(model, Date.now() + 10 * 60_000);
+    console.log(`gemini ${model} over quota: using ${fallback}`);
+    model = fallback;
+    r = await call(true);
+  }
+  // Busy for a moment: one more try while there's time.
+  if (r.status === 503 && deadline - Date.now() > 3000) {
     await new Promise((done) => setTimeout(done, 300));
     r = await call(true);
   }
