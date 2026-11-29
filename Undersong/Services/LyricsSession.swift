@@ -461,6 +461,9 @@ final class LyricsSession {
         let options = DisplayScript.options(for: originalScript, language: language)
         if settings.hasChosenDisplayScript(for: language) {
             let choice = settings.displayScript(for: language)
+            // "Original" for Urdu means Urdu's own letters: lines heard as they're sung (and
+            // some lyrics copies) come in Hindi letters, so they're shown in Urdu script.
+            if choice == .original, language == .urdu, originalScript == .devanagari, options.contains(.urdu) { return .urdu }
             return options.contains(choice) ? choice : .original
         }
         // Nothing picked for this language yet. Hindi, Urdu and Punjabi share their words and

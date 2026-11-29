@@ -164,4 +164,14 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertNil(ScreenTextInterpreter.channel(in: "Haare Haare (FarooqGotAudio Remix)"))
         XCTAssertNil(ScreenTextInterpreter.channel(in: "1.2M views 2y ago"))
     }
+
+    func testPlaylistHeaderIsNotATitle() {
+        var reader = ScreenTextInterpreter()
+        let items = [ScreenTextInterpreter.Item(text: "Bollywood farooq 1/19", x: 0.05, y: 0.45, w: 0.5, h: 0.03),
+                     ScreenTextInterpreter.Item(text: "Comments 106", x: 0.05, y: 0.52, w: 0.3, h: 0.02)]
+        _ = reader.read(items)
+        XCTAssertNil(reader.read(items).title)
+        XCTAssertNotNil(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Bollywood farooq 1/19", range: NSRange(location: 0, length: 21)))
+        XCTAssertNil(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Dil Ne Yeh Kaha Hai Dil Se (FarooqGotAudio)", range: NSRange(location: 0, length: 43)))
+    }
 }
