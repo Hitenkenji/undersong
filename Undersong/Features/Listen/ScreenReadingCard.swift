@@ -45,8 +45,17 @@ enum BroadcastLauncher {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         picker.preferredExtension = "com.undersong.app.broadcast"
         picker.showsMicrophoneButton = false
+        picker.alpha = 0.01
+        // The picker's button only presents its sheet from a view that's on screen.
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        self.picker?.removeFromSuperview()
+        window?.addSubview(picker)
         self.picker = picker
-        for case let button as UIButton in picker.subviews { button.sendActions(for: .allTouchEvents) }
+        print("[Undersong] broadcast sheet: opening (window \(window == nil ? "missing" : "found"))")
+        for case let button as UIButton in picker.subviews { button.sendActions(for: .touchUpInside) }
     }
 }
 
