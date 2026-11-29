@@ -959,6 +959,7 @@ final class LyricsSession {
     }
     /// The song a title (screen, Share, Safari) pointed to, and when.
     private var titleSong: (identity: SongIdentity, at: TimeInterval)?
+    private var lastTitleFirstLog: TimeInterval = 0
     private var lastTitleTrustLog: TimeInterval = 0
 
     private var triedVersionsAt: [String: TimeInterval] = [:]
@@ -1110,6 +1111,19 @@ final class LyricsSession {
             tentativeSong = nil
             let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
+            return
+        }
+        // The title on screen comes first: while it's being looked up, or once its song is
+        // showing, recognition naming another song is ignored (a remix's beat, a library
+        // loop). Only when the singing has shown the title's lyrics are wrong does it count.
+        // (Not in a mashup: there recognition names each part as it comes.)
+        if viaMic, !mashupMode, isScreenReading, let onScreen = lastScreenTitle, Self.looksLikeSongTitle(onScreen),
+           !MediaTitleParser.mashupWords.contains(where: onScreen.lowercased().contains),
+           isResolvingTitle || (isTitleSongShown && lyricsCheck != .unconfirmed && conflictsWithTitle(identity)) {
+            if now - lastTitleFirstLog > 15 {
+                lastTitleFirstLog = now
+                print("[Undersong] match \(identity.title): ignored, the title on screen names the song")
+            }
             return
         }
         // Song recognition sometimes mis-hears a song (a cover, a similar beat) for a few
