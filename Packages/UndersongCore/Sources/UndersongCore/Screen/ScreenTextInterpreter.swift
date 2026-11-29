@@ -29,6 +29,23 @@ public struct ScreenTextInterpreter: Sendable {
         public var playerTime: TimeInterval?
         /// The video's length from the same label ("4:56"), in seconds.
         public var playerDuration: TimeInterval?
+        /// The uploader's channel under the title ("@farooqgotaudio", or the name beside its
+        /// subscriber count): it finds the exact upload when the title is cut short.
+        public var channel: String?
+    }
+
+    /// "@farooqgotaudio 1.2M views 2y ago …more" → "farooqgotaudio";
+    /// "FarooqGotAudio 45.2K subscribers" → "FarooqGotAudio".
+    public static func channel(in text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if let r = t.range(of: #"^@[\w.\-]{3,40}"#, options: .regularExpression) {
+            return String(t[r].dropFirst())
+        }
+        if let r = t.range(of: #"\s+\d[\d.,]*\s*[KMB]?\s+subscribers\b.*$"#, options: [.regularExpression, .caseInsensitive]) {
+            let name = t[..<r.lowerBound].trimmingCharacters(in: .whitespaces)
+            if name.count >= 3, name.count <= 40, !name.contains("•") { return name }
+        }
+        return nil
     }
 
     /// "1:23 / 4:56" → 83.
@@ -183,8 +200,12 @@ public struct ScreenTextInterpreter: Sendable {
         let freshSet = Set(fresh)
         let captions = usable.filter { freshSet.contains($0.text) && Self.isCaptionPlace($0, landscape: landscape) }.map(\.text)
         let label = usable.first { Self.playerTime(in: $0.text) != nil }?.text
+        // The channel sits just under the title, before the comments.
+        let channel = landscape ? nil : usable.filter { $0.y > 0.26 && $0.y < 0.62 }.sorted { $0.y < $1.y }
+            .lazy.compactMap { Self.channel(in: $0.text) }.first
         return Reading(title: confirmedTitle, newLines: fresh, captions: captions,
-                       playerTime: label.flatMap(Self.playerTime(in:)), playerDuration: label.flatMap(Self.playerDuration(in:)))
+                       playerTime: label.flatMap(Self.playerTime(in:)), playerDuration: label.flatMap(Self.playerDuration(in:)),
+                       channel: channel)
     }
 
     static let englishWords: Set<String> = [

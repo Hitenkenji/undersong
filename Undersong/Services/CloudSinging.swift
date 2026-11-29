@@ -17,6 +17,10 @@ final class CloudSinging: @unchecked Sendable {
     /// The current song's words (when it's known but not yet placed, or a remix): Whisper
     /// hears faint singing through a heavy beat far better when it knows the vocabulary.
     var prompt: String?
+    /// The song (or video title) this is from, and the line heard just before: they help
+    /// the online listener make out the words.
+    var songTitle: String?
+    var before: String?
     /// How long the sound took to reach us (mic or the phone's own sound), set by the session.
     var latency: TimeInterval = 0
 
@@ -78,13 +82,15 @@ final class CloudSinging: @unchecked Sendable {
         if let language { query.append(URLQueryItem(name: "language", value: language)) }
         let prompt = self.prompt
         if let prompt, !prompt.isEmpty { query.append(URLQueryItem(name: "prompt", value: prompt)) }
+        if let title = songTitle, !title.isEmpty { query.append(URLQueryItem(name: "song", value: String(title.prefix(200)))) }
+        if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { return }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
-        request.httpBody = Self.wav(clip)
+        request.httpBody = Self.wav(Self.withoutBass(clip))
         var sum = 0.0
         for sample in clip { let x = Double(sample); sum += x * x }
         let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
@@ -103,7 +109,7 @@ final class CloudSinging: @unchecked Sendable {
             }
             self?.lock.withLock { self?.failures = 0 }
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            print("[Undersong] singing online (\(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
             if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) {
@@ -160,6 +166,31 @@ final class CloudSinging: @unchecked Sendable {
     private func noteFailure(_ why: String) {
         let n: Int = lock.withLock { failures += 1; return failures }
         if n <= 3 || n % 10 == 0 { print("[Undersong] singing online failed (\(n)): \(why)") }
+    }
+
+    /// Takes out the bass below the voice (a remix's 808s and kick drum), which drowns the
+    /// singing for the listener online, and evens the level out. Two passes of a 2nd-order
+    /// Butterworth high-pass at 160 Hz, then the loudest peak brought to 90 %.
+    static func withoutBass(_ clip: [Int16]) -> [Int16] {
+        guard !clip.isEmpty else { return clip }
+        let sqrt2 = 2.0.squareRoot()
+        let w = tan(Double.pi * 160 / sampleRate)
+        let k = 1 / (1 + sqrt2 * w + w * w)
+        let b0 = k, b1 = -2 * k, b2 = k
+        let a1 = 2 * (w * w - 1) * k, a2 = (1 - sqrt2 * w + w * w) * k
+        var x = clip.map { Double($0) }
+        for _ in 0..<2 {
+            var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+            for i in x.indices {
+                let x0 = x[i]
+                let y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2 = x1; x1 = x0; y2 = y1; y1 = y0
+                x[i] = y0
+            }
+        }
+        let peak = x.reduce(0) { max($0, abs($1)) }
+        let gain = peak > 1 ? min(8, 0.9 * 32767 / peak) : 1
+        return x.map { Int16(max(-32767, min(32767, $0 * gain))) }
     }
 
     /// 16-bit mono PCM WAV.

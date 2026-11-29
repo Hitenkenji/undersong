@@ -4,9 +4,11 @@
  * POST /v1/translate  { song, source?, target, lines[], includePoetic?, includeNotes? }
  *   -> { lines: [{ index, meaning, transliteration?, poetic?, note? }] }
  *
- * Two engines:
+ * Three engines:
  * - Cloudflare Workers AI (default, free daily allowance): an open model, no API key.
- * - Claude (set PROVIDER = "anthropic" and the ANTHROPIC_API_KEY secret): best quality.
+ * - Gemini (the GEMINI_API_KEY secret): used for translation and for hearing the singing
+ *   when the key is set; Workers AI stays the fallback.
+ * - Claude (set PROVIDER = "anthropic" and the ANTHROPIC_API_KEY secret).
  *
  * It never stores lyric text. With the optional TRANSLATIONS KV namespace it keeps the
  * translated lines, keyed by a hash of the request, so a song is translated once and
@@ -35,7 +37,14 @@ export interface Env {
   LLM_DAILY_NEURONS?: string;
   /** Genius API client access token (free): its search matches lyrics text. */
   GENIUS_TOKEN?: string;
+  /** Google Gemini API key (AI Studio): hears singing through music far better than Whisper,
+   *  and translates Urdu, Hindi, Punjabi, Farsi and Arabic poetry well. */
+  GEMINI_API_KEY?: string;
+  /** Gemini model id (default below). */
+  GEMINI_MODEL?: string;
 }
+
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CACHE_TTL = 60 * 60 * 24 * 90;
@@ -55,6 +64,11 @@ interface TranslateRequest {
   lines: string[];
   includePoetic?: boolean;
   includeNotes?: boolean;
+  /** The lines just before these, for context only (live lines heard as the song plays). */
+  context?: string[];
+  /** The lines were written down from the singing (speech recognition over music), so a
+   *  word here and there may be misheard. */
+  heard?: boolean;
 }
 
 const MAX_LINES = 150;
@@ -99,6 +113,14 @@ function systemPrompt(req: TranslateRequest): string {
       ? '- "note": only when needed, one short sentence explaining an idiom, poetic reference ' +
         "(ghazal imagery, Sufi terms) or wordplay a literal translation would miss. Omit it otherwise."
       : "",
+    req.heard
+      ? "These lines were written down by speech recognition while the song played over loud music, " +
+        "so some words may be misheard (a similar-sounding word, a split or merged word). Translate what the " +
+        "singer most likely sang, using the song, the lines before and common lyrics in this language. " +
+        'Give the corrected line in "transliteration". If a line is only noise or makes no sense at all, ' +
+        'set "meaning" to an empty string rather than guessing.'
+      : "",
+    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
 }
@@ -118,6 +140,10 @@ function validate(body: unknown): TranslateRequest | string {
     lines: b.lines,
     includePoetic: !!b.includePoetic,
     includeNotes: b.includeNotes !== false,
+    context: Array.isArray(b.context)
+      ? b.context.filter((l): l is string => typeof l === "string" && l.trim().length > 0).slice(-6).map((l) => l.slice(0, MAX_LINE_CHARS))
+      : undefined,
+    heard: b.heard === true,
   };
 }
 
@@ -151,8 +177,10 @@ export default {
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
 
-    const provider = env.PROVIDER === "anthropic" && env.ANTHROPIC_API_KEY ? "anthropic" : "workers-ai";
-    const model = provider === "anthropic" ? env.CLAUDE_MODEL || "claude-opus-5-5" : env.AI_MODEL || DEFAULT_AI_MODEL;
+    const provider = env.PROVIDER === "anthropic" && env.ANTHROPIC_API_KEY ? "anthropic"
+      : env.GEMINI_API_KEY && env.PROVIDER !== "workers-ai-only" ? "gemini" : "workers-ai";
+    const model = provider === "anthropic" ? env.CLAUDE_MODEL || "claude-opus-5-5"
+      : provider === "gemini" ? env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL : env.AI_MODEL || DEFAULT_AI_MODEL;
     const cacheKey = await hashKey(model, parsed);
     if (env.TRANSLATIONS) {
       const hit = await env.TRANSLATIONS.get(cacheKey);
@@ -160,15 +188,23 @@ export default {
     }
 
     let out: { lines: TranslatedLine[]; engine?: string };
+    let engine: string = provider;
     try {
       if (provider === "anthropic") {
         out = await translateWithClaude(env, model, parsed);
+      } else if (provider === "gemini" && (out = await translateWithGemini(env, model, parsed).catch((e) => {
+        console.error("gemini translate failed", String((e as Error)?.message ?? e).slice(0, 200));
+        return { lines: [] };
+      })).lines.length > 0) {
+        // Gemini answered.
       } else {
+        engine = "workers-ai";
+        const aiModel = env.AI_MODEL || DEFAULT_AI_MODEL;
         if (!env.AI) return json({ error: "Workers AI binding missing." }, 500);
         if (!(await llmAllowed(env))) {
           return json({ error: "Today's online translations are used up: translating on the phone instead." }, 429);
         }
-        const run = await translateWithWorkersAI(env.AI, model, parsed);
+        const run = await translateWithWorkersAI(env.AI, aiModel, parsed);
         out = { lines: run.lines };
         await recordNeurons(env, run.neurons);
       }
@@ -184,10 +220,11 @@ export default {
       return json({ error: "Translation service error." }, 502);
     }
 
-    out.engine = provider;
+    out.engine = engine;
     const body = JSON.stringify(out);
     // Only cache complete answers, so a partial reply gets another try next time.
-    if (env.TRANSLATIONS && out.lines.length >= parsed.lines.filter((l) => l.trim()).length) {
+    // A fallback engine's answer isn't kept under the main engine's key.
+    if (env.TRANSLATIONS && engine === provider && out.lines.length >= parsed.lines.filter((l) => l.trim()).length) {
       await env.TRANSLATIONS.put(cacheKey, body, { expirationTtl: CACHE_TTL });
     }
     return new Response(body, { headers: { "content-type": "application/json; charset=utf-8" } });
@@ -254,13 +291,15 @@ async function recordNeurons(env: Env, neurons: number): Promise<void> {
 }
 
 async function hashKey(model: string, req: TranslateRequest): Promise<string> {
-  const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines]);
+  const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines,
+    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : [])]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   return "t1:" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function numbered(req: TranslateRequest, indices: number[]): string {
-  return `Song: ${req.song.title} by ${req.song.artist}\n` + indices.map((i) => `${i}. ${req.lines[i]}`).join("\n");
+  const context = (req.context ?? []).map((l) => `context. ${l}`);
+  return `Song: ${req.song.title} by ${req.song.artist}\n` + [...context, ...indices.map((i) => `${i}. ${req.lines[i]}`)].join("\n");
 }
 
 function clean(lines: TranslatedLine[], req: TranslateRequest): TranslatedLine[] {
@@ -291,6 +330,125 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
   const text = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
   const out = JSON.parse(text) as { lines: TranslatedLine[] };
   return { lines: clean(out.lines, req) };
+}
+
+// MARK: - Gemini
+
+/**
+ * One generateContent call. Thinking is kept low (the song is playing); a model that
+ * doesn't take that setting gets the call again without it.
+ */
+async function gemini(env: Env, model: string, system: string, parts: unknown[], schema: unknown, maxTokens: number): Promise<any> {
+  const call = async (thinking: boolean) => {
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: "application/json", responseSchema: schema, temperature: 0, maxOutputTokens: maxTokens,
+    };
+    if (thinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
+    return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!.trim() },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts }], generationConfig }),
+    });
+  };
+  let r = await call(true);
+  if (r.status === 400) {
+    const why = await r.text();
+    if (!/thinking/i.test(why)) throw new HttpError(502, `Gemini 400: ${why.slice(0, 160)}`);
+    r = await call(false);
+  }
+  if (!r.ok) throw new HttpError(r.status === 429 ? 429 : 502, `Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  const body = (await r.json()) as any;
+  const text = (body?.candidates?.[0]?.content?.parts || []).map((p: any) => (typeof p?.text === "string" && !p.thought ? p.text : "")).join("");
+  if (!text) throw new HttpError(502, `Gemini gave no answer (${body?.candidates?.[0]?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
+  return JSON.parse(extractJSON(text));
+}
+
+const GEMINI_TRANSLATION_SCHEMA = {
+  type: "OBJECT",
+  required: ["lines"],
+  properties: {
+    lines: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        required: ["index", "meaning", "transliteration"],
+        properties: {
+          index: { type: "INTEGER" },
+          meaning: { type: "STRING" },
+          transliteration: { type: "STRING" },
+          poetic: { type: "STRING" },
+          note: { type: "STRING" },
+        },
+      },
+    },
+  },
+};
+
+async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
+  const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
+  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], GEMINI_TRANSLATION_SCHEMA, 8192);
+  return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index) };
+}
+
+const LANGUAGE_HINTS: Record<string, string> = {
+  hi: "Hindi or Urdu (Hindustani), maybe with Punjabi or English mixed in. Write it in Devanagari",
+  ur: "Urdu or Hindi (Hindustani). Write it in Devanagari",
+  pa: "Punjabi. Write it in Gurmukhi",
+  fa: "Farsi (Persian). Write it in Persian script",
+  ar: "Arabic. Write it in Arabic script",
+};
+
+const GEMINI_HEARING_SCHEMA = {
+  type: "OBJECT",
+  required: ["lines"],
+  properties: {
+    language: { type: "STRING" },
+    lines: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        required: ["text"],
+        properties: { text: { type: "STRING" }, start: { type: "NUMBER" }, end: { type: "NUMBER" } },
+      },
+    },
+  },
+};
+
+/** Writes down the sung words in a clip with Gemini, which follows a voice through a remix's beat. */
+async function hearWithGemini(env: Env, audio: string, seconds: number, language: string, song: string,
+                              vocabulary: string, before: string): Promise<{ text: string; language: string | null; segments: { t: string; s: number; e: number }[] }> {
+  const hint = LANGUAGE_HINTS[language] ?? (language ? `language code "${language}"` : "");
+  const system = [
+    "You write down the lyrics being sung in a short clip of music, for live subtitles in a lyrics app.",
+    "- Only the lead singing (and any rap). Ignore the beat, instruments, echoes and crowd noise.",
+    "- Write exactly what is sung in the language it is sung in. Never translate. Never add words that aren't sung.",
+    hint ? `- The song is probably in ${hint}; English words stay in English.` : "- Use each language's usual script.",
+    "- One entry per sung line, with its start and end in seconds from the start of the clip.",
+    "- The first and last words may be cut off by the clip's edges: leave out a half-heard word.",
+    "- If nothing is sung (only music, humming or silence), return no lines.",
+  ].join("\n");
+  const user = [
+    `This clip is ${seconds.toFixed(1)} s long.`,
+    song ? `It is from: ${song}.` : "",
+    vocabulary ? `Words this song uses (only write them if you hear them): ${vocabulary}` : "",
+    before ? `The line sung just before this clip: ${before}` : "",
+  ].filter(Boolean).join("\n");
+  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const out = await gemini(env, model, system, [{ text: user }, { inline_data: { mime_type: "audio/wav", data: audio } }], GEMINI_HEARING_SCHEMA, 1024);
+  const segments: { t: string; s: number; e: number }[] = [];
+  for (const line of Array.isArray(out?.lines) ? out.lines : []) {
+    const t = typeof line?.text === "string" ? line.text.trim() : "";
+    if (!t || isWhisperHallucination(t)) continue;
+    const s = typeof line.start === "number" && line.start >= 0 && line.start <= seconds ? line.start : NaN;
+    const e = typeof line.end === "number" && line.end >= 0 && line.end <= seconds + 0.5 ? line.end : NaN;
+    segments.push({ t, s, e });
+  }
+  // Times are optional: spread lines without them over the clip, in order.
+  segments.forEach((seg, i) => {
+    if (Number.isNaN(seg.s)) seg.s = (seconds * i) / segments.length;
+    if (Number.isNaN(seg.e) || seg.e < seg.s) seg.e = Math.min(seconds, seg.s + seconds / segments.length);
+  });
+  return { text: segments.map((x) => x.t).join(" "), language: typeof out?.language === "string" ? out.language : language || null, segments };
 }
 
 /** Extra guidance for open models, which need more steering than Claude on song poetry. */
@@ -468,6 +626,20 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   const language = (url.searchParams.get("language") || "").slice(0, 5);
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  // Gemini first when it's set up: it follows a voice through a heavy beat, where Whisper
+  // hears single words or makes things up. Whisper is the fallback.
+  if (env.GEMINI_API_KEY && url.searchParams.get("engine") !== "whisper") {
+    try {
+      const seconds = Math.max(0, (bytes.length - 44) / 32000);
+      const heard = await hearWithGemini(env, btoa(binary), seconds, language,
+        (url.searchParams.get("song") || "").slice(0, 200).trim(),
+        (url.searchParams.get("prompt") || "").slice(0, 400).trim(),
+        (url.searchParams.get("before") || "").slice(0, 300).trim());
+      return json({ ...heard, words: [], dropped: 0, engine: "gemini" });
+    } catch (e) {
+      console.error("gemini hearing failed", e instanceof Error ? e.message.slice(0, 200) : e);
+    }
+  }
   try {
     // No vad_filter: its voice detector is made for speech, and over a remix's beat it cut the
     // singing down to single words. Made-up phrases are filtered below instead.
@@ -504,7 +676,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     let text = String(out?.text || "").trim();
     if (dropped) text = segments.map((x) => x.t).join(" ");
     else if (isWhisperHallucination(text)) text = "";
-    return json({ text, language: out?.transcription_info?.language || language || null, words, segments, dropped });
+    return json({ text, language: out?.transcription_info?.language || language || null, words, segments, dropped, engine: "whisper" });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);

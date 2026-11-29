@@ -1617,6 +1617,10 @@ final class LyricsSession {
             print("[Undersong] no screen title for \(Int(SessionClock.now - lastTitleSeenAt)) s (landscape \(body["landscape"] as? Bool ?? false)); rows y/h/x: \(rows.joined(separator: " · "))")
         }
         #endif
+        if let channel = reading.channel, channel != screenChannel?.name || reading.title != nil && reading.title != screenChannel?.title {
+            if channel != screenChannel?.name { print("[Undersong] channel on screen: \(channel)") }
+            screenChannel = (channel, reading.title ?? lastScreenTitle)
+        }
         if let title = reading.title {
             // A new title on screen means a new video: expect a new song right away.
             let previous = lastScreenTitle
@@ -2025,6 +2029,9 @@ final class LyricsSession {
         } else {
             singing.prompt = nil
         }
+        // The song or video's name, and the last line heard: context for the listener online.
+        singing.songTitle = mashupName ?? lastScreenTitle ?? song.map { "\($0.title) by \($0.artist)" }
+        singing.before = phase == .transcribing ? lyrics?.lines.last?.text : nil
     }
 
     private var promptCache: (key: String, words: String)?
@@ -2409,8 +2416,18 @@ final class LyricsSession {
     /// title, the description's credits, the length, captions), so each video costs one.
     private var videoLookups: [String: Task<YouTubeTimeline.Video?, Never>] = [:]
 
+    /// The channel under the video's title, and the title it was seen with.
+    private var screenChannel: (name: String, title: String?)?
+
     private func lookUpVideo(_ screenTitle: String) async -> YouTubeTimeline.Video? {
-        let query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
+        var query = screenTitle.replacingOccurrences(of: #"\s*(\.\.\.|…)$"#, with: "", options: .regularExpression)
+        // The uploader's name finds the exact upload (a remixer's own channel), not another
+        // video with the same song in its title.
+        if let channel = screenChannel, channel.title == screenTitle,
+           !TextNormalizer.normalize(query).replacingOccurrences(of: " ", with: "")
+               .contains(TextNormalizer.normalize(channel.name).replacingOccurrences(of: " ", with: "")) {
+            query += " " + channel.name
+        }
         if let pending = videoLookups[query] { return await pending.value }
         let task = Task { await YouTubeTimeline.viaBackend(id: nil, query: query) }
         videoLookups[query] = task
@@ -2655,9 +2672,39 @@ final class LyricsSession {
         return best
     }
 
+    /// The real lyrics of the songs this could be (a remix's original, a mashup's songs).
+    private var lyricsToSnapTo: [Lyrics] {
+        var copies = Array(songLyrics.values) + timelineSongs.values.map { $0.lyrics }
+        if let key = remixReturnKey, let original = songLyrics[key] { copies.insert(original, at: 0) }
+        return copies.filter { $0.source != .audio }
+    }
+
     private func appendHeardLine(_ text: String) {
         guard var lyrics else { return }
         let language = songLanguage ?? .english
+        // A line the song really has (a remix singing the original's words): show it as the
+        // lyrics spell it, with its translation, instead of the words as misheard.
+        if let match = HeardLineMatcher.match(text, in: lyricsToSnapTo, language: language) {
+            let recent = Set(lyrics.lines.suffix(3).map(\.text))
+            let fresh = match.lines.filter { !recent.contains($0.text) }
+            guard !fresh.isEmpty else { return }
+            print("[Undersong] heard line is in the lyrics (\(Int(match.similarity * 100))%): showing the lyric")
+            var untranslated: [Int] = []
+            for known in fresh {
+                var line = LyricLine(id: lyrics.lines.count, start: nil, text: known.text, translation: known.translation,
+                                     transliteration: known.transliteration, source: .audio)
+                if line.transliteration == nil {
+                    line.transliteration = Script.detect(in: known.text) == .latin ? known.text
+                        : Transliterator.romanize(known.text, language: language, style: settings.romanizationStyle).text
+                }
+                if line.translation == nil { untranslated.append(line.id) }
+                lyrics.lines.append(line)
+            }
+            self.lyrics = lyrics
+            if let last = lyrics.lines.last { position = .init(lineIndex: last.id, lineProgress: 1, wordIndex: last.words.count - 1) }
+            if !untranslated.isEmpty { Task { await translate(lines: untranslated) } }
+            return
+        }
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
         // Real English (a line sung in English) stays as it is.
         line.transliteration = ScreenTextInterpreter.looksEnglish(text)
@@ -2705,7 +2752,13 @@ final class LyricsSession {
             texts = ScriptConverter.devanagariForTranslation(originalTexts, from: lyrics.script)
             sourceLanguage = .hindi
         }
-        let request = TranslationRequest(song: song, source: sourceLanguage, target: target, lines: texts)
+        var request = TranslationRequest(song: song, source: sourceLanguage, target: target, lines: texts)
+        if source == .audio, let first = indices.min() {
+            // Lines heard as the song plays: the lines before them help the translator make
+            // sense of a misheard word.
+            request.context = lyrics.lines[max(0, first - 4)..<first].map(\.text).filter { !$0.isEmpty }
+            request.heard = true
+        }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         do {
             let translated = try await translator.translate(request)
@@ -2718,8 +2771,9 @@ final class LyricsSession {
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 current.lines[i].translation = t.meaning
                 // Prefer the model's transliteration where our rules were guessing.
-                if let tr = t.transliteration,
-                   Transliterator.romanize(current.lines[i].text, language: current.language, style: settings.romanizationStyle).certainty < 0.8 {
+                // A heard line's transliteration comes back corrected (misheard words fixed).
+                if let tr = t.transliteration, !tr.isEmpty, source == .audio
+                    || Transliterator.romanize(current.lines[i].text, language: current.language, style: settings.romanizationStyle).certainty < 0.8 {
                     current.lines[i].transliteration = tr
                 }
             }

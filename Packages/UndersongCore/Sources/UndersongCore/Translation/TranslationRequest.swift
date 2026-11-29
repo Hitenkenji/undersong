@@ -12,15 +12,22 @@ public struct TranslationRequest: Codable, Hashable, Sendable {
     public var includePoetic: Bool
     /// Ask for short notes on idioms, wordplay and poetic references.
     public var includeNotes: Bool
+    /// The lines sung just before these, for context only (live lines heard as the song plays).
+    public var context: [String]?
+    /// The lines were written down from the singing, so a word may be misheard: the
+    /// translator should go by what was most likely sung.
+    public var heard: Bool?
 
     public init(song: SongIdentity, source: SongLanguage?, target: SongLanguage, lines: [String],
-                includePoetic: Bool = false, includeNotes: Bool = true) {
+                includePoetic: Bool = false, includeNotes: Bool = true, context: [String]? = nil, heard: Bool? = nil) {
         self.song = song
         self.source = source
         self.target = target
         self.lines = lines
         self.includePoetic = includePoetic
         self.includeNotes = includeNotes
+        self.context = context
+        self.heard = heard
     }
 }
 

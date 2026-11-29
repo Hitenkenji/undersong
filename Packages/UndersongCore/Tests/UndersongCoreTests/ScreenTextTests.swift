@@ -157,4 +157,11 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertTrue(ScreenTextInterpreter.looksEnglish("I am here for you, don't be afraid"))
         XCTAssertFalse(ScreenTextInterpreter.looksEnglish("main hoon na tere saath"))
     }
+
+    func testChannelUnderTheTitle() {
+        XCTAssertEqual(ScreenTextInterpreter.channel(in: "@farooqgotaudio 1.2M views 2y ago ...more"), "farooqgotaudio")
+        XCTAssertEqual(ScreenTextInterpreter.channel(in: "FarooqGotAudio 45.2K subscribers"), "FarooqGotAudio")
+        XCTAssertNil(ScreenTextInterpreter.channel(in: "Haare Haare (FarooqGotAudio Remix)"))
+        XCTAssertNil(ScreenTextInterpreter.channel(in: "1.2M views 2y ago"))
+    }
 }

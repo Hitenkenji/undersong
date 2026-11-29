@@ -36,6 +36,15 @@ npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler deploy                    # prints a URL like https://undersong-api.<you>.workers.dev
 ```
 
+Optional, for the most accurate live lyrics: a Gemini API key (Google AI Studio › Get API key)
+hears singing through a remix's beat far better than Whisper, and translates Urdu, Hindi,
+Punjabi, Farsi and Arabic well. With it set, the API uses Gemini first and falls back to
+Workers AI on any error:
+
+```bash
+npx wrangler secret put GEMINI_API_KEY
+```
+
 Put that URL in `project.yml` as `UNDERSONG_API_BASE`, run `xcodegen`, and rebuild.
 It costs a few cents per new song; translations are then cached on the phone.
 
