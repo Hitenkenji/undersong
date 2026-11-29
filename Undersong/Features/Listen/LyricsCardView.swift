@@ -166,9 +166,36 @@ struct LyricsCardView: View {
                 Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
             }
             Spacer()
+            if session.song != nil { wrongSongMenu }
             if session.scriptOptions.count > 1 { scriptMenu }
             if let credit = session.lyricsCredit { SourceBadge(label: credit) }
         }
+    }
+
+    /// "Wrong song?": pick another song it could be, or translate what's sung instead.
+    private var wrongSongMenu: some View {
+        Menu {
+            let options = session.alternativeSongs
+            if !options.isEmpty {
+                Section("Is it one of these?") {
+                    ForEach(options, id: \.stableKey) { option in
+                        Button { Task { await session.choose(option) } } label: {
+                            Text(option.artist.isEmpty ? option.title : "\(option.title) · \(option.artist)")
+                        }
+                    }
+                }
+            }
+            Button { session.translateWhatsSung() } label: {
+                Label("Translate what's sung instead", systemImage: "waveform.and.mic")
+            }
+        } label: {
+            Image(systemName: "questionmark.circle")
+                .font(.subheadline.weight(.semibold))
+                .padding(8)
+                .background(.white.opacity(0.1), in: Circle())
+                .foregroundStyle(Theme.softInk)
+        }
+        .accessibilityLabel("Wrong song?")
     }
 
     /// Show the original lyrics in another script: Hindi in Urdu letters, and so on.

@@ -983,8 +983,8 @@ final class LyricsSession {
     /// line the last ~25 s of heard words (Whisper's, with their own times) up with its
     /// lyrics and start the clock from where they land.
     private func placeByWords() {
-        guard phase == .following, let song, let tracker = medley.activeTracker, songUnplaced,
-              tracker.lyrics.isSynced else { return }
+        guard phase == .following, let song, let tracker = medley.activeTracker, tracker.lyrics.isSynced else { return }
+        guard songUnplaced else { correctDriftByWords(song: song, tracker: tracker); return }
         let now = SessionClock.now
         let language = songLanguage ?? settings.listeningLanguages.first
         let heard = (cloudWords.filter { $0.time >= now - 25 } + transcriber.window(seconds: 15)).sorted { $0.time < $1.time }
@@ -1002,6 +1002,81 @@ final class LyricsSession {
         let songTime = lyricTime + (now - best.heardAt)
         print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", songTime)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
         medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
+    }
+
+    // MARK: Wrong song?
+
+    /// Other songs this could be, for the card's "Wrong song?" menu: the title on screen,
+    /// and what recognition heard lately. The song showing is left out.
+    var alternativeSongs: [SongIdentity] {
+        var out: [SongIdentity] = []
+        func add(_ identity: SongIdentity) {
+            guard identity.stableKey != song?.stableKey, !out.contains(where: { $0.stableKey == identity.stableKey }) else { return }
+            out.append(identity)
+        }
+        if let title = lastScreenTitle, Self.looksLikeSongTitle(title) {
+            MediaTitleParser.parse(title).candidates.prefix(2).forEach(add)
+        }
+        if let titleSong { add(titleSong.identity) }
+        for match in recentMatches.reversed() where !looksForeign(match.identity) { add(match.identity) }
+        return Array(out.prefix(4))
+    }
+
+    /// The listener picked the song: show its lyrics (or translate what's sung if none),
+    /// and don't let recognition bring the wrong one back for a while.
+    func choose(_ identity: SongIdentity) async {
+        let now = SessionClock.now
+        print("[Undersong] the listener chose \(identity.title) / \(identity.artist)")
+        if let wrong = song { rejectedGroups[Self.songGroup(wrong)] = now }
+        pendingVerification = nil
+        tentativeSong = nil
+        medley = MedleyTracker()
+        songLyrics = [:]
+        songIdentities = [:]
+        song = identity
+        songStartedAt = now
+        titleSong = (identity, now)
+        verifiedGroups.insert(Self.songGroup(identity))
+        phase = .loadingLyrics
+        if let found = await lyricsFinder.find(identity), song?.stableKey == identity.stableKey {
+            await present(found.lyrics, for: identity, sourceName: found.sourceName)
+        } else if song?.stableKey == identity.stableKey {
+            beginTranscribing()
+        }
+    }
+
+    /// The listener wants what's sung translated instead of these lyrics.
+    func translateWhatsSung() {
+        print("[Undersong] the listener asked to translate what's sung")
+        if let shown = song { rejectedGroups[Self.songGroup(shown)] = SessionClock.now }
+        if song == nil { song = SongIdentity(title: lastScreenTitle ?? "Song heard", artist: "Unknown artist") }
+        remixReturnKey = nil
+        beginTranscribing()
+    }
+
+    private var lastDriftFix: TimeInterval = 0
+
+    /// Once placed, the sung words keep the lyrics in time: where they put the song versus
+    /// where the clock does. A clear, confident difference (the video's clock drifting, a
+    /// remix stretching a part, a wrong first placing) moves the lyrics to the singing.
+    /// Recognition's own match, when fresh, is more exact and wins.
+    private func correctDriftByWords(song: SongIdentity, tracker: LyricsTracker) {
+        let now = SessionClock.now
+        guard now - lastDriftFix > 6, now - lastCurrentMatchAt > 15, playbackStop == nil else { return }
+        let language = songLanguage ?? settings.listeningLanguages.first
+        // Whisper's words only: they carry their own times (the phone's recogniser lags).
+        let heard = cloudWords.filter { $0.time >= now - 20 }
+        guard heard.count >= 6 else { return }
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        let aligner = LyricAligner(lyrics: tracker.lyrics)
+        guard let best = [aligner.align(heard), aligner.align(roman)].compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
+              best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
+              let clockSays = tracker.lyricTime(atClock: best.heardAt) else { return }
+        let drift = sungAt - clockSays
+        guard abs(drift) > 0.6 else { return }
+        lastDriftFix = now
+        print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
+        medley.seed(songKey: song.stableKey, songTime: sungAt + (now - best.heardAt), atClock: now)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
@@ -2046,7 +2121,8 @@ final class LyricsSession {
         // Also for the first 30 s of a song, and a clip now and then after, to catch a
         // wrong song early.
         let shown = shownSince.map { now - $0 } ?? .infinity
-        let spotCheck = phase == .following && (shown < 30 || Int(now) % 60 < 9)
+        // Every half minute after that: the words keep the timing honest (see `correctDriftByWords`).
+        let spotCheck = phase == .following && (shown < 30 || Int(now) % 30 < 9)
         // A song found from its title has no position until its words are heard.
         let unplaced = phase == .following && songUnplaced
         // A remix, or a video whose clock isn't the lyrics': only the sung words keep it in time.
