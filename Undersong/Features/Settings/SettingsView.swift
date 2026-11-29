@@ -122,6 +122,7 @@ struct SettingsView: View {
                     Toggle("Remind me when a video has captions", isOn: Binding(get: { !settings.captionsTipOff },
                                                                                set: { settings.captionsTipOff = !$0 }))
                     Toggle("Read Hindi, Urdu and other captions online", isOn: $settings.readCaptionsOnline)
+                    Toggle("Start screen reading with Listen", isOn: $settings.startScreenReadingWithListen)
                 } header: {
                     Text("Captions")
                 } footer: {

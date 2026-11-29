@@ -33,6 +33,23 @@ struct ScreenReadingCard: View {
     }
 }
 
+/// Opens iOS's "Screen Broadcast" sheet with Undersong already picked, so Listen can start
+/// screen reading too: iOS still asks for one tap on Start Broadcast (an app can't skip it),
+/// but there's no Control Center trip.
+@MainActor
+enum BroadcastLauncher {
+    /// Kept alive while its sheet is up.
+    private static var picker: RPSystemBroadcastPickerView?
+
+    static func open() {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        picker.preferredExtension = "com.undersong.app.broadcast"
+        picker.showsMicrophoneButton = false
+        self.picker = picker
+        for case let button as UIButton in picker.subviews { button.sendActions(for: .allTouchEvents) }
+    }
+}
+
 private struct BroadcastPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 300, height: 80))

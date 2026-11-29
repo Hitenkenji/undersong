@@ -63,7 +63,7 @@ struct ListenView: View {
         VStack(spacing: 28) {
             Spacer(minLength: 40)
             ListenOrb(level: session.level, isListening: false) {
-                Task { await session.start() }
+                Task { await startListening() }
             }
             VStack(spacing: 8) {
                 Text("Understand every word you sing").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
@@ -80,10 +80,18 @@ struct ListenView: View {
         }
     }
 
+    /// Listen also offers screen reading (the title, captions and the phone's own sound),
+    /// which is what names a YouTube song most reliably: iOS's sheet opens with Undersong
+    /// picked, one tap on Start Broadcast.
+    private func startListening() async {
+        await session.start()
+        if session.isActive, !session.isScreenReading, settings.startScreenReadingWithListen { BroadcastLauncher.open() }
+    }
+
     private var controls: some View {
         HStack(spacing: 12) {
             Button {
-                if session.isActive { session.stop() } else { Task { await session.start() } }
+                if session.isActive { session.stop() } else { Task { await startListening() } }
             } label: {
                 Label(session.isActive ? "Stop" : "Listen", systemImage: session.isActive ? "stop.fill" : "waveform")
             }

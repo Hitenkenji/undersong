@@ -40,6 +40,8 @@ final class UserSettings {
     /// Have caption strips read online (Google's text reader) when the iPhone can't read
     /// their script, such as Hindi in Devanagari.
     var readCaptionsOnline: Bool { didSet { store.set(readCaptionsOnline, forKey: "readCaptionsOnline") } }
+    /// Listen also opens iOS's Start Broadcast sheet (screen reading), when it isn't on yet.
+    var startScreenReadingWithListen: Bool { didSet { store.set(startScreenReadingWithListen, forKey: "startScreenReadingWithListen") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -87,6 +89,7 @@ final class UserSettings {
         shareWhatWorks = d.object(forKey: "shareWhatWorks") as? Bool ?? true
         captionsTipOff = d.bool(forKey: "captionsTipOff")
         readCaptionsOnline = d.object(forKey: "readCaptionsOnline") as? Bool ?? true
+        startScreenReadingWithListen = d.object(forKey: "startScreenReadingWithListen") as? Bool ?? true
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
