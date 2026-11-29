@@ -338,16 +338,22 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
  * One generateContent call. Thinking is kept low (the song is playing); a model that
  * doesn't take that setting gets the call again without it.
  */
-async function gemini(env: Env, model: string, system: string, parts: unknown[], schema: unknown, maxTokens: number): Promise<any> {
+async function gemini(env: Env, model: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
+                      timeoutMs: number): Promise<any> {
+  const deadline = Date.now() + timeoutMs;
   const call = async (thinking: boolean) => {
+    // Default temperature: Gemini 3 models can loop (repeating a line until the answer is
+    // cut off) when it's lowered.
     const generationConfig: Record<string, unknown> = {
-      responseMimeType: "application/json", responseSchema: schema, temperature: 0, maxOutputTokens: maxTokens,
+      responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: maxTokens,
     };
     if (thinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
     return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!.trim() },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts }], generationConfig }),
+      // The song is playing: a slow answer is no use, Workers AI answers instead.
+      signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
     });
   };
   let r = await call(true);
@@ -358,8 +364,11 @@ async function gemini(env: Env, model: string, system: string, parts: unknown[],
   }
   if (!r.ok) throw new HttpError(r.status === 429 ? 429 : 502, `Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
   const body = (await r.json()) as any;
-  const text = (body?.candidates?.[0]?.content?.parts || []).map((p: any) => (typeof p?.text === "string" && !p.thought ? p.text : "")).join("");
-  if (!text) throw new HttpError(502, `Gemini gave no answer (${body?.candidates?.[0]?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
+  const candidate = body?.candidates?.[0];
+  const text = (candidate?.content?.parts || []).map((p: any) => (typeof p?.text === "string" && !p.thought ? p.text : "")).join("");
+  if (!text) throw new HttpError(502, `Gemini gave no answer (${candidate?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
+  // An answer cut off at the token limit is a model stuck repeating itself.
+  if (candidate?.finishReason === "MAX_TOKENS") throw new HttpError(502, `Gemini answer cut off (${text.length} chars)`);
   return JSON.parse(extractJSON(text));
 }
 
@@ -386,7 +395,8 @@ const GEMINI_TRANSLATION_SCHEMA = {
 
 async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
   const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
-  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], GEMINI_TRANSLATION_SCHEMA, 8192);
+  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], GEMINI_TRANSLATION_SCHEMA, 8192,
+    req.heard ? 10_000 : 25_000);
   return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index) };
 }
 
@@ -408,7 +418,7 @@ const GEMINI_HEARING_SCHEMA = {
       items: {
         type: "OBJECT",
         required: ["text"],
-        properties: { text: { type: "STRING" }, start: { type: "NUMBER" }, end: { type: "NUMBER" } },
+        properties: { text: { type: "STRING" }, start: { type: "NUMBER" } },
       },
     },
   },
@@ -423,7 +433,8 @@ async function hearWithGemini(env: Env, audio: string, seconds: number, language
     "- Only the lead singing (and any rap). Ignore the beat, instruments, echoes and crowd noise.",
     "- Write exactly what is sung in the language it is sung in. Never translate. Never add words that aren't sung.",
     hint ? `- The song is probably in ${hint}; English words stay in English.` : "- Use each language's usual script.",
-    "- One entry per sung line, with its start and end in seconds from the start of the clip.",
+    "- One entry per sung line, each written once, with when it starts in seconds from the start of the clip.",
+    "- A short clip holds only a few lines: never repeat a line unless it is really sung again.",
     "- The first and last words may be cut off by the clip's edges: leave out a half-heard word.",
     "- If nothing is sung (only music, humming or silence), return no lines.",
   ].join("\n");
@@ -434,19 +445,25 @@ async function hearWithGemini(env: Env, audio: string, seconds: number, language
     before ? `The line sung just before this clip: ${before}` : "",
   ].filter(Boolean).join("\n");
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const out = await gemini(env, model, system, [{ text: user }, { inline_data: { mime_type: "audio/wav", data: audio } }], GEMINI_HEARING_SCHEMA, 1024);
+  const out = await gemini(env, model, system, [{ text: user }, { inline_data: { mime_type: "audio/wav", data: audio } }], GEMINI_HEARING_SCHEMA,
+    1024, 9_000);
   const segments: { t: string; s: number; e: number }[] = [];
   for (const line of Array.isArray(out?.lines) ? out.lines : []) {
     const t = typeof line?.text === "string" ? line.text.trim() : "";
     if (!t || isWhisperHallucination(t)) continue;
     const s = typeof line.start === "number" && line.start >= 0 && line.start <= seconds ? line.start : NaN;
-    const e = typeof line.end === "number" && line.end >= 0 && line.end <= seconds + 0.5 ? line.end : NaN;
-    segments.push({ t, s, e });
+    // A line repeated back to back is the model looping, not singing.
+    if (segments.length && segments[segments.length - 1].t === t) continue;
+    segments.push({ t, s, e: NaN });
   }
   // Times are optional: spread lines without them over the clip, in order.
   segments.forEach((seg, i) => {
     if (Number.isNaN(seg.s)) seg.s = (seconds * i) / segments.length;
-    if (Number.isNaN(seg.e) || seg.e < seg.s) seg.e = Math.min(seconds, seg.s + seconds / segments.length);
+  });
+  // Each line lasts until the next one starts.
+  segments.forEach((seg, i) => {
+    const next = segments[i + 1]?.s;
+    seg.e = next !== undefined && next > seg.s ? next : seconds;
   });
   return { text: segments.map((x) => x.t).join(" "), language: typeof out?.language === "string" ? out.language : language || null, segments };
 }
