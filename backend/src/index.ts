@@ -160,7 +160,8 @@ export default {
     const isIdentify = url.pathname === "/v1/identify" && request.method === "POST";
     const isMemory = url.pathname === "/v1/memory" && (request.method === "GET" || request.method === "POST");
     const isOCR = url.pathname === "/v1/ocr" && request.method === "POST";
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR) return json({ error: "Not found" }, 404);
+    const isModels = url.pathname === "/v1/models" && request.method === "GET";
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -173,6 +174,7 @@ export default {
     if (isIdentify) return identifySong(request, env);
     if (isMemory) return memory(request, url, env);
     if (isOCR) return readCaptionImage(request, url, env);
+    if (isModels) return geminiModels(env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -339,15 +341,16 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
  * doesn't take that setting gets the call again without it.
  */
 async function gemini(env: Env, model: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
-                      timeoutMs: number): Promise<any> {
+                      timeoutMs: number, thinkingLevel = "low"): Promise<any> {
   const deadline = Date.now() + timeoutMs;
+  const started = Date.now();
   const call = async (thinking: boolean) => {
     // Default temperature: Gemini 3 models can loop (repeating a line until the answer is
     // cut off) when it's lowered.
     const generationConfig: Record<string, unknown> = {
       responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: maxTokens,
     };
-    if (thinking) generationConfig.thinkingConfig = { thinkingLevel: "low" };
+    if (thinking) generationConfig.thinkingConfig = { thinkingLevel };
     return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!.trim() },
@@ -357,6 +360,11 @@ async function gemini(env: Env, model: string, system: string, parts: unknown[],
     });
   };
   let r = await call(true);
+  // Busy for a moment (503) or rate-limited: one more try while there's time.
+  if ((r.status === 503 || r.status === 429) && deadline - Date.now() > 3000) {
+    await new Promise((done) => setTimeout(done, 300));
+    r = await call(true);
+  }
   if (r.status === 400) {
     const why = await r.text();
     if (!/thinking/i.test(why)) throw new HttpError(502, `Gemini 400: ${why.slice(0, 160)}`);
@@ -369,7 +377,22 @@ async function gemini(env: Env, model: string, system: string, parts: unknown[],
   if (!text) throw new HttpError(502, `Gemini gave no answer (${candidate?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
   // An answer cut off at the token limit is a model stuck repeating itself.
   if (candidate?.finishReason === "MAX_TOKENS") throw new HttpError(502, `Gemini answer cut off (${text.length} chars)`);
+  console.log(`gemini ${model} answered in ${Date.now() - started} ms`);
   return JSON.parse(extractJSON(text));
+}
+
+/** GET /v1/models: the Gemini models this key can use (names only), to choose GEMINI_MODEL. */
+async function geminiModels(env: Env): Promise<Response> {
+  if (!env.GEMINI_API_KEY) return json({ error: "No Gemini key" }, 503);
+  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
+    headers: { "x-goog-api-key": env.GEMINI_API_KEY.trim() },
+  });
+  if (!r.ok) return json({ error: `Gemini ${r.status}` }, 502);
+  const body = (await r.json()) as any;
+  const models = (body?.models || [])
+    .filter((m: any) => (m?.supportedGenerationMethods || []).includes("generateContent"))
+    .map((m: any) => String(m.name || "").replace(/^models\//, ""));
+  return json({ using: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, models });
 }
 
 const GEMINI_TRANSLATION_SCHEMA = {
@@ -446,7 +469,7 @@ async function hearWithGemini(env: Env, audio: string, seconds: number, language
   ].filter(Boolean).join("\n");
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const out = await gemini(env, model, system, [{ text: user }, { inline_data: { mime_type: "audio/wav", data: audio } }], GEMINI_HEARING_SCHEMA,
-    1024, 9_000);
+    1024, 9_000, "minimal");
   const segments: { t: string; s: number; e: number }[] = [];
   for (const line of Array.isArray(out?.lines) ? out.lines : []) {
     const t = typeof line?.text === "string" ? line.text.trim() : "";
