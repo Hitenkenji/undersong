@@ -25,7 +25,8 @@ final class CloudSinging: @unchecked Sendable {
     var latency: TimeInterval = 0
 
     static let sampleRate = 16_000.0
-    private let clipSeconds = 8.0
+    /// Seconds of sound per clip, set by the session.
+    var clipSeconds = 8.0
     private let lock = NSLock()
     private var samples: [Int16] = []
     private var samplesEndClock: TimeInterval = 0

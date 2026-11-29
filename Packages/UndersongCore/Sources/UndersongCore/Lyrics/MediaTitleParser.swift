@@ -45,6 +45,8 @@ public enum MediaTitleParser {
 
         let parts = text
             .replacingOccurrences(of: "｜", with: "|")
+            // "||" read off the screen as "II": "Dil Kehta Hai II Banger".
+            .replacingOccurrences(of: #"\s(II|ll|Il|lI)\s"#, with: " | ", options: .regularExpression)
             .components(separatedBy: CharacterSet(charactersIn: "|•–—:"))
             .flatMap { $0.components(separatedBy: " - ") }
             .map(clean)
@@ -65,9 +67,11 @@ public enum MediaTitleParser {
         guard let first = parts.first else { return Result(candidates: [], mashupSongs: []) }
         var candidates: [SongIdentity] = []
         func add(_ title: String, _ artist: String) {
+            // A genre tag ("Hip Hop", "Trap") is neither a song nor its singer.
+            let artist = namesASong(artist) ? artist : ""
             let identity = SongIdentity(title: title, artist: artist)
             // "G" from "vocals only G": a single letter names nothing.
-            guard title.filter(\.isLetter).count >= 2 else { return }
+            guard title.filter(\.isLetter).count >= 2, namesASong(title) else { return }
             if !candidates.contains(identity) { candidates.append(identity) }
         }
         let rest = Array(parts.dropFirst())
@@ -88,6 +92,9 @@ public enum MediaTitleParser {
         "remix", "mix", "edit", "version", "cover", "bass", "boosted", "official", "video", "audio", "lyric", "lyrics",
         "lyrical", "full", "song", "songs", "hd", "4k", "1080p", "remastered", "new", "latest", "the", "and", "with",
         "isolated", "removed", "studio", "live", "unplugged", "acoustic", "status", "whatsapp", "shorts", "reels",
+        // Genre tags uploaders add: "Banger || Hip Hop || Trap".
+        "banger", "bangers", "hip", "hop", "hiphop", "trap", "edm", "drill", "phonk", "dance", "party", "club", "beats",
+        "beat", "type", "dj", "rap", "bollywood", "punjabi", "desi", "vibes", "vibe", "ii",
     ]
 
     /// The words of a title that could name a song: version labels and their misreadings

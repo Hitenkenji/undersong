@@ -55,4 +55,10 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertTrue(MediaTitleParser.isRearranged("FarooqGotAudio"))
         XCTAssertNil(MediaTitleParser.versionLabel("Tumhe Jo Maine Dekha (Main Hoon Na)"))
     }
+
+    func testGenreTagsAreNotSongs() {
+        let parsed = MediaTitleParser.parse("Hae Mera Dil X Dil Kehta Hai II Banger || Hip Hop || Trap")
+        XCTAssertFalse(parsed.candidates.contains { $0.title == "Hip Hop" || $0.title == "Banger" || $0.title == "Trap" })
+        XCTAssertFalse(MediaTitleParser.namesASong("Banger || Hip Hop || Trap"))
+    }
 }

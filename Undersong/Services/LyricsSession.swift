@@ -1004,6 +1004,38 @@ final class LyricsSession {
         medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
     }
 
+    /// Whether recognition's song fits the words being sung clearly better than the song
+    /// showing: only then may it replace a song the title named. A name with no lyrics
+    /// anywhere (a DJ track) never does. Its lyrics are looked up the first time it's asked.
+    private func fitsSingingBetter(_ identity: SongIdentity) -> Bool {
+        let group = matchingGroup(for: identity)
+        guard let looked = candidateLyrics[group] else {
+            if candidateLookups.insert(group).inserted {
+                Task { [weak self] in
+                    guard let self else { return }
+                    let found = await self.lyricsFinder.find(identity)?.lyrics
+                    if self.candidateLyrics[group] == nil { self.candidateLyrics[group] = .some(found) }
+                }
+            }
+            return false
+        }
+        guard let theirs = looked else { return false }
+        let now = SessionClock.now
+        let heard = cloudWords.filter { $0.time >= now - 25 }
+        guard heard.count >= 6 else { return false }
+        let language = songLanguage ?? settings.listeningLanguages.first
+        let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
+        func fit(_ lyrics: Lyrics) -> Double {
+            let aligner = LyricAligner(lyrics: lyrics)
+            return [aligner.align(roman), aligner.align(heard)].compactMap { $0?.confidence }.max() ?? 0
+        }
+        let mine = lyrics.map(fit) ?? 0, other = fit(theirs)
+        let better = other >= 0.5 && other >= mine + 0.15
+        if better { print("[Undersong] \(identity.title) fits the singing better than the title's song (\(Int(other * 100))% vs \(Int(mine * 100))%)") }
+        return better
+    }
+    private var candidateLookups: Set<String> = []
+
     // MARK: Wrong song?
 
     /// Other songs this could be, for the card's "Wrong song?" menu: the title on screen,
@@ -1055,6 +1087,7 @@ final class LyricsSession {
     }
 
     private var lastDriftFix: TimeInterval = 0
+    private var pendingJump: (songTime: TimeInterval, at: TimeInterval)?
 
     /// Once placed, the sung words keep the lyrics in time: where they put the song versus
     /// where the clock does. A clear, confident difference (the video's clock drifting, a
@@ -1073,10 +1106,22 @@ final class LyricsSession {
               best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
               let clockSays = tracker.lyricTime(atClock: best.heardAt) else { return }
         let drift = sungAt - clockSays
-        guard abs(drift) > 0.6 else { return }
+        guard abs(drift) > 0.6 else { pendingJump = nil; return }
+        // A chorus sung again matches each of its places in the lyrics: a big jump is only
+        // taken when the next check puts the song in the same place.
+        let impliedNow = sungAt + (now - best.heardAt)
+        if abs(drift) > 15 {
+            if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at)) - impliedNow) < 3 {
+                pendingJump = nil
+            } else {
+                pendingJump = (impliedNow, now)
+                print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
+                return
+            }
+        }
         lastDriftFix = now
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
-        medley.seed(songKey: song.stableKey, songTime: sungAt + (now - best.heardAt), atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: impliedNow, atClock: now)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
@@ -1207,7 +1252,7 @@ final class LyricsSession {
         // (Not in a mashup: there recognition names each part as it comes.)
         if viaMic, !mashupMode, isScreenReading, let onScreen = lastScreenTitle, Self.looksLikeSongTitle(onScreen),
            !MediaTitleParser.mashupWords.contains(where: onScreen.lowercased().contains),
-           isResolvingTitle || (isTitleSongShown && lyricsCheck != .unconfirmed && conflictsWithTitle(identity)) {
+           isResolvingTitle || (isTitleSongShown && conflictsWithTitle(identity) && !fitsSingingBetter(identity)) {
             if now - lastTitleFirstLog > 15 {
                 lastTitleFirstLog = now
                 print("[Undersong] match \(identity.title): ignored, the title on screen names the song")
@@ -1643,7 +1688,15 @@ final class LyricsSession {
     var isRemixVideo: Bool {
         // The version's own lyrics (the remix's, from the title) follow the video's clock.
         if let own = versionLyricsFor, own == lastScreenTitle { return false }
-        return versionLabel.map(MediaTitleParser.isRearranged) ?? false
+        if versionLabel.map(MediaTitleParser.isRearranged) == true { return true }
+        // A producer's credit cut short on screen ("(Farooq Got Audic") that names the
+        // channel it's on (@farooqgotaudio): that channel's version, a remix.
+        guard isTitleSongShown, let channel = screenChannel?.name, let screen = lastScreenTitle,
+              let open = screen.lastIndex(where: { $0 == "(" || $0 == "[" }) else { return false }
+        func squash(_ s: Substring) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        let credit = squash(screen[open...]), name = squash(Substring(channel))
+        guard credit.count >= 6, name.count >= 6 else { return false }
+        return credit.contains(name) || name.hasPrefix(String(credit.prefix(min(credit.count, 10))))
     }
     /// The screen title whose version (a remix) has its own lyrics showing.
     private var versionLyricsFor: String?
@@ -1997,6 +2050,7 @@ final class LyricsSession {
         songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
         let firstLines = lyrics.lines.filter { !$0.text.isEmpty }.prefix(2).map { "\($0.start.map { String(format: "%.1f", $0) } ?? "-") \($0.text.prefix(40))" }
         print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), first: \(firstLines.joined(separator: " | "))")
+        print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")")
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
         if lyrics.script == .latin, !language.isHindustani,
@@ -2131,6 +2185,9 @@ final class LyricsSession {
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         singing.latency = soundLatency
+        // Short clips while naming or placing the song (the first words come sooner), longer
+        // once it's following (more words per clip, better timing checks).
+        singing.clipSeconds = phase == .following && !songUnplaced && !followsWords ? 8 : 5
         // The song's language only when it's one the listener hears, or recognition named the
         // song: a wrong guess ("G", a Japanese song) would make Whisper hear Japanese everywhere.
         var language = settings.listeningLanguages.first
