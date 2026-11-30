@@ -117,6 +117,16 @@ public struct ScreenTextInterpreter: Sendable {
         text.range(of: #"^comments\b|^add a comment"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// YouTube's buttons and labels around the video ("In this video ›", "Up next",
+    /// "Subscribe"), which sit where captions do: never lyrics.
+    public static func isPlayerChrome(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ">›»<‹«•·.…")))
+        if t.range(of: #"\b(in this video|up next|live chat|most replayed|autoplay is (on|off)|tap to unmute|skip ad|sponsored|subscribers?|views?|\d+\s*(second|minute|hour|day|week|month|year)s? ago)\b"#,
+                   options: .regularExpression) != nil { return true }
+        return t.range(of: #"^(products|music|songs|places|people)?\s*(comments?|subscribe[d]?|join|share|save|download|clip|remix|thanks|like|dislike|more|show more|less|cc|hd|settings|quality|captions?|playback speed)$"#,
+                       options: .regularExpression) != nil
+    }
+
     static func isUI(_ text: String) -> Bool {
         uiWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
             || text.range(of: #"^\d{1,2}:\d{2}(\s*/\s*\d{1,2}:\d{2})?$"#, options: .regularExpression) != nil
@@ -284,9 +294,10 @@ public struct ScreenTextInterpreter: Sendable {
     /// such a song are usually the reader misreading that script ("En at far À ER"), so
     /// they must be English or recognisably romanised Hindi or Urdu.
     public static func isReadableCaption(_ text: String, language: SongLanguage?) -> Bool {
-        guard !looksGarbled(text) else { return false }
+        guard !looksGarbled(text), !isPlayerChrome(text) else { return false }
         let script = Script.detect(in: text)
-        if script != .latin { return true }
+        // A lone short word ("له") is a speck the reader picked up, not a caption.
+        if script != .latin { return TextNormalizer.tokens(text).count >= 2 || text.filter(\.isLetter).count >= 5 }
         let words = TextNormalizer.tokens(text)
         guard words.count >= 2 else { return false }
         // A Latin-script song: Vision reads Latin letters well.

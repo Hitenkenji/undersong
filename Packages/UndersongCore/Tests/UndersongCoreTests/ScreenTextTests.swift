@@ -174,4 +174,13 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertNotNil(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Bollywood farooq 1/19", range: NSRange(location: 0, length: 21)))
         XCTAssertNil(ScreenTextInterpreter.notTitleWords.firstMatch(in: "Dil Ne Yeh Kaha Hai Dil Se (FarooqGotAudio)", range: NSRange(location: 0, length: 43)))
     }
+
+    func testYouTubeButtonsAreNotCaptions() {
+        XCTAssertFalse(ScreenTextInterpreter.isReadableCaption("In this video", language: .hindi))
+        XCTAssertFalse(ScreenTextInterpreter.isReadableCaption("In this video >", language: .hindi))
+        XCTAssertFalse(ScreenTextInterpreter.isReadableCaption("Up next", language: .english))
+        XCTAssertFalse(ScreenTextInterpreter.isReadableCaption("له", language: .urdu))
+        XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("I will love you in this life", language: .english))
+        XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("main hoon na tere saath", language: .hindi))
+    }
 }
