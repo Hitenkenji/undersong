@@ -100,9 +100,18 @@ public struct LRCLIBClient: Sendable {
             group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); return .deadline }
             var records: [Record] = [], seen = Set<Int>(), answered = 0
             var exactRecord: Record?
+            var extended = false
             loop: for await answer in group {
                 switch answer {
-                case .deadline: break loop
+                case .deadline:
+                    // Common words ("Hai Mera Dil") make LRCLIB's search slow: with nothing
+                    // back yet, give the searches still running a while longer.
+                    if records.isEmpty, !extended, answered < queries.count {
+                        extended = true
+                        group.addTask { try? await Task.sleep(nanoseconds: 5_000_000_000); return .deadline }
+                        continue loop
+                    }
+                    break loop
                 case .exact(let record):
                     // The copy filed under this exact song, singer and length: nothing to rank.
                     if let record, (try? Self.lyrics(from: record)) != nil { exactRecord = record; break loop }
