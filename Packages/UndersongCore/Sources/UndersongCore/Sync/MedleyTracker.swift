@@ -70,8 +70,9 @@ public struct MedleyTracker: Sendable {
 
     /// Re-seeds a known song from recognition without switching away from it.
     @discardableResult
-    public mutating func seed(songKey: String, songTime: TimeInterval, atClock clock: TimeInterval) -> TimeInterval? {
-        trackers[songKey]?.seed(songTime: songTime, atClock: clock)
+    public mutating func seed(songKey: String, songTime: TimeInterval, atClock clock: TimeInterval,
+                              source: SongClock.Source = .recognition) -> TimeInterval? {
+        trackers[songKey]?.seed(songTime: songTime, atClock: clock, source: source)
     }
 
     /// Unsynced lyrics: the listener tapped the line being sung (see `LyricsTracker.placeUntimed`).

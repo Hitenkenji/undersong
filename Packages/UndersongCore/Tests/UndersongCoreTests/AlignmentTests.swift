@@ -37,8 +37,12 @@ final class AlignmentTests: XCTestCase {
     func testDetectsCutVerseAsJump() {
         var tracker = LyricsTracker(lyrics: original)
         tracker.seed(songTime: 20, atClock: 100)
-        // Clock 100 → song 20 s. Two seconds in, the radio edit skips to line 6 (35 s).
-        let status = tracker.ingest(heard("tere bina kya wajood mera", from: 102, step: 0.5))
+        // Clock 100 → song 20 s. Two seconds in, the radio edit skips to line 5 (35 s).
+        // One window of words could be a repeated line matched elsewhere: it waits…
+        XCTAssertEqual(tracker.ingest(heard("tere bina kya wajood mera", from: 102, step: 0.5)), .locked)
+        XCTAssertEqual(tracker.lyricTime(atClock: 104) ?? 0, 24, accuracy: 0.01)
+        // …and the next one, a line further on, agrees: it jumps.
+        let status = tracker.ingest(heard("tere bina kya wajood mera", from: 102, step: 0.5) + heard("tujh se juda gar", from: 107, step: 0.5))
         guard case .jumped(let by) = status else { return XCTFail("expected jump, got \(status)") }
         XCTAssertGreaterThan(by, 10)
         // Last heard word "mera" was at clock 104 ≈ song 37 s (the line began at 35 with "tere" at 102), still line 5.

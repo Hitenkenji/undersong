@@ -24,6 +24,9 @@ public struct AlignmentResult: Equatable, Sendable {
     /// Clock time of the last matched heard word.
     public var heardAt: TimeInterval
     public var matchedWords: Int
+    /// `lyricTime` rests on the lyrics' own times (a line's first word, a timed word),
+    /// not on words spread across a line.
+    public var exactTime: Bool = false
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -138,13 +141,18 @@ public struct LyricAligner: Sendable {
         // often ends well after the singing does), so when the run holds a line's first word
         // the position comes from those: up to the three newest within 12 s of the last word.
         var lyricTime = token.time
+        var exactTime = token.exact
         let near = anchors.filter { h[hi].1 - $0.heard <= 12 }.prefix(3).map(\.offset).sorted()
-        if !token.exact, !near.isEmpty { lyricTime = h[hi].1 + near[near.count / 2] }
+        if !token.exact, !near.isEmpty {
+            lyricTime = h[hi].1 + near[near.count / 2]
+            exactTime = true
+        }
         return AlignmentResult(lineIndex: token.line,
                                wordIndex: token.word,
                                confidence: Double(matched) / Double(rows),
                                lyricTime: lyricTime,
                                heardAt: h[hi].1,
-                               matchedWords: matched)
+                               matchedWords: matched,
+                               exactTime: exactTime)
     }
 }

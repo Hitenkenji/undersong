@@ -39,6 +39,9 @@ public struct SongClock: Sendable {
             }
         }
 
+        /// Exact enough to overrule heard words for a while.
+        public var isPrecise: Bool { self == .playerTime || self == .recognition }
+
         /// One reading is enough to move the lyrics to a new place (a seek).
         var jumpsAlone: Bool { self == .playerTime || self == .recognition || self == .tap }
     }
@@ -111,6 +114,20 @@ public struct SongClock: Sendable {
         refit()
     }
 
+    /// Nothing moved for `seconds`, up to now (playback was paused).
+    public mutating func hold(for seconds: TimeInterval) {
+        hold(from: .infinity, for: seconds)
+    }
+
+    /// The lyrics' times are `delta` off this recording's (timed for another cut):
+    /// every reading moves with them.
+    public mutating func shift(by delta: TimeInterval) {
+        guard delta != 0 else { return }
+        for i in readings.indices { readings[i].lyricTime += delta }
+        for i in waiting.indices { waiting[i].lyricTime += delta }
+        refit()
+    }
+
     /// Forget everything (another song, or the listener moved it by hand).
     public mutating func reset() {
         readings = []
@@ -123,6 +140,9 @@ public struct SongClock: Sendable {
     public mutating func add(_ reading: Reading) -> Event {
         readings.removeAll { $0.clock < reading.clock - memory }
         waiting.removeAll { $0.clock < reading.clock - 25 }
+        // The same reading again (heard-word windows overlap): it counts once, newest kept.
+        readings.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
+        waiting.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
         guard let predicted = lyricTime(atClock: reading.clock) else {
             readings = [reading]
             refit()
@@ -143,7 +163,9 @@ public struct SongClock: Sendable {
         }
         // Far off. An exact source moves it at once; heard words need a second reading
         // that puts the song in the same new place.
-        let confirming = waiting.filter { abs(($0.lyricTime + (reading.clock - $0.clock) * rate) - reading.lyricTime) <= agreement }
+        let confirming = waiting.filter {
+            abs($0.clock - reading.clock) >= 1 && abs(($0.lyricTime + (reading.clock - $0.clock) * rate) - reading.lyricTime) <= agreement
+        }
         if reading.source.jumpsAlone || !confirming.isEmpty {
             readings = confirming + [reading]
             waiting = []

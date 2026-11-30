@@ -489,7 +489,7 @@ final class LyricsSession {
             return
         }
         let songTime = start - medley.versionOffset(songKey: song.stableKey) - syncNudge
-        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now, source: .tap)
         playbackStop = nil
         heldAt = nil
         print("[Undersong] placed \(song.title) at line \(index) (\(String(format: "%.1f", start)) s) by a tap")
@@ -1076,7 +1076,7 @@ final class LyricsSession {
         }
         let songTime = lyricTime + (now - best.heardAt)
         print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", songTime)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
-        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now, source: best.exactTime ? .lineStart : .words)
     }
 
     /// Whether recognition's song fits the words being sung clearly better than the song
@@ -1316,7 +1316,7 @@ final class LyricsSession {
         lastDriftFix = now
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
         score.syncFixes += 1
-        medley.seed(songKey: song.stableKey, songTime: impliedNow, atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: impliedNow, atClock: now, source: best.exactTime ? .lineStart : .words)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
@@ -3279,7 +3279,8 @@ final class LyricsSession {
             print("[Undersong] \(source): offset known to \(String(format: "%.2f", range.upperBound - range.lowerBound)) s")
         }
         medley.setBaseRate(speed, songKey: song.stableKey, atClock: now)
-        medley.seed(songKey: song.stableKey, songTime: (offset + now) * speed, atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: (offset + now) * speed, atClock: now,
+                    source: source == "the progress bar" ? .progressBar : .playerTime)
     }
 
     /// Shazam's measure of a version's speed (from how far its pitch is shifted), per song.
@@ -3292,7 +3293,7 @@ final class LyricsSession {
     private func videoRate(for song: SongIdentity) -> Double {
         guard let title = lastScreenTitle, MediaTitleParser.changesSpeed(title) else {
             if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
-            return 1
+            return learnedRate(for: song)
         }
         if let video = playerDuration, video.title == title, video.length > 30,
            let length = lyrics?.duration ?? song.duration, length > 30 {
@@ -3301,7 +3302,13 @@ final class LyricsSession {
             if abs(rate - 1) <= 0.03 { return 1 }
         }
         if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
-        return 1
+        return learnedRate(for: song)
+    }
+
+    /// The speed the singing showed (see `SongClock`), when it clearly isn't 1×.
+    private func learnedRate(for song: SongIdentity) -> Double {
+        guard medley.activeKey == song.stableKey, let rate = medley.activeTracker?.rate, abs(rate - 1) > 0.03 else { return 1 }
+        return rate
     }
 
     /// Keeps the lyrics moving at the version's speed (see `videoRate`).

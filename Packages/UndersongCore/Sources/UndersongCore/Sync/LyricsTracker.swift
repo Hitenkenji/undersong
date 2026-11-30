@@ -45,14 +45,13 @@ public struct LyricsTracker: Sendable {
     public private(set) var status: Status = .searching
     private let aligner: LyricAligner
 
-    // Clock: lyricTime = anchorLyricTime + (clock - anchorClock) * rate
-    private var anchorLyricTime: TimeInterval?
-    private var anchorClock: TimeInterval = 0
-    public private(set) var rate: Double = 1
+    /// Where in the song we are, from every reading of it (see `SongClock`).
+    public private(set) var songClock = SongClock()
+    /// The speed the lyrics move at: the version's, learned or known.
+    public var rate: Double { songClock.rate }
     /// The version's known speed against the lyrics' recording: a slowed upload plays the
     /// song at about 0.85×, so the lyrics move on that much slower (see `setBaseRate`).
-    public private(set) var baseRate: Double = 1
-    private var tempoSamples: [Double] = []
+    public var baseRate: Double { songClock.baseRate }
     private var lastAlignment: AlignmentResult?
     private var lowConfidenceStreak = 0
     /// For unsynced lyrics we can only follow the line the aligner last heard.
@@ -109,38 +108,24 @@ public struct LyricsTracker: Sendable {
         }
     }
 
-    /// Seeds the clock from an exact player position (Apple Music, or ShazamKit's
-    /// predicted match offset). `clock` is the current playback-clock reading.
-    /// Returns the correction applied (positive: the lyrics were behind).
+    /// A reading of where the song is: `songTime` at `clock`, from `source` (recognition's
+    /// match offset by default; the player's time, the progress bar, heard words…).
+    /// Returns how far it was from where the lyrics thought (positive: they were behind).
     @discardableResult
-    public mutating func seed(songTime: TimeInterval, atClock clock: TimeInterval) -> TimeInterval {
+    public mutating func seed(songTime: TimeInterval, atClock clock: TimeInterval, source: SongClock.Source = .recognition) -> TimeInterval {
         let target = songTime + versionOffset
-        var error: TimeInterval = 0
-        if let predicted = lyricTime(atClock: clock) {
-            error = target - predicted
-            // Ease small corrections in; snap big ones (a seek, or the first lock).
-            anchorLyricTime = abs(error) < snapThreshold ? predicted + error * 0.5 : target
-        } else {
-            anchorLyricTime = target
-        }
-        anchorClock = clock
-        rate = baseRate
-        lastPreciseSeed = clock
-        if status == .searching || status == .mismatch { status = .locked }
-        return error
+        let predicted = songClock.lyricTime(atClock: clock)
+        let event = songClock.add(.init(clock: clock, lyricTime: target, source: source))
+        if source.isPrecise { lastPreciseSeed = clock }
+        if songClock.isPlaced, status == .searching || status == .mismatch { status = .locked }
+        if case .jumped = event { offsetSamples.removeAll() }
+        return predicted.map { target - $0 } ?? 0
     }
 
     /// The version plays the song at `rate` (slowed ≈ 0.85×, sped up ≈ 1.2×), known from
     /// its title and length. Keeps the current place.
     public mutating func setBaseRate(_ newRate: Double, atClock clock: TimeInterval) {
-        guard abs(newRate - baseRate) > 0.001 else { return }
-        if let t = lyricTime(atClock: clock) {
-            anchorLyricTime = t
-            anchorClock = clock
-        }
-        baseRate = newRate
-        rate = newRate
-        tempoSamples.removeAll()
+        songClock.setBaseRate(newRate)
     }
 
     /// Uses a lyrics offset learned earlier for this copy (see `versionOffset`).
@@ -148,15 +133,15 @@ public struct LyricsTracker: Sendable {
         let delta = offset - versionOffset
         guard abs(delta) > 0.01 else { return }
         versionOffset = offset
-        anchorLyricTime = anchorLyricTime.map { $0 + delta }
+        songClock.shift(by: delta)
     }
 
     /// Playback was paused for `seconds`: the song didn't move on meanwhile, so it carries
     /// on from where it stopped.
     public mutating func hold(for seconds: TimeInterval) {
         if seconds > 0, let tapped = tappedLine { tappedLine = (line: tapped.line, clock: tapped.clock + seconds) }
-        guard seconds > 0, anchorLyricTime != nil else { return }
-        anchorClock += seconds
+        guard seconds > 0, songClock.isPlaced else { return }
+        songClock.hold(for: seconds)
         lastPreciseSeed = lastPreciseSeed.map { $0 + seconds }
     }
 
@@ -183,59 +168,38 @@ public struct LyricsTracker: Sendable {
             return status
         }
 
-        if let anchor = anchorLyricTime {
-            let predicted = anchor + (result.heardAt - anchorClock) * rate
-            let drift = lyricTime - predicted
-            if abs(drift) > jumpThreshold {
-                status = .jumped(by: drift)
-                rate = baseRate
-                offsetSamples.removeAll()
-            } else if let seeded = lastPreciseSeed, result.heardAt - seeded < preciseHold {
-                // Recognition gave an exact position recently. Trust it, but if the heard
-                // words keep landing at the same distance from it, the lyrics are timed
-                // for another version: shift them by that much.
-                status = .locked
-                offsetSamples.append(drift)
-                if offsetSamples.count > 4 { offsetSamples.removeFirst() }
-                if offsetSamples.count >= 3, let lo = offsetSamples.min(), let hi = offsetSamples.max(), hi - lo < 1.0 {
-                    let mean = offsetSamples.reduce(0, +) / Double(offsetSamples.count)
-                    if abs(mean) > 1.0 {
-                        versionOffset += mean
-                        anchorLyricTime = anchor + mean
-                        offsetSamples.removeAll()
-                    }
+        // Recognition placed it exactly a moment ago: trust that over rough heard words,
+        // but if they keep landing the same distance from it, the lyrics are timed for
+        // another version: shift them by that much.
+        if let predicted = songClock.lyricTime(atClock: result.heardAt), let seeded = lastPreciseSeed,
+           result.heardAt - seeded < preciseHold, abs(lyricTime - predicted) <= jumpThreshold {
+            status = .locked
+            offsetSamples.append(lyricTime - predicted)
+            if offsetSamples.count > 4 { offsetSamples.removeFirst() }
+            if offsetSamples.count >= 3, let lo = offsetSamples.min(), let hi = offsetSamples.max(), hi - lo < 1.0 {
+                let mean = offsetSamples.reduce(0, +) / Double(offsetSamples.count)
+                if abs(mean) > 1.0 {
+                    versionOffset += mean
+                    songClock.shift(by: mean)
+                    offsetSamples.removeAll()
                 }
-                return status
-            } else {
-                // Tempo for sped-up / slowed versions. Heard word times are rough, so a
-                // normal recording would drift if every estimate nudged the rate: only leave
-                // 1× when the last three estimates all agree on a real change (over 6%).
-                if let prev = lastAlignment, let prevTime = prev.lyricTime, result.heardAt - prev.heardAt > 4 {
-                    let observed = (lyricTime - prevTime) / (result.heardAt - prev.heardAt)
-                    if observed > 0.7 && observed < 1.4 {
-                        tempoSamples.append(observed)
-                        if tempoSamples.count > 3 { tempoSamples.removeFirst() }
-                    }
-                    let sorted = tempoSamples.sorted()
-                    if sorted.count == 3, sorted.allSatisfy({ abs($0 - baseRate) > 0.06 }), (sorted[0] > baseRate) == (sorted[2] > baseRate) {
-                        rate = sorted[1]
-                    } else if sorted.count == 3 {
-                        rate = baseRate
-                    }
-                }
-                status = .locked
             }
-        } else {
+            return status
+        }
+        let reading = SongClock.Reading(clock: result.heardAt, lyricTime: lyricTime, source: result.exactTime ? .lineStart : .words)
+        switch songClock.add(reading) {
+        case .jumped(let by):
+            status = .jumped(by: by)
+            offsetSamples.removeAll()
+        default:
             status = .locked
         }
-        anchorLyricTime = lyricTime
-        anchorClock = result.heardAt
         return status
     }
 
     /// Estimated position in the original recording's timeline at `clock`.
     public func lyricTime(atClock clock: TimeInterval) -> TimeInterval? {
-        anchorLyricTime.map { $0 + (clock - anchorClock) * rate }
+        songClock.lyricTime(atClock: clock)
     }
 
     /// Where the karaoke card should be at `clock`.
