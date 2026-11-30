@@ -40,7 +40,50 @@ struct WatchView: View {
         .onAppear {
             player.onTime = { time, isPlaying in session.embeddedPlayer(time: time, playing: isPlaying) }
         }
+        #if DEBUG
+        .task { await runScriptedWatch() }
+        #endif
     }
+
+    #if DEBUG
+    /// Test builds on the Mac's Simulator: play UNDERSONG_WATCH_ID by itself, make the
+    /// seeks asked for, then stop (logging the scorecard). See SimulatedPlay.
+    private func runScriptedWatch() async {
+        guard let id = SimulatedPlay.watchID, playing == nil else { return }
+        player.autoplayFrom = SimulatedPlay.watchStart
+        guard let video = try? await YouTubeSearch.find(id).first(where: { $0.id == id }) else {
+            print("[Undersong] watch: couldn't look up \(id)")
+            print("[Undersong] watch: done")
+            return
+        }
+        print("[Undersong] watch: playing \(id), \(Int(video.duration)) s")
+        await play(video)
+        var seeks = SimulatedPlay.watchSeeks
+        let end = SimulatedPlay.watchSeconds ?? (video.duration > 0 ? video.duration : .infinity)
+        var lastTime = -1.0
+        var movedAt = Date()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            let t = player.time
+            if let seek = seeks.first, t >= seek.at {
+                seeks.removeFirst()
+                print("[Undersong] watch: seek \(seek.at)>\(seek.to)")
+                player.seek(to: seek.to)
+            }
+            if t >= end - 0.5 || player.state == .ended || player.problem != nil { break }
+            if t != lastTime {
+                lastTime = t
+                movedAt = Date()
+            } else if Date().timeIntervalSince(movedAt) > 60 {
+                print("[Undersong] watch: the video stopped moving at \(Int(t)) s")
+                break
+            }
+        }
+        if let problem = player.problem { print("[Undersong] watch: \(problem)") }
+        session.stopWatching()
+        print("[Undersong] watch: done")
+    }
+    #endif
 
     // MARK: Choosing a video
 

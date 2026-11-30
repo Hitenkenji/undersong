@@ -15,12 +15,32 @@ import Foundation
 ///   UNDERSONG_SIM_BAR     0 for no progress bar: for made-up sound under a real title, whose
 ///                         video (and length, which the app looks up) isn't this sound
 /// It prints "[Undersong] simulated play: done" a few seconds after the sound ends.
+///
+/// The Watch tab (the app's own YouTube player) is scripted the same way, streaming the
+/// video, with no download:
+///   UNDERSONG_WATCH_ID      a YouTube video id: opens Watch and plays it
+///   UNDERSONG_WATCH_SECONDS stop once the video reaches this second (default: its end)
+///   UNDERSONG_WATCH_START   start this many seconds in (optional)
+///   UNDERSONG_WATCH_SEEKS   seeks to make, "at>to" in video seconds, comma-separated, e.g.
+///                           "60>75,100>90" (at 60 s go to 75 s, at 100 s back to 90 s)
+/// It logs "[Undersong] watch: seek a>b" for each, stops (logging the scorecard) and prints
+/// "[Undersong] watch: done".
 enum SimulatedPlay {
     #if DEBUG
     static let environment = ProcessInfo.processInfo.environment
     static var isOn: Bool { environment["UNDERSONG_SIM_AUDIO"] != nil }
+    static var watchID: String? { environment["UNDERSONG_WATCH_ID"].flatMap { $0.isEmpty ? nil : $0 } }
+    static var watchSeconds: Double? { environment["UNDERSONG_WATCH_SECONDS"].flatMap(Double.init) }
+    static var watchStart: Double { environment["UNDERSONG_WATCH_START"].flatMap(Double.init) ?? 0 }
+    static var watchSeeks: [(at: Double, to: Double)] {
+        (environment["UNDERSONG_WATCH_SEEKS"] ?? "").split(separator: ",").compactMap { pair in
+            let parts = pair.split(separator: ">").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }.sorted { $0.at < $1.at }
+    }
     #else
     static let isOn = false
+    static let watchID: String? = nil
     #endif
 
     #if DEBUG

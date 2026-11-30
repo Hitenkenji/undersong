@@ -52,6 +52,7 @@ struct UndersongApp: App {
             }
             .task {
                 #if DEBUG
+                if SimulatedPlay.watchID != nil { settings.hasOnboarded = true }
                 if SimulatedPlay.isOn {
                     settings.hasOnboarded = true
                     // A fresh Simulator has the phone's settings at their defaults: hear the
@@ -106,14 +107,17 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(LyricsSession.self) private var session
+    enum Page: Hashable { case listen, watch, library, settings }
+    // A scripted Watch test (see SimulatedPlay) opens on Watch.
+    @State private var page: Page = SimulatedPlay.watchID == nil ? .listen : .watch
 
     var body: some View {
         @Bindable var session = session
-        TabView {
-            Tab("Listen", systemImage: "waveform") { ListenView() }
-            Tab("Watch", systemImage: "play.rectangle") { WatchView() }
-            Tab("Library", systemImage: "music.note.list") { LibraryView() }
-            Tab("Settings", systemImage: "slider.horizontal.3") { SettingsView() }
+        TabView(selection: $page) {
+            Tab("Listen", systemImage: "waveform", value: Page.listen) { ListenView() }
+            Tab("Watch", systemImage: "play.rectangle", value: Page.watch) { WatchView() }
+            Tab("Library", systemImage: "music.note.list", value: Page.library) { LibraryView() }
+            Tab("Settings", systemImage: "slider.horizontal.3", value: Page.settings) { SettingsView() }
         }
         .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
     }

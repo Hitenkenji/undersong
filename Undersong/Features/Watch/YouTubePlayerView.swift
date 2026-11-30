@@ -16,6 +16,8 @@ final class YouTubePlayer {
     var onTime: ((Double, Bool) -> Void)?
     private(set) var videoID: String?
     @ObservationIgnored fileprivate weak var webView: WKWebView?
+    /// Test builds: start playing by itself, this many seconds in (see SimulatedPlay).
+    @ObservationIgnored var autoplayFrom: Double?
 
     /// The page's origin, which YouTube sees as the player's referrer (its rules ask for
     /// the app's bundle id).
@@ -24,6 +26,7 @@ final class YouTubePlayer {
     func makeWebView(for id: String) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        if autoplayFrom != nil { config.mediaTypesRequiringUserActionForPlayback = [] }
         let relay = MessageRelay { [weak self] body in self?.handle(body) }
         config.userContentController.add(relay, name: "yt")
         let view = WKWebView(frame: .zero, configuration: config)
@@ -32,7 +35,7 @@ final class YouTubePlayer {
         view.scrollView.isScrollEnabled = false
         webView = view
         videoID = id
-        view.loadHTMLString(Self.page(videoID: id), baseURL: URL(string: Self.origin))
+        view.loadHTMLString(Self.page(videoID: id, autoplayFrom: autoplayFrom), baseURL: URL(string: Self.origin))
         return view
     }
 
@@ -43,6 +46,11 @@ final class YouTubePlayer {
         time = 0
         problem = nil
         webView?.evaluateJavaScript("loadVideo('\(id)')")
+    }
+
+    /// Test builds: move the video to `seconds`.
+    func seek(to seconds: Double) {
+        webView?.evaluateJavaScript("if (player && player.seekTo) player.seekTo(\(seconds), true)")
     }
 
     private func handle(_ body: [String: Any]) {
@@ -60,8 +68,9 @@ final class YouTubePlayer {
         }
     }
 
-    static func page(videoID: String) -> String {
-        """
+    static func page(videoID: String, autoplayFrom: Double? = nil) -> String {
+        let ready = autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? ""
+        return """
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
         <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}#player{position:absolute;top:0;left:0;width:100%;height:100%}</style>
@@ -75,7 +84,7 @@ final class YouTubePlayer {
             width: '100%', height: '100%', videoId: '\(videoID)',
             playerVars: { playsinline: 1, rel: 0, origin: '\(origin)' },
             events: {
-              onReady: function(){ setInterval(tick, 200); },
+              onReady: function(){ \(ready)setInterval(tick, 200); },
               onStateChange: function(ev){ post({ e: 'state', s: ev.data, t: player.getCurrentTime() }); },
               onError: function(ev){ post({ e: 'error', code: ev.data }); }
             }
