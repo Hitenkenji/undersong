@@ -624,7 +624,7 @@ final class LyricsSession {
         screenReadingStopped = SharedStore.defaults.bool(forKey: SharedStore.Key.screenReading) && !isScreenReading
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
-        guard await AudioListener.requestPermission() else {
+        guard SimulatedPlay.isOn || (await AudioListener.requestPermission()) else {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
         }
@@ -676,6 +676,13 @@ final class LyricsSession {
     }
 
     private func startMic() throws {
+        // A simulated play hears only the test video's sound (the Simulator's mic input
+        // aborts the app), as screen reading's phone sound.
+        if SimulatedPlay.isOn {
+            micPause = nil
+            print("[Undersong] simulated play: no mic, only the phone's sound")
+            return
+        }
         try audio.start()
         print("[Undersong] mic started, format \(audio.format)")
         micPause = nil
