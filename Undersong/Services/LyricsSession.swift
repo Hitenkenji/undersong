@@ -1836,7 +1836,9 @@ final class LyricsSession {
     static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
                              "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
                              "Paused for your call", "Waiting for the microphone…", "Undersong",
-                             "Lyrics matched", "Checking…", "Not confirmed", "(music playing)", "Song ended"]
+                             "Lyrics matched", "Checking…", "Not confirmed", "(music playing)", "Song ended",
+                             "Listening with the mic…", "Waiting for the singing…", "Listening for the song…",
+                             "This video is playing in picture in picture."]
 
     #if DEBUG
     private var lastDebugCopy: TimeInterval = 0
@@ -2037,7 +2039,7 @@ final class LyricsSession {
             let changed = previous != nil && previous != title
             lastScreenTitle = title
             if titleSeen?.title != title { titleSeen = (title, SessionClock.now) }
-            if changed { songBoundaryAt = SessionClock.now; print("[Undersong] new video on screen") }
+            if changed { songBoundaryAt = SessionClock.now; stickers = []; captionSpans = [:]; print("[Undersong] new video on screen") }
             // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
             if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
             if !Self.looksLikeSongTitle(title) {
@@ -2112,7 +2114,8 @@ final class LyricsSession {
     }
 
     /// Caption lines that were really read (by the iPhone, or online), as the video plays.
-    private func useCaptions(_ readable: [String], clock: TimeInterval) {
+    private func useCaptions(_ read: [String], clock: TimeInterval) {
+        let readable = read.filter { !isOwnTextOrSticker($0) }
         for line in readable where !ScreenTextInterpreter.looksEnglish(line) {
             captionTimes.append(SessionClock.now)
         }
@@ -2137,6 +2140,46 @@ final class LyricsSession {
                 screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
             }
         }
+    }
+
+    // MARK: Text that isn't the video's captions
+
+    /// How long each caption text has stayed on screen, and texts that stayed too long to
+    /// be a caption (a logo or sticker on the video: "ATTAG YO").
+    private var captionSpans: [String: (first: TimeInterval, last: TimeInterval)] = [:]
+    private var stickers: Set<String> = []
+    private var loggedOwnCaptions: Set<String> = []
+
+    /// Undersong's own floating window read back off the screen (often only a scrap of it,
+    /// in the script it shows: "ول د"), or text that never changes.
+    private func isOwnTextOrSticker(_ caption: String) -> Bool {
+        let key = TextNormalizer.normalize(caption)
+        guard key.count >= 2 else { return true }
+        if stickers.contains(key) { return true }
+        let now = SessionClock.now
+        var span = captionSpans[key].flatMap { now - $0.last < 4 ? $0 : nil } ?? (now, now)
+        span.last = now
+        captionSpans[key] = span
+        if captionSpans.count > 300 { captionSpans = captionSpans.filter { now - $0.value.last < 30 } }
+        if now - span.first > 10 {
+            stickers.insert(key)
+            print("[Undersong] \"\(caption.prefix(24))\" has stayed on screen \(Int(now - span.first)) s: part of the picture, not a caption")
+            return true
+        }
+        // The floating window is the only place lyric lines can show over the video.
+        var shown: [LyricLine] = []
+        if pip.isActive {
+            shown = [currentLine, nextLine].compactMap { $0 }
+            if let lyrics { shown += lyrics.lines.suffix(4).map(display) }
+        }
+        let own = (shown.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
+            + [song?.title, waitingTitle, syncNote, statusLine].compactMap { $0 } + Self.ownPhrases)
+            .map(TextNormalizer.normalize).filter { !$0.isEmpty }
+        let isOwn = own.contains { $0.contains(key) || (key.count >= 8 && TextNormalizer.similarity($0, key) >= 0.8) }
+        if isOwn, loggedOwnCaptions.insert(key).inserted {
+            print("[Undersong] \"\(caption.prefix(24))\" is Undersong's own text read back off the screen: not a caption")
+        }
+        return isOwn
     }
 
     // MARK: Caption lines, once each
@@ -3269,7 +3312,9 @@ final class LyricsSession {
         let language = songLanguage ?? .english
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
-        if let match = HeardLineMatcher.match(text, in: lyricsToSnapTo, language: language) {
+        let copies = lyricsToSnapTo
+        if let match = HeardLineMatcher.match(text, in: copies, language: language)
+            ?? HeardLineMatcher.wordMatch(text, in: copies, language: language) {
             let recent = Set(lyrics.lines.suffix(3).map(\.text))
             let fresh = match.lines.filter { !recent.contains($0.text) }
             guard !fresh.isEmpty else { return }
@@ -3290,6 +3335,18 @@ final class LyricsSession {
             if !untranslated.isEmpty { Task { await translate(lines: untranslated) } }
             return
         }
+        // Over a remix's beat the recogniser often returns scraps, or English it made up:
+        // showing and translating those is worse than showing nothing.
+        let remix = remixReturnKey != nil
+        guard HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix) else {
+            print("[Undersong] heard line not clear enough to show: \"\(text.prefix(24))\"")
+            if remix, let last = lyrics.lines.last {
+                position = .init(lineIndex: last.id, lineProgress: 1, wordIndex: -1, isBreak: true)
+            }
+            return
+        }
+        let key = TextNormalizer.normalize(text)
+        if lyrics.lines.suffix(2).contains(where: { TextNormalizer.similarity(TextNormalizer.normalize($0.text), key) >= 0.85 }) { return }
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
         // Real English (a line sung in English) stays as it is.
         line.transliteration = ScreenTextInterpreter.looksEnglish(text)
@@ -3643,6 +3700,9 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups = []
         unbackedGroups = []
+        stickers = []
+        captionSpans = [:]
+        loggedOwnCaptions = []
         wordsNamed = nil
         remixReturnKey = nil
         pendingCaption = nil
