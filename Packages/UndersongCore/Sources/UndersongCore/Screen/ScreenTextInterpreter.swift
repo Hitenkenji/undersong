@@ -197,7 +197,9 @@ public struct ScreenTextInterpreter: Sendable {
                 title = text
             }
         }
-        let confirmedTitle = (title != nil && title == lastTitleGuess) ? title : nil
+        // Read twice the same to count, unless it sits right above the video's "views · ago"
+        // line: there it's the title at once (a second or more sooner).
+        let confirmedTitle = (title != nil && (title == lastTitleGuess || anchor != nil)) ? title : nil
         lastTitleGuess = title
 
         // New text: not on screen in the last two readings, not UI chrome, not the title.

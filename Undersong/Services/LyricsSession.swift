@@ -1496,6 +1496,8 @@ final class LyricsSession {
     private var lastTitleHintAt: Double = SharedStore.defaults.double(forKey: SharedStore.Key.titleHintAt)
     private var lastTitleHintCheck: TimeInterval = 0
     private var lastScreenCheck: TimeInterval = 0
+    /// When the title on screen was first read, to log how soon its lyrics showed.
+    private var titleSeen: (title: String, at: TimeInterval)?
     /// When a skip in the video was last followed (see `followPlayerTime`).
     private var lastPlayerJumpAt: TimeInterval = 0
     private(set) var isResolvingTitle = false
@@ -1934,6 +1936,7 @@ final class LyricsSession {
             let previous = lastScreenTitle
             let changed = previous != nil && previous != title
             lastScreenTitle = title
+            if titleSeen?.title != title { titleSeen = (title, SessionClock.now) }
             if changed { songBoundaryAt = SessionClock.now; print("[Undersong] new video on screen") }
             // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
             if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
@@ -2182,7 +2185,8 @@ final class LyricsSession {
         songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
         let firstLines = lyrics.lines.filter { !$0.text.isEmpty }.prefix(2).map { "\($0.start.map { String(format: "%.1f", $0) } ?? "-") \($0.text.prefix(40))" }
         print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), record \(lyrics.recordID.map(String.init) ?? "-") by \(lyrics.recordArtist ?? "-"), \(lyrics.duration.map { "\(Int($0)) s" } ?? "length ?"), first: \(firstLines.joined(separator: " | "))")
-        print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")")
+        print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")"
+              + (titleSeen.map { $0.title == lastScreenTitle ? String(format: ", %.1f s after the title was read", SessionClock.now - $0.at) : "" } ?? ""))
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
         if lyrics.script == .latin, !language.isHindustani,

@@ -74,18 +74,22 @@ public struct LyricsFinder: Sendable {
 
     public init() {}
 
+    /// Every source at once: LRCLIB's timed lyrics win, lyrics.ovh's plain text is ready
+    /// the moment LRCLIB comes up empty.
     public func find(_ song: SongIdentity) async -> Found? {
-        if let lyrics = try? await lrclib.lyrics(for: song) {
-            onAttempt?("LRCLIB", true)
-            return Found(lyrics: lyrics, sourceName: "LRCLIB")
-        }
-        onAttempt?("LRCLIB", false)
-        if let lyrics = try? await ovh.lyrics(for: song) {
-            onAttempt?("lyrics.ovh", true)
-            return Found(lyrics: lyrics, sourceName: "lyrics.ovh")
-        }
-        onAttempt?("lyrics.ovh", false)
-        return nil
+        let jobs: [@Sendable () async -> Found?] = [
+            {
+                let lyrics = try? await lrclib.lyrics(for: song)
+                onAttempt?("LRCLIB", lyrics != nil)
+                return lyrics.map { Found(lyrics: $0, sourceName: "LRCLIB") }
+            },
+            {
+                let lyrics = try? await ovh.lyrics(for: song)
+                onAttempt?("lyrics.ovh", lyrics != nil)
+                return lyrics.map { Found(lyrics: $0, sourceName: "lyrics.ovh") }
+            },
+        ]
+        return await Concurrent.firstInOrder(jobs)
     }
 
     /// Recognises a song from the words being sung, for when song recognition can't

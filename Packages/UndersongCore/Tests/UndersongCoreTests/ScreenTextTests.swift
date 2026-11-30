@@ -12,10 +12,16 @@ final class ScreenTextTests: XCTestCase {
         Item(text: "Subscribe", x: 0.7, y: 0.47, w: 0.2, h: 0.018),
     ]
 
-    func testTitleNeedsTwoReadingsAndWraps() {
+    func testTitleAboveTheInfoLineIsReadAtOnceAndWraps() {
         var reader = ScreenTextInterpreter()
-        XCTAssertNil(reader.read(youtube).title)
         XCTAssertEqual(reader.read(youtube).title, "Main Hoon Na - Full Song | Shah Rukh Khan Sushmita Sen | Sonu Nigam")
+        // Without the info line under it, a title needs two readings.
+        var other = ScreenTextInterpreter()
+        let bare = Array(youtube.prefix(2)) + [Item(text: "Like", x: 0.1, y: 0.7, w: 0.1, h: 0.014),
+                                               Item(text: "Share", x: 0.4, y: 0.7, w: 0.1, h: 0.014),
+                                               Item(text: "Download", x: 0.7, y: 0.7, w: 0.1, h: 0.014)]
+        XCTAssertNil(other.read(bare).title)
+        XCTAssertEqual(other.read(bare).title, "Main Hoon Na - Full Song | Shah Rukh Khan Sushmita Sen | Sonu Nigam")
     }
 
     func testCommentsAreNotTheTitle() {
