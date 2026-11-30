@@ -29,9 +29,14 @@ final class TestLog: @unchecked Sendable {
     func start() {
         guard !started, CloudConfig.baseURL != nil else { return }
         started = true
+        // With no console attached (a Simulator launch, or the Mac's console detached),
+        // writing to the original output raises SIGPIPE, which would end the app.
+        signal(SIGPIPE, SIG_IGN)
         setvbuf(stdout, nil, _IOLBF, 0)
         let pipe = Pipe()
         console = dup(STDOUT_FILENO)
+        _ = fcntl(console, F_SETNOSIGPIPE, 1)
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         dup2(pipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
