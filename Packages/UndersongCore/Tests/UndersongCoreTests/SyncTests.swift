@@ -16,6 +16,17 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(p?.upcomingIn ?? 0, 10, accuracy: 0.01)
     }
 
+    func testFirstLineIsNotShownBeforeItsSung() {
+        // Half a second before it: still coming up, on time once it starts.
+        let before = LyricsTracker.position(in: song, at: 19.5)
+        XCTAssertEqual(before?.isBreak, true)
+        XCTAssertEqual(before?.upcomingLineIndex, 1)
+        let plain = LRCParser.parse("[00:12.00]tere bina\n[00:18.00]jiya jaye na")
+        XCTAssertEqual(LyricsTracker.position(in: plain, at: 11.4)?.isBreak, true)
+        XCTAssertEqual(LyricsTracker.position(in: plain, at: 12.1)?.isBreak, false)
+        XCTAssertEqual(LyricsTracker.position(in: plain, at: 12.1)?.lineIndex, 0)
+    }
+
     func testLineIsShownWhileSung() {
         let p = LyricsTracker.position(in: song, at: 21)
         XCTAssertEqual(p?.isBreak, false)

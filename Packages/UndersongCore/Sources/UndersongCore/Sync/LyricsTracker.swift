@@ -288,9 +288,9 @@ public struct LyricsTracker: Sendable {
             return (i, start - t)
         }
         guard let idx = lines.lastIndex(where: { ($0.start ?? .infinity) <= t }) else {
-            // Before the first line: the intro.
-            let next = upcoming(after: t)
-            if let next, next.1 > 1 {
+            // Before the first line: the intro, up to the moment the first line is sung (it
+            // shows as the one coming up, not as sung early).
+            if let next = upcoming(after: t) {
                 return Position(lineIndex: 0, lineProgress: 0, wordIndex: -1, isBreak: true, upcomingLineIndex: next.0, upcomingIn: next.1)
             }
             return Position(lineIndex: 0, lineProgress: 0, wordIndex: -1)
@@ -309,7 +309,7 @@ public struct LyricsTracker: Sendable {
         let slot = (nextStart ?? .infinity) - start
         let pastSinging = t > start + sung + 4
         let gapAhead = next.map { $0.1 } ?? .infinity
-        if (isEmpty && gapAhead > 1) || (pastSinging && gapAhead > 4 && slot >= max(12, sung + 8)) {
+        if isEmpty || (pastSinging && gapAhead > 4 && slot >= max(12, sung + 8)) {
             return Position(lineIndex: idx, lineProgress: 1, wordIndex: line.words.count,
                             isBreak: true, upcomingLineIndex: next?.0, upcomingIn: next?.1)
         }
