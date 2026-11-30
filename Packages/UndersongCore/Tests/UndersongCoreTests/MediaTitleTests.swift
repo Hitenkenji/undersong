@@ -19,6 +19,17 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertTrue(r.candidates.contains(SongIdentity(title: "Tum Hi Ho", artist: "Arijit Singh")))
     }
 
+    func testQuotedSongAfterTheArtist() {
+        let r = MediaTitleParser.parse("BTS (방탄소년단) 'Dynamite' Official MV")
+        XCTAssertEqual(r.candidates.first, SongIdentity(title: "Dynamite", artist: "BTS"))
+        let butter = MediaTitleParser.parse("BTS (방탄소년단) ‘Butter’ Official MV")
+        XCTAssertEqual(butter.candidates.first?.title, "Butter")
+        let lemon = MediaTitleParser.parse("米津玄師「Lemon」")
+        XCTAssertEqual(lemon.candidates.first?.title, "Lemon")
+        // An apostrophe inside a word is not a quote.
+        XCTAssertEqual(MediaTitleParser.parse("Don't Stop Me Now - Queen").candidates.first?.title, "Don't Stop Me Now")
+    }
+
     func testMashupSplitsSongs() {
         let r = MediaTitleParser.parse("Bollywood Mashup 2024 | Kesariya x Tum Hi Ho x Raataan Lambiyan | DJ Remix")
         XCTAssertTrue(r.isMashup)

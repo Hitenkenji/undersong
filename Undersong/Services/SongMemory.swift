@@ -56,23 +56,37 @@ final class SongMemoryStore {
 
     func remember(_ entry: SongMemory, for key: String, shared: Bool) {
         let old = entries[key]
+        // A speed learned earlier for this copy stays until a new one is learned.
+        var entry = entry
+        if entry.rate == nil, let old, old.recordID == entry.recordID { entry.rate = old.rate }
         // Small refinements of the same copy aren't worth a write.
         let same = old.map { $0.identity.stableKey == entry.identity.stableKey && $0.recordID == entry.recordID
-            && abs($0.versionOffset - entry.versionOffset) < 0.3 && $0.videoLength == entry.videoLength } ?? false
+            && abs($0.versionOffset - entry.versionOffset) < 0.3 && $0.videoLength == entry.videoLength
+            && Self.sameRate($0.rate, entry.rate) } ?? false
         if !same {
             entries[key] = entry
             if entries.count > 1000, let oldest = entries.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
                 entries[oldest] = nil
             }
             persist()
-            print("[Undersong] memory: saved \(entry.identity.title) (record \(entry.recordID.map(String.init) ?? "-"), offset \(String(format: "%.1f", entry.versionOffset)) s) for \(key.prefix(60))")
+            print("[Undersong] memory: saved \(entry.identity.title) (record \(entry.recordID.map(String.init) ?? "-"), offset \(String(format: "%.1f", entry.versionOffset)) s\(entry.rate.map { String(format: ", %.3fx", $0) } ?? "")) for \(key.prefix(60))")
         }
         guard shared else { return }
         // Once per session for the same finding: each listener's confirmation is a vote.
         if let last = lastShared[key], last.identity.stableKey == entry.identity.stableKey, last.recordID == entry.recordID,
-           abs(last.versionOffset - entry.versionOffset) < 0.3, last.videoLength == entry.videoLength { return }
+           abs(last.versionOffset - entry.versionOffset) < 0.3, last.videoLength == entry.videoLength,
+           Self.sameRate(last.rate, entry.rate) { return }
         lastShared[key] = entry
         Task { await Self.share(entry, for: key) }
+    }
+
+    /// A speed newly learned, or one that moved, is worth saving again.
+    static func sameRate(_ a: Double?, _ b: Double?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): true
+        case let (x?, y?): abs(x - y) < 0.01
+        default: b == nil
+        }
     }
 
     func forget(_ key: String) {

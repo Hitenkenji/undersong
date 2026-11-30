@@ -321,6 +321,9 @@ final class LyricsSession {
         if embeddedVideo != nil { return embeddedPausedAt }
         // A mid-roll ad pauses the video: the song carries on after it.
         if adShowing { return adStartedAt }
+        // The progress bar is still moving: a quiet passage (a soft intro, a breath between
+        // lines of a vocals-only or slowed upload), not a pause.
+        if let moved = barAdvancedAt, now - moved.clock < max(3, moved.slack * 2 + 1.5) { return nil }
         let lastSound = appAudio.lastSoundAt
         // Recognition still placing the song after the phone went quiet: it's playing
         // somewhere the mic hears (another speaker), so go by the mic's level instead.
@@ -896,6 +899,7 @@ final class LyricsSession {
 
     /// The timing map of the video in the app's own player, when it has one (see `VideoMap`).
     private var embeddedMap: VideoMap?
+    private var lastWatchUnplacedLog: TimeInterval = 0
 
     private func fetchVideoMap(_ id: String) async -> VideoMap? {
         guard let base = CloudConfig.baseURL,
@@ -942,9 +946,18 @@ final class LyricsSession {
             medley.setBaseRate(map.rate, songKey: song.stableKey, atClock: now)
             if let t = map.lyricTime(atVideo: time) { medley.seed(songKey: song.stableKey, songTime: t, atClock: now, source: .playerTime) }
         } else if mashupMode, timelines[Self.timelineKey(video.title)] != nil { followMashupVideo(shown, seenAt: now, exact: true) }
-        if embeddedMap == nil, let song, phase == .following, isTitleSongShown {
+        // The video picked here named the song: its time places the lyrics. Nothing else can
+        // in this player (no sound to hear), so an unplaced song follows it even when the
+        // title check is unsure (a vocals-only upload, a trimmed intro).
+        if embeddedMap == nil, let song, phase == .following, isTitleSongShown || songUnplaced {
             followPlayerTime(shown, seenAt: now, song: song, from: "the player", frameDelay: 0)
         }
+        #if DEBUG
+        if embeddedMap == nil, phase == .following, songUnplaced, now - lastWatchUnplacedLog > 10 {
+            lastWatchUnplacedLog = now
+            print("[Undersong] watch: \(song?.title ?? "-") not placed yet: title song \(isTitleSongShown), remix \(isRemixVideo), stop \(playbackStop.map { "\($0)" } ?? "none"), clock unreliable \(videoClockUnreliable == lastScreenTitle)")
+        }
+        #endif
         if now - lastEmbeddedLog > 30 {
             lastEmbeddedLog = now
             print("[Undersong] the app's own player at \(String(format: "%.1f", time)) s")
@@ -2031,10 +2044,21 @@ final class LyricsSession {
             hit = (kept.0, LyricsFinder.Found(lyrics: kept.1, sourceName: kept.1.source == .audio ? "what was heard last time" : "your library"))
             print("[Undersong] title \"\(raw)\": no copy online, using the saved one for \(kept.0.title)")
         }
-        guard let (identity, found) = hit,
+        guard let (guessed, found) = hit,
               found.lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else {
             print("[Undersong] no usable lyrics for the title \"\(raw)\"")
             return
+        }
+        // "米津玄師 Kenshi Yonezu - Lemon": the guess may have the artist as the song. When the
+        // copy's own song title is in the video's title, show its names instead.
+        var identity = guessed
+        if let named = found.lyrics.recordTitle, let artist = found.lyrics.recordArtist,
+           TextNormalizer.normalize(named).count >= 2, TextNormalizer.normalize(raw).contains(TextNormalizer.normalize(named)),
+           TextNormalizer.normalize(identity.title) != TextNormalizer.normalize(named),
+           !TextNormalizer.normalize(identity.title).contains(TextNormalizer.normalize(named)) {
+            print("[Undersong] title: the copy is \(named) / \(artist), named in the title: showing that, not \(identity.title)")
+            identity = SongIdentity(title: named, artist: artist)
+            identity.duration = guessed.duration ?? found.lyrics.duration
         }
         guard song?.stableKey != identity.stableKey || phase != .following else { return }
         // Song recognition already named a version of this song ("Are Re Are, Pt. 2" for
@@ -2655,6 +2679,8 @@ final class LyricsSession {
         // Even a copy saved as translated may have lines without one (a copy swapped in
         // mid-translation): translateAll only asks for the missing lines.
         _ = alreadyTranslated
+        // The video's length may have come before these lyrics: check the copy is its cut.
+        Task { [weak self] in await self?.recheckCopyLength() }
         await translateAll()
     }
 
@@ -3255,16 +3281,17 @@ final class LyricsSession {
     private func recheckCopyLength() async {
         guard let song, let shown = lyrics, shown.isSynced, let have = shown.duration,
               let title = lastScreenTitle, let video = playerDuration, video.title == title,
-              (60...600).contains(video.length), abs(have - video.length) > 8,
+              (60...600).contains(video.length), abs(have - video.length) > 4,
               MediaTitleParser.versionLabel(title).map(MediaTitleParser.isRearranged) != true,
-              !MediaTitleParser.changesSpeed(title), !mashupMode, !medley.isMashup, versionLyricsFor != title else { return }
+              !MediaTitleParser.changesSpeed(title), !mashupMode, !medley.isMashup, versionLyricsFor != title,
+              embeddedMap == nil else { return }
         let key = song.stableKey + "|" + title
         guard lengthCheckedFor != key else { return }
         lengthCheckedFor = key
         var wanted = song
         wanted.duration = video.length
         guard let found = await lyricsFinder.find(wanted), found.lyrics.isSynced, let length = found.lyrics.duration,
-              abs(length - video.length) <= 5, found.lyrics.recordID != shown.recordID,
+              abs(length - video.length) <= min(5, abs(have - video.length) - 2), found.lyrics.recordID != shown.recordID,
               self.song?.stableKey == song.stableKey, lastScreenTitle == title else {
             print("[Undersong] \(song.title): the lyrics are \(Int(have)) s for a \(Int(video.length)) s video, and no copy is closer")
             return
@@ -3277,6 +3304,8 @@ final class LyricsSession {
     }
     private var videoLengthLookups: Set<String> = []
     private var lastBar: (time: TimeInterval, y: Double, clock: TimeInterval)?
+    /// When YouTube's progress bar last moved on, and how much one pixel of it is.
+    private var barAdvancedAt: (clock: TimeInterval, slack: TimeInterval)?
 
     /// Without its time label on screen, the video's length comes from YouTube (the official
     /// API, through Undersong's backend), so the progress bar alone gives the position.
@@ -3417,6 +3446,8 @@ final class LyricsSession {
             }
             return
         }
+        // Still moving: the video plays on, however quiet it is (see `silenceStart`).
+        if let last = lastBar, t > last.time + 0.05 { barAdvancedAt = (clock, slack) }
         // The bar's played part is whole pixels: on average half a pixel short.
         if isRecordingTiming { timing.noteVideoClock(t + slack / 2, at: clock - 0.15) }
         if mashupMode, timelines[Self.timelineKey(title)] != nil {
@@ -4176,6 +4207,7 @@ final class LyricsSession {
         }
         captionChecks = []
         lastBar = nil
+        barAdvancedAt = nil
         lastMatchAt = 0
         appAudio.isYielding = false
         cloudWords = []

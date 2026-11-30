@@ -274,6 +274,7 @@ public struct LRCLIBClient: Sendable {
         }
         lyrics.recordID = record.id
         lyrics.recordArtist = record.artistName
+        lyrics.recordTitle = record.trackName
         lyrics.duration = record.duration
         return lyrics
     }

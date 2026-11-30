@@ -87,6 +87,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var recordID: Int?
     /// That record's artist and length, to tell an original from a remix's own copy.
     public var recordArtist: String?
+    /// That record's song title, as the lyrics site files it.
+    public var recordTitle: String?
     public var duration: TimeInterval?
 
     public init(lines: [LyricLine], language: SongLanguage? = nil, source: LyricsSource) {

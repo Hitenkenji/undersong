@@ -21,7 +21,8 @@ public enum MediaTitleParser {
         "with lyrics", "audio song", "full audio", "audio", "hd video", "hd", "4k", "1080p", "remastered", "song",
         "new song", "latest song", "hindi song", "bollywood song", "punjabi song", "romantic song", "- youtube",
         "youtube", "tiktok", "reels", "shorts", "#shorts", "jukebox", "unplugged", "cover", "slowed and reverb",
-        "slowed + reverb", "slowed reverb", "sped up", "lofi", "lo-fi",
+        "slowed + reverb", "slowed reverb", "sped up", "lofi", "lo-fi", "official mv", "m/v", "mv", "official m/v",
+        "music video (official)", "official performance video", "performance video", "dance practice",
     ]
 
     public static let mashupWords = ["mashup", "medley", "mash-up", "mash up", "megamix", "nonstop", "non-stop", "non stop",
@@ -111,8 +112,14 @@ public enum MediaTitleParser {
             let artist = namesASong(artist) ? artist : ""
             let identity = SongIdentity(title: title, artist: artist)
             // "G" from "vocals only G": a single letter names nothing.
-            guard title.filter(\.isLetter).count >= 2, namesASong(title) else { return }
+            guard title.filter(\.isLetter).count >= 2 || title.unicodeScalars.contains(where: TextNormalizer.isCJK), namesASong(title) else { return }
             if !candidates.contains(identity) { candidates.append(identity) }
+        }
+        // "BTS (방탄소년단) 'Dynamite' Official MV", "米津玄師「Lemon」": the song in quotes,
+        // its artist before them.
+        if let quoted = quotedSong(text) {
+            add(quoted.title, quoted.artist)
+            add(quoted.title, "")
         }
         // "Haare Haare (Hum To Dil Se Haare)": the bracketed second name narrows the search
         // to copies spelt with it. The name alone finds those and the rest.
@@ -227,6 +234,25 @@ public enum MediaTitleParser {
             if !artist.isEmpty, !out.contains(SongIdentity(title: title, artist: "")) { out.append(SongIdentity(title: title, artist: "")) }
         }
         return Array(out.prefix(6))
+    }
+
+    /// The song a title puts in quotes, and the artist named before it.
+    static func quotedSong(_ text: String) -> SongIdentity? {
+        let pattern = #"(?:(?:^|\s)(?:'([^']{2,80})'|‘([^’]{2,80})’|"([^"]{2,80})"|“([^”]{2,80})”)(?=$|[\s|,.!?:\-–—(\[])|「([^」]{1,80})」|『([^』]{1,80})』)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        var title: String?
+        for i in 1..<m.numberOfRanges {
+            if let r = Range(m.range(at: i), in: text) { title = String(text[r]); break }
+        }
+        guard let whole = Range(m.range, in: text), let raw = title else { return nil }
+        let song = clean(raw)
+        guard namesASong(song) else { return nil }
+        var before = String(text[..<whole.lowerBound])
+        before = before.replacingOccurrences(of: #"\([^()]*\)"#, with: " ", options: .regularExpression)
+        let artist = clean(before.components(separatedBy: CharacterSet(charactersIn: "|｜•–—:")).last ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -").union(.whitespaces))
+        return SongIdentity(title: song, artist: artist.count <= 60 ? artist : "")
     }
 
     static func clean(_ s: String) -> String {
