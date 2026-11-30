@@ -156,3 +156,20 @@ public struct LyricAligner: Sendable {
                                exactTime: exactTime)
     }
 }
+
+public extension LyricAligner {
+    /// A repeated part (a chorus sung three times) matches each of its places equally: of
+    /// the places with the same line, the time nearest
+    /// `predicted`, where the song's clock puts it. The result's own time when the line
+    /// isn't repeated.
+    static func nearestOccurrence(of result: AlignmentResult, in lyrics: Lyrics, near predicted: TimeInterval) -> TimeInterval? {
+        guard let time = result.lyricTime, lyrics.lines.indices.contains(result.lineIndex),
+              let start = lyrics.lines[result.lineIndex].start else { return result.lyricTime }
+        func key(_ i: Int) -> String { TextNormalizer.normalize(lyrics.lines[i].text) }
+        let wanted = key(result.lineIndex)
+        guard !TextNormalizer.normalize(lyrics.lines[result.lineIndex].text).isEmpty else { return time }
+        let into = time - start
+        let places = lyrics.lines.indices.filter { key($0) == wanted }.compactMap { lyrics.lines[$0].start.map { $0 + into } }
+        return places.min { abs($0 - predicted) < abs($1 - predicted) } ?? time
+    }
+}

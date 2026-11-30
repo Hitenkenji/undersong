@@ -161,12 +161,15 @@ public struct LyricsTracker: Sendable {
         lowConfidenceStreak = 0
         defer { lastAlignment = result }
 
-        guard let lyricTime = result.lyricTime else {
+        guard let matchedTime = result.lyricTime else {
             unsyncedLine = result.lineIndex
             unsyncedWord = result.wordIndex
             status = .locked
             return status
         }
+        // A part sung again: its place nearest where the clock puts the song.
+        let lyricTime = songClock.lyricTime(atClock: result.heardAt)
+            .flatMap { LyricAligner.nearestOccurrence(of: result, in: lyrics, near: $0) } ?? matchedTime
 
         // Recognition placed it exactly a moment ago: trust that over rough heard words,
         // but if they keep landing the same distance from it, the lyrics are timed for

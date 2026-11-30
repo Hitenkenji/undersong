@@ -1465,10 +1465,16 @@ final class LyricsSession {
         let near = tracker.position(atClock: now)?.lineIndex
         guard let best = [aligner.align(heard, near: near), aligner.align(roman, near: near), aligner.align(inLyricsScript(heard), near: near)]
                 .compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
-              best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
+              best.matchedWords >= 6, best.confidence >= 0.65, let matchedAt = best.lyricTime,
               let clockSays = tracker.lyricTime(atClock: best.heardAt) else {
             driftCheckSkipped("the words didn't line up with the lyrics")
             return
+        }
+        // A hook sung again and again matches each of its places: take the one nearest
+        // where the clock (at its speed) puts the song.
+        let sungAt = LyricAligner.nearestOccurrence(of: best, in: tracker.lyrics, near: clockSays) ?? matchedAt
+        if abs(sungAt - matchedAt) > 1 {
+            print("[Undersong] sync: the words fit \(Int(matchedAt)) s and \(Int(sungAt)) s in the lyrics (a repeated part): taking \(Int(sungAt)) s, nearer the clock")
         }
         let drift = sungAt - clockSays
         guard abs(drift) > 0.6 else {

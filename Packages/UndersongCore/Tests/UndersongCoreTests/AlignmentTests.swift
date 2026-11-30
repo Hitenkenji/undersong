@@ -88,4 +88,13 @@ final class AlignmentTests: XCTestCase {
         XCTAssertEqual(TextNormalizer.normalize("عَلِيّ"), TextNormalizer.normalize("علی"))
         XCTAssertEqual(TextNormalizer.normalize("Canción!"), "cancion")
     }
+
+    func testARepeatedChorusIsPlacedNearestTheClock() {
+        let lines = [(10.0, "verse one goes here"), (20.0, "the chorus line"), (25.0, "second chorus line"),
+                     (40.0, "verse two goes here"), (50.0, "the chorus line"), (55.0, "second chorus line")]
+        let lyrics = Lyrics(lines: lines.enumerated().map { LyricLine(id: $0.offset, start: $0.element.0, text: $0.element.1, source: .community) }, source: .community)
+        let result = AlignmentResult(lineIndex: 2, wordIndex: 1, confidence: 0.9, lyricTime: 26, heardAt: 100, matchedWords: 6)
+        XCTAssertEqual(LyricAligner.nearestOccurrence(of: result, in: lyrics, near: 54) ?? 0, 56, accuracy: 0.001)
+        XCTAssertEqual(LyricAligner.nearestOccurrence(of: result, in: lyrics, near: 24) ?? 0, 26, accuracy: 0.001)
+    }
 }
