@@ -104,4 +104,12 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertEqual(parsed.candidates.first?.title, "Guzarish")
         XCTAssertFalse(parsed.candidates.contains { $0.title == "Ghajini" })
     }
+
+    func testCutOffLastPartIsDropped() {
+        let parsed = MediaTitleParser.parse("बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर । Baa...")
+        XCTAssertFalse(parsed.candidates.contains { $0.title.hasPrefix("Baa") })
+        XCTAssertEqual(parsed.candidates.first?.title, "बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर")
+        // A one-part title cut short keeps what's there.
+        XCTAssertEqual(MediaTitleParser.parse("Teri Meri Prem Kahani (Vocals Only )...").candidates.first?.title, "Teri Meri Prem Kahani")
+    }
 }

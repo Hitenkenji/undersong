@@ -37,13 +37,14 @@ public enum MediaTitleParser {
         text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|slowed|reverb|sped|lo-?fi|nightcore|vocals?|voice|without music|no music|acapp?ella|a cappella|instrumental|karaoke|unplugged|acoustic)[^()]*)\)"#,
                                          with: " ", options: [.regularExpression, .caseInsensitive])
         // "Teri Meri Prem Kahani (Vocals Only )...": the screen's cut-off dots.
+        let cutShort = text.range(of: #"(\.{2,}|…)\s*$"#, options: .regularExpression) != nil
         text = text.replacingOccurrences(of: #"\s*(\.{2,}|…)\s*$"#, with: "", options: .regularExpression)
         // A title cut short on screen: "Peli Waar ft. Imran Khan (Slowed & Rev(e" ends in a bracket never closed.
         if let open = text.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { text.removeSubrange(open) }
         // "Peli Waar ft. Imran Khan": the featured singer isn't part of the song's name.
         text = text.replacingOccurrences(of: #"\s+(ft\.?|feat\.?|featuring)\s+[^|•–—:\-]+"#, with: " ", options: [.regularExpression, .caseInsensitive])
 
-        let parts = text
+        var parts = text
             .replacingOccurrences(of: "｜", with: "|")
             // "Dil Ne Yeh Kaha Hain Dil Se -HD": a dash before a tag, missing its space.
             .replacingOccurrences(of: #"\s-(?=[A-Za-z0-9])"#, with: " - ", options: .regularExpression)
@@ -53,10 +54,14 @@ public enum MediaTitleParser {
             .replacingOccurrences(of: #"["”’')\]]\s+[Il]\s+"#, with: " | ", options: .regularExpression)
             // A stray quote left at a word's end is the reader's, not the title's.
             .replacingOccurrences(of: #"(?<=\w)["”]"#, with: "", options: .regularExpression)
-            .components(separatedBy: CharacterSet(charactersIn: "|•–—:"))
+            // "।", the Hindi full stop, is how the reader sees a "|" after Hindi letters.
+            .components(separatedBy: CharacterSet(charactersIn: "|•–—:।"))
             .flatMap { $0.components(separatedBy: " - ") }
             .map(clean)
             .filter { !$0.isEmpty }
+        // "बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर | Baa…": the part the screen cut off
+        // names nothing ("Baa", "Baaz"); the parts before it are whole.
+        if cutShort, parts.count >= 2 { parts.removeLast() }
 
         let lower = raw.lowercased()
         if mashupWords.contains(where: lower.contains) {
