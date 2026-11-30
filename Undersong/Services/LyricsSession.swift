@@ -2181,7 +2181,7 @@ final class LyricsSession {
         let sourceKind: LyricsSourceKind = lyrics.source == .audio ? .heard : lyrics.source == .captions ? .captions : lyrics.isSynced ? .synced : .plain
         songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
         let firstLines = lyrics.lines.filter { !$0.text.isEmpty }.prefix(2).map { "\($0.start.map { String(format: "%.1f", $0) } ?? "-") \($0.text.prefix(40))" }
-        print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), first: \(firstLines.joined(separator: " | "))")
+        print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), record \(lyrics.recordID.map(String.init) ?? "-") by \(lyrics.recordArtist ?? "-"), \(lyrics.duration.map { "\(Int($0)) s" } ?? "length ?"), first: \(firstLines.joined(separator: " | "))")
         print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")")
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
@@ -3413,6 +3413,10 @@ final class LyricsSession {
             liveActivity.showBreak(next: nextLine, listening: true)
         } else if let line = currentLine, position?.lineIndex != lastLineIndex {
             lastLineIndex = position?.lineIndex
+            #if DEBUG
+            // What's on the card, to check spelling and translation (development only).
+            print("[Undersong] shown: \(line.text.prefix(40)) | \(line.transliteration?.prefix(40) ?? "-") | \(line.translation?.prefix(40) ?? "-")")
+            #endif
             liveActivity.update(line: line, script: script, listening: true)
             SharedStore.defaults.set(line.text, forKey: SharedStore.Key.lastLine)
             SharedStore.defaults.set(line.translation, forKey: SharedStore.Key.lastTranslation)
