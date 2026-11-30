@@ -2917,6 +2917,10 @@ final class LyricsSession {
     private var playerOffsetSong: String?
     private var lastPlayerSeed: TimeInterval = 0
     private var loggedRemixClock = false
+    #if DEBUG
+    private var simShownLine = -2
+    private var simShownMode = ""
+    #endif
 
     // MARK: A remix's own timing, to share with LRCLIB
 
@@ -3619,6 +3623,18 @@ final class LyricsSession {
             Task { await identifyByWords() }
         }
 
+        #if DEBUG
+        // A simulated play: which lyric line shows when, against the test sound's clock.
+        if SimulatedPlay.isOn {
+            let shown = phase == .following ? (position.flatMap { $0.isBreak ? nil : $0.lineIndex } ?? -1) : -1
+            let mode = phase == .following ? "lyrics" : phase == .transcribing ? "heard" : "\(phase)"
+            if shown != simShownLine || mode != simShownMode {
+                simShownLine = shown
+                simShownMode = mode
+                print("[Undersong] sim line: \(shown) at \(String(format: "%.2f", SimulatedPlay.elapsed)) s (\(mode))")
+            }
+        }
+        #endif
         // The screen: text readings come about once a second, quick bar readings several
         // times a second. Picked up as they arrive.
         if now - lastScreenCheck > 0.25 {

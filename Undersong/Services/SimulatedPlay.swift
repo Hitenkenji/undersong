@@ -24,6 +24,10 @@ enum SimulatedPlay {
     /// Called on the main thread once the sound has ended (the app stops listening, which
     /// logs the play's scorecard).
     nonisolated(unsafe) static var onDone: (() -> Void)?
+    /// When the test video's sound started, for timing what was shown against it.
+    nonisolated(unsafe) static var startedAt: Date?
+    /// Seconds into the test video's sound (-1 before it starts).
+    static var elapsed: Double { startedAt.map { Date().timeIntervalSince($0) } ?? -1 }
 
     static func start() {
         guard let path = environment["UNDERSONG_SIM_AUDIO"], let title = environment["UNDERSONG_SIM_TITLE"],
@@ -47,6 +51,7 @@ enum SimulatedPlay {
         Thread.detachNewThread {
             guard let handle = try? FileHandle(forWritingTo: pipe) else { return }
             let started = Date()
+            startedAt = started
             let bytesPerSecond = Int(rate) * 2
             var written = 0
             var lastScreen = -1.0
