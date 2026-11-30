@@ -70,9 +70,9 @@ final class TestLog: @unchecked Sendable {
         partial = lines.last ?? ""
         for line in lines.dropLast() where line.contains("[Undersong]") {
             pending.append(Self.redact(line))
-            // A simulated play on the Mac also keeps the whole line in a file there, for its
+            // A simulated or scripted Watch play on the Mac also keeps the whole line in a file there, for its
             // harness to read (it stays on the Mac).
-            if SimulatedPlay.isOn { Self.keepLocally(line) }
+            if SimulatedPlay.isOn || SimulatedPlay.watchID != nil { Self.keepLocally(line) }
         }
         if pending.count > 5000 { pending.removeFirst(pending.count - 5000) }
     }
