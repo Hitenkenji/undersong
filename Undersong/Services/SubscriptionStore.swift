@@ -114,7 +114,7 @@ final class SubscriptionStore {
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
-            content.title = "Your Undersong trial ends tomorrow"
+            content.title = "Your UnderSong trial ends tomorrow"
             content.body = "Keep unlimited songs, or cancel anytime in Settings before it renews."
             let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireAt)
             let request = UNNotificationRequest(identifier: "trial-reminder",

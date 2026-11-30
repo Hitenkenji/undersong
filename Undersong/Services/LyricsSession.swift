@@ -87,11 +87,11 @@ final class LyricsSession {
     /// when they were written down from the singing.
     var lyricsCredit: String? {
         if phase == .transcribing {
-            return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by Undersong"
+            return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by UnderSong"
         }
         guard let lyrics else { return nil }
         switch lyrics.source {
-        case .audio: return "Transcribed by Undersong"
+        case .audio: return "Transcribed by UnderSong"
         case .captions: return "Lyrics from the video's captions"
         case .user: return "Your lyrics"
         case .community:
@@ -474,7 +474,7 @@ final class LyricsSession {
             // playing: ask for a tap once the song has waited a while.
             if isScreenReading, isTitleSongShown, songUnplaced, playerDuration?.title != lastScreenTitle,
                let since = shownSince, SessionClock.now - since > 12 {
-                return "Tap the video once to show its time, so Undersong can line up the lyrics"
+                return "Tap the video once to show its time, so UnderSong can line up the lyrics"
             }
             if hasUntimedLyrics, position == nil {
                 return "These lyrics have no timing: open Full lyrics to read along, and double-tap the line being sung"
@@ -672,7 +672,7 @@ final class LyricsSession {
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
         let micAllowed = SimulatedPlay.isOn || embeddedVideo != nil ? true : await AudioListener.requestPermission()
         guard micAllowed else {
-            phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
+            phase = .failed("UnderSong needs the microphone to hear the music. You can turn it on in Settings › UnderSong.")
             return
         }
         // A simulated play on the Mac can't answer iOS's question: hear the words online only.
@@ -681,7 +681,7 @@ final class LyricsSession {
         } else if !(await LiveTranscriber.requestPermission()) {
             // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
             print("[Undersong] speech recognition permission denied")
-            syncNote = "Turn on Speech Recognition for Undersong in Settings so it can hear the words"
+            syncNote = "Turn on Speech Recognition for UnderSong in Settings so it can hear the words"
         }
 
         songLanguage = settings.listeningLanguages.first
@@ -2064,7 +2064,7 @@ final class LyricsSession {
     /// Undersong's own words, which show up when its window is in the screen recording.
     static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
                              "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
-                             "Paused for your call", "Waiting for the microphone…", "Undersong",
+                             "Paused for your call", "Waiting for the microphone…", "UnderSong",
                              "Lyrics matched", "Checking…", "Not confirmed", "(music playing)", "Song ended",
                              "Listening with the mic…", "Waiting for the singing…", "Listening for the song…",
                              "This video is playing in picture in picture."]
@@ -2413,7 +2413,7 @@ final class LyricsSession {
             .map(TextNormalizer.normalize).filter { !$0.isEmpty }
         let isOwn = own.contains { $0.contains(key) || (key.count >= 8 && TextNormalizer.similarity($0, key) >= 0.8) }
         if isOwn, loggedOwnCaptions.insert(key).inserted {
-            print("[Undersong] \"\(caption.prefix(24))\" is Undersong's own text read back off the screen: not a caption")
+            print("[Undersong] \"\(caption.prefix(24))\" is UnderSong's own text read back off the screen: not a caption")
         }
         return isOwn
     }
@@ -3975,8 +3975,8 @@ final class LyricsSession {
                 // Try to name the new part from its words before falling back.
                 Task { await identifyByWords() }
                 syncNote = songLyrics.count > 1 || medley.isMashup
-                    ? "New part of the mashup: translating what it hears while Undersong finds the song"
-                    : "These lyrics don't match this version, so Undersong is translating what it hears"
+                    ? "New part of the mashup: translating what it hears while UnderSong finds the song"
+                    : "These lyrics don't match this version, so UnderSong is translating what it hears"
                 beginTranscribing()
                 return
             default:

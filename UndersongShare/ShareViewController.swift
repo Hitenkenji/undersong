@@ -91,11 +91,11 @@ struct ShareView: View {
             case .working:
                 ProgressView("Reading the title…")
             case .found(let title):
-                Text("Undersong will find the lyrics for").font(.subheadline).foregroundStyle(.secondary)
+                Text("UnderSong will find the lyrics for").font(.subheadline).foregroundStyle(.secondary)
                 Text(title).font(.headline).multilineTextAlignment(.center).lineLimit(3)
-                Text("If Undersong is already listening, the lyrics appear in a moment. Otherwise open it.")
+                Text("If UnderSong is already listening, the lyrics appear in a moment. Otherwise open it.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Open Undersong", action: open).buttonStyle(.borderedProminent).tint(.orange)
+                Button("Open UnderSong", action: open).buttonStyle(.borderedProminent).tint(.orange)
                 Button("Done", action: done)
             case .failed:
                 Text("Couldn't read a song title from this.").font(.headline)

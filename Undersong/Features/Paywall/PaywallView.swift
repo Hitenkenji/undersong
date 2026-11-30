@@ -75,8 +75,8 @@ struct PaywallView: View {
     private var headline: String {
         switch reason {
         case .dailyLimit: "You've used today's free song"
-        case .onboarding: "Try Undersong Pro free for 3 days"
-        case .upgrade: "Undersong Pro"
+        case .onboarding: "Try UnderSong Pro free for 3 days"
+        case .upgrade: "UnderSong Pro"
         }
     }
 

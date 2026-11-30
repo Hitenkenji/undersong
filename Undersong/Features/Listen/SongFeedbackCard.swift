@@ -132,7 +132,7 @@ struct SongFeedbackCard: View {
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text("Share this remix's timing?").font(.headline).foregroundStyle(Theme.cream)
-                Text("No lyrics site has this remix in time. Undersong worked it out as it played. Sharing sends the song's name, the video's length and the timed lines to LRCLIB, the free lyrics library, so everyone gets this remix in time.")
+                Text("No lyrics site has this remix in time. UnderSong worked it out as it played. Sharing sends the song's name, the video's length and the timed lines to LRCLIB, the free lyrics library, so everyone gets this remix in time.")
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
             HStack {

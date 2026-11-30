@@ -37,16 +37,16 @@ targets:
     info:
       path: Undersong/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Undersong
+        CFBundleDisplayName: UnderSong
         LSApplicationCategoryType: public.app-category.music
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "Undersong listens to the music playing around you to find the song and keep its lyrics in time. Audio is processed on your iPhone and never stored."
-        NSSpeechRecognitionUsageDescription: "Undersong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
-        NSAppleMusicUsageDescription: "Undersong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
+        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Audio is processed on your iPhone and never stored."
+        NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
+        NSAppleMusicUsageDescription: "UnderSong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
         CFBundleURLTypes:
           - CFBundleURLName: com.undersong.app
             CFBundleURLSchemes: [undersong]
@@ -79,7 +79,7 @@ targets:
     info:
       path: UndersongWidgets/Info.plist
       properties:
-        CFBundleDisplayName: Undersong
+        CFBundleDisplayName: UnderSong
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -123,7 +123,7 @@ targets:
     info:
       path: UndersongSafari/Info.plist
       properties:
-        CFBundleDisplayName: Undersong
+        CFBundleDisplayName: UnderSong
         NSExtension:
           NSExtensionPointIdentifier: com.apple.Safari.web-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
@@ -144,7 +144,7 @@ targets:
     info:
       path: UndersongShare/Info.plist
       properties:
-        CFBundleDisplayName: Undersong
+        CFBundleDisplayName: UnderSong
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: ShareViewController
@@ -174,7 +174,7 @@ targets:
     info:
       path: UndersongBroadcast/Info.plist
       properties:
-        CFBundleDisplayName: Undersong
+        CFBundleDisplayName: UnderSong
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler

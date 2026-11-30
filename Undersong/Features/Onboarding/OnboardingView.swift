@@ -33,7 +33,7 @@ struct OnboardingView: View {
                 .font(.system(size: 96))
                 .foregroundStyle(Theme.accent)
                 .shadow(color: Theme.rose.opacity(0.6), radius: 30)
-            Text("Undersong").font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(Theme.ink)
+            Text("UnderSong").font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(Theme.ink)
             Text("Understand every word you sing.")
                 .font(.title3).foregroundStyle(Theme.softInk)
             Text("Translations and karaoke for songs in Urdu, Hindi, Spanish, Arabic, Farsi and more, floating over the apps you already use.")
@@ -54,7 +54,7 @@ private struct LanguagesStep: View {
         VStack(alignment: .leading, spacing: 20) {
             Spacer().frame(height: 40)
             Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
-            Text("Pick the languages of your music. Undersong listens for these first.")
+            Text("Pick the languages of your music. UnderSong listens for these first.")
                 .foregroundStyle(Theme.softInk)
             FlowChips(all: SongLanguage.allCases.filter { $0 != settings.targetLanguage },
                       selected: settings.listeningLanguages) { lang in
@@ -157,7 +157,7 @@ private struct CaptionsStep: View {
             Spacer(minLength: 20)
             Image(systemName: "captions.bubble.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
             Text("Turn on captions").font(.title.bold()).foregroundStyle(Theme.ink)
-            Text("When a YouTube video has closed captions, Undersong reads them off the screen and translates them. They're the exact words as sung, so the lyrics are as accurate as they get.")
+            Text("When a YouTube video has closed captions, UnderSong reads them off the screen and translates them. They're the exact words as sung, so the lyrics are as accurate as they get.")
                 .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
             ScrollView {
                 CaptionsHowToView(compact: true)
@@ -179,7 +179,7 @@ private struct MicrophoneStep: View {
         VStack(spacing: 22) {
             Spacer()
             Image(systemName: "mic.circle.fill").font(.system(size: 80)).foregroundStyle(Theme.accent)
-            Text("Undersong listens to the music").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+            Text("UnderSong listens to the music").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 14) {
                 point("waveform", "It hears the song through the microphone to find it and keep the words in time.")
                 point("lock.shield", "Audio is processed on your iPhone and never stored or uploaded.")

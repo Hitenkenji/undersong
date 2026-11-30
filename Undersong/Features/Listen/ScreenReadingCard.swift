@@ -21,10 +21,10 @@ struct ScreenReadingCard: View {
                      : prompt ? "Can't tell which song?" : "Using the YouTube app?")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 Text(session.isScreenReading
-                     ? "Undersong hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
+                     ? "UnderSong hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
                      : session.screenReadingStopped
-                     ? "iOS ended it (it does when Undersong updates), so the video's title can't be read. Tap here, then Start Broadcast."
-                     : "Tap here, then Start Broadcast. Undersong hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen.")
+                     ? "iOS ended it (it does when UnderSong updates), so the video's title can't be read. Tap here, then Start Broadcast."
+                     : "Tap here, then Start Broadcast. UnderSong hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen.")
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
             Spacer(minLength: 0)
@@ -88,7 +88,7 @@ struct CaptionsHowToView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !compact {
-                Text("When a video has closed captions, Undersong reads them off the screen and translates them. They're the exact words as sung, in time, so they're the most accurate lyrics there are. Captions are read while screen reading is on.")
+                Text("When a video has closed captions, UnderSong reads them off the screen and translates them. They're the exact words as sung, in time, so they're the most accurate lyrics there are. Captions are read while screen reading is on.")
                     .font(.subheadline).foregroundStyle(Theme.softInk)
             }
             group("For the video you're watching", icon: "captions.bubble", steps: [
@@ -101,7 +101,7 @@ struct CaptionsHowToView: View {
                 "Tap Captions and turn captions on.",
                 "Or for most video apps: iPhone Settings › Accessibility › Subtitles & Captioning › Closed Captions + SDH.",
             ])
-            Label("Pick the song's own language (Hindi, Urdu, Punjabi…) when you can. Undersong does the translating.",
+            Label("Pick the song's own language (Hindi, Urdu, Punjabi…) when you can. UnderSong does the translating.",
                   systemImage: "character.bubble")
                 .font(.footnote).foregroundStyle(Theme.softInk)
         }

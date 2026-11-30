@@ -10,7 +10,7 @@ enum LyricsSourceKind: Int, CaseIterable, Comparable {
     var label: String {
         switch self {
         case .synced: "Published lyrics, timed"
-        case .plain: "Published lyrics, timed by Undersong"
+        case .plain: "Published lyrics, timed by UnderSong"
         case .transcript: "YouTube transcript"
         case .captions: "Captions on screen"
         case .heard: "What the mic hears"

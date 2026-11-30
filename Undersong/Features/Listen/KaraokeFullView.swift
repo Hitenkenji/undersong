@@ -132,7 +132,7 @@ struct KaraokeFullView: View {
                 Text("Out of time? Double-tap the line being sung.")
                     .font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 6)
             } else if session.lyrics != nil {
-                Text("These lyrics have no timing. Double-tap the line being sung and Undersong follows on from it.")
+                Text("These lyrics have no timing. Double-tap the line being sung and UnderSong follows on from it.")
                     .font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 6)
             }
         }

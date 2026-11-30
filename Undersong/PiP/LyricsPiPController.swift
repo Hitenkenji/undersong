@@ -108,7 +108,7 @@ final class LyricsPiPController: NSObject {
 
         let size = settings.pipLayout.frameSize
         if size != frameSize { frameSize = size }
-        let card = PiPCardView(title: session.shownTitle ?? (session.phase == .listening ? session.waitingTitle : "Undersong"),
+        let card = PiPCardView(title: session.shownTitle ?? (session.phase == .listening ? session.waitingTitle : "UnderSong"),
                                current: current,
                                next: session.nextLine,
                                position: session.position,

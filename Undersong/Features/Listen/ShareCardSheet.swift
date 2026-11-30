@@ -55,7 +55,7 @@ struct ShareCardSheet: View {
                     Text("\(song.title) · \(song.artist)").font(.caption).foregroundStyle(Theme.softInk)
                 }
                 if !subscriptions.entitlement.isPro {
-                    Label("Undersong", systemImage: "waveform").font(.caption.weight(.semibold)).foregroundStyle(Theme.softInk)
+                    Label("UnderSong", systemImage: "waveform").font(.caption.weight(.semibold)).foregroundStyle(Theme.softInk)
                 }
             }
             .multilineTextAlignment(.center)

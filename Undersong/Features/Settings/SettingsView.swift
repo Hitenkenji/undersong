@@ -80,7 +80,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Floating window")
                 } footer: {
-                    Text("The floating window works over YouTube and any other app. The Video colours match YouTube's dark and light themes. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the Undersong extension gives you a truly transparent overlay.")
+                    Text("The floating window works over YouTube and any other app. The Video colours match YouTube's dark and light themes. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the UnderSong extension gives you a truly transparent overlay.")
                 }
 
                 Section {
@@ -104,13 +104,13 @@ struct SettingsView: View {
                 } header: {
                     Text("Lyrics sources")
                 } footer: {
-                    Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. Undersong's servers never store lyrics. When off, Undersong translates what it hears.")
+                    Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
                 }
 
                 Section {
                     Toggle("Share what works", isOn: $settings.shareWhatWorks)
                 } footer: {
-                    Text("Once a video's lyrics are confirmed, Undersong remembers the song, which copy of its lyrics fit, and how its timing lines up, so the next play is instant. When on, this is shared with anyone who plays the same video or song, and you get theirs. Only the video's title, the song's name and the timing are shared, never lyrics, audio or anything about you.")
+                    Text("Once a video's lyrics are confirmed, UnderSong remembers the song, which copy of its lyrics fit, and how its timing lines up, so the next play is instant. When on, this is shared with anyone who plays the same video or song, and you get theirs. Only the video's title, the song's name and the timing are shared, never lyrics, audio or anything about you.")
                 }
 
                 Section {
@@ -126,16 +126,16 @@ struct SettingsView: View {
                 } header: {
                     Text("Captions")
                 } footer: {
-                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, Undersong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to Undersong's server to be read by Google's text reader. Pictures aren't kept.")
+                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, UnderSong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to UnderSong's server to be read by Google's text reader. Pictures aren't kept.")
                 }
 
                 Section {
                     Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
                 } footer: {
-                    Text("For mashups and songs Undersong can't name: while it's finding the song, short clips of the music go to Undersong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")
+                    Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")
                 }
 
-                Section("Undersong Pro") {
+                Section("UnderSong Pro") {
                     LabeledContent("Plan", value: planLabel)
                     if store.entitlement.isPro {
                         Button("Manage subscription") { manageSubscriptions = true }
@@ -159,7 +159,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Test build")
                 } footer: {
-                    Text("Sends what Undersong decided on each play (the title it read, the lyrics it chose, how the timing went, your ratings) so problems can be fixed. No audio and no lyrics. Only in test builds, never in the App Store version.")
+                    Text("Sends what UnderSong decided on each play (the title it read, the lyrics it chose, how the timing went, your ratings) so problems can be fixed. No audio and no lyrics. Only in test builds, never in the App Store version.")
                 }
                 #endif
 
@@ -194,7 +194,7 @@ private struct LanguageListEditor: View {
                     .onMove { settings.listeningLanguages.move(fromOffsets: $0, toOffset: $1) }
                     .onDelete { settings.listeningLanguages.remove(atOffsets: $0) }
             } footer: {
-                Text("Drag to reorder. Undersong tries the first language first when it listens.")
+                Text("Drag to reorder. UnderSong tries the first language first when it listens.")
             }
             Section("Add") {
                 ForEach(SongLanguage.allCases.filter { !settings.listeningLanguages.contains($0) }) { lang in

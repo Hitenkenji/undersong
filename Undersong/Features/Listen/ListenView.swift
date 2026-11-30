@@ -42,7 +42,7 @@ struct ListenView: View {
                     .padding(20)
                 }
             }
-            .navigationTitle("Undersong")
+            .navigationTitle("UnderSong")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

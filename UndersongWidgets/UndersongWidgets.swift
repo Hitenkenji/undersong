@@ -17,10 +17,10 @@ struct StartListeningControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "com.undersong.app.start") {
             ControlWidgetButton(action: StartListeningIntent()) {
-                Label("Undersong", systemImage: "waveform")
+                Label("UnderSong", systemImage: "waveform")
             }
         }
-        .displayName("Start Undersong")
+        .displayName("Start UnderSong")
         .description("Start listening for the song that's playing.")
     }
 }
@@ -118,7 +118,7 @@ struct LastSongWidget: Widget {
 
     struct Provider: TimelineProvider {
         func placeholder(in context: Context) -> Entry {
-            Entry(date: .now, title: "Undersong", line: "دل نے کہا اب لوٹ آ", translation: "My heart said: come back now")
+            Entry(date: .now, title: "UnderSong", line: "دل نے کہا اب لوٹ آ", translation: "My heart said: come back now")
         }
         func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(current()) }
         func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
@@ -127,7 +127,7 @@ struct LastSongWidget: Widget {
         private func current() -> Entry {
             let d = SharedStore.defaults
             return Entry(date: .now,
-                         title: d.string(forKey: SharedStore.Key.lastSongTitle) ?? "Undersong",
+                         title: d.string(forKey: SharedStore.Key.lastSongTitle) ?? "UnderSong",
                          line: d.string(forKey: SharedStore.Key.lastLine) ?? "Tap to translate a song",
                          translation: d.string(forKey: SharedStore.Key.lastTranslation))
         }
@@ -146,7 +146,7 @@ struct LastSongWidget: Widget {
             }
         }
         .configurationDisplayName("Last song")
-        .description("The last line Undersong translated.")
+        .description("The last line UnderSong translated.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }

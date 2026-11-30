@@ -32,7 +32,7 @@ struct LyricsCardView: View {
             }
             if let pause = session.shownPause {
                 Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends, or start screen reading to keep going with your iPhone's sound."
-                                       : "Another app is using the microphone. Undersong will start listening when it's free.",
+                                       : "Another app is using the microphone. UnderSong will start listening when it's free.",
                       systemImage: pause == .onCall ? "phone.fill" : "mic.slash")
                     .font(.caption)
                     .foregroundStyle(Theme.softInk)
@@ -138,7 +138,7 @@ struct LyricsCardView: View {
     /// The video has captions that aren't on: they'd give the exact words.
     private var captionsTip: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("This video has closed captions. Turn them on (CC in the player) and Undersong uses the exact words as sung.",
+            Label("This video has closed captions. Turn them on (CC in the player) and UnderSong uses the exact words as sung.",
                   systemImage: "captions.bubble.fill")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Theme.ink)
@@ -260,10 +260,10 @@ struct LyricsCardView: View {
             }
             if session.phase == .transcribing {
                 if settings.useCommunityLyrics {
-                    Text("No lyrics found, so Undersong is translating what it hears.")
+                    Text("No lyrics found, so UnderSong is translating what it hears.")
                         .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
                 } else if session.song != nil {
-                    Text("Undersong is translating what it hears. For the real lyrics, look them up on LRCLIB, a free community database. Your phone fetches them, and nothing is stored on our servers.")
+                    Text("UnderSong is translating what it hears. For the real lyrics, look them up on LRCLIB, a free community database. Your phone fetches them, and nothing is stored on our servers.")
                         .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
                     Button {
                         Task { await session.lookUpCommunityLyrics() }
@@ -329,7 +329,7 @@ struct SourceLadderView: View {
                     }
                 }
                 Section {
-                    Text("Undersong always takes the most accurate source it can find. Even with published lyrics it keeps listening, so shortened or cut versions skip along with the song.")
+                    Text("UnderSong always takes the most accurate source it can find. Even with published lyrics it keeps listening, so shortened or cut versions skip along with the song.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

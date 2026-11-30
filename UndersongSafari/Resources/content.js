@@ -22,10 +22,10 @@
   const root = document.createElement("div");
   root.id = "undersong-root";
   root.innerHTML = `
-    <div class="us-card" role="dialog" aria-label="Undersong lyrics">
+    <div class="us-card" role="dialog" aria-label="UnderSong lyrics">
       <div class="us-bar">
         <span class="us-logo">〰</span>
-        <span class="us-title">Undersong</span>
+        <span class="us-title">UnderSong</span>
         <span class="us-badge"></span>
         <button class="us-btn us-collapse" title="Collapse">–</button>
         <button class="us-btn us-close" title="Close">×</button>
@@ -111,7 +111,7 @@
     $(".us-translation").textContent = line?.translation || "";
     $(".us-next").textContent = next?.text || "";
     $(".us-next").dir = next && RTL.test(next.text) ? "rtl" : "ltr";
-    $(".us-title").textContent = state.song ? `${state.song.title}${state.song.artist ? " · " + state.song.artist : ""}` : "Undersong";
+    $(".us-title").textContent = state.song ? `${state.song.title}${state.song.artist ? " · " + state.song.artist : ""}` : "UnderSong";
     $(".us-badge").textContent = { captions: "Captions", community: "Community", transcript: "Transcript" }[state.source] || "";
     $(".us-status").textContent = state.status || "";
   }
@@ -149,7 +149,7 @@
 
     const gate = await send({ type: "useSong", key: song.key });
     if (gate && gate.allowed === false) {
-      state.status = "You've used today's free song. Open the Undersong app to go Pro.";
+      state.status = "You've used today's free song. Open the UnderSong app to go Pro.";
       return render();
     }
 
@@ -170,7 +170,7 @@
     }
     if (!lines.length) {
       state.source = "captions";
-      state.status = captionsAvailable() ? null : "Turn on captions (CC), or enable community lyrics in the Undersong app.";
+      state.status = captionsAvailable() ? null : "Turn on captions (CC), or enable community lyrics in the UnderSong app.";
       return render();
     }
     state.lines = lines.map((l) => ({ ...l }));
