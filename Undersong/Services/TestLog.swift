@@ -67,10 +67,17 @@ final class TestLog: @unchecked Sendable {
         if let marker = wordMarkers.first(where: { line.localizedCaseInsensitiveContains($0) }),
            let range = line.range(of: marker, options: .caseInsensitive) {
             let rest = line[range.upperBound...]
-            if let colon = rest.firstIndex(of: ":") ?? (marker.hasSuffix(":") ? rest.startIndex : nil) {
-                let words = rest[rest.index(after: colon == rest.startIndex && marker.hasSuffix(":") ? colon : colon)...]
-                    .split(whereSeparator: \.isWhitespace).count
-                line = String(line[..<range.upperBound]) + String(rest[..<colon]) + ": (\(words) words)"
+            // The words start after the marker's own colon ("shown:") or the next one.
+            let head: Substring, words: Substring
+            if marker.hasSuffix(":") {
+                (head, words) = (line[..<range.upperBound], rest)
+            } else if let colon = rest.firstIndex(of: ":") {
+                (head, words) = (line[...colon], rest[rest.index(after: colon)...])
+            } else {
+                (head, words) = (line[...], "")
+            }
+            if !words.isEmpty {
+                line = String(head) + " (\(words.split(whereSeparator: \.isWhitespace).count) words)"
             }
         }
         line = line.replacingOccurrences(of: #""[^"]*""#, with: "\"…\"", options: .regularExpression)
