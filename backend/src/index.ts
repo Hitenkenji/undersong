@@ -169,7 +169,8 @@ export default {
     const isFeedback = url.pathname === "/v1/feedback" && request.method === "POST";
     const isTestLog = url.pathname === "/v1/testlog" && (request.method === "GET" || request.method === "POST");
     const isSearch = url.pathname === "/v1/search" && request.method === "GET";
-    if (!isSearch && !isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
+    const isVideoMap = url.pathname === "/v1/videomap" && request.method === "GET";
+    if (!isVideoMap && !isSearch && !isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -179,6 +180,7 @@ export default {
     }
     if (isVideo) return videoInfo(url, env);
     if (isSearch) return searchVideos(url, env);
+    if (isVideoMap) return videoMap(url, env);
     if (isTranscribe) return transcribe(request, url, env);
     if (isIdentify) return identifySong(request, env);
     if (isMemory) return memory(request, url, env);
@@ -1123,6 +1125,27 @@ async function geniusSearch(text: string, env: Env): Promise<Suggestion[]> {
   } catch {
     return [];
   }
+}
+
+// MARK: Video timing maps
+
+/**
+ * GET /v1/videomap?id=<YouTube video id>
+ *   -> { recordID, title, artist, rate, cues: [[videoSeconds, lyricSeconds], ...] } or 404
+ *
+ * Where a video (a remix, a slowed upload, a mashup part) is in its song's LRCLIB lyrics,
+ * worked out once and kept for everyone: cue times in the video against line times in that
+ * LRCLIB record (-1: the video's own beat, nothing from the lyrics sung). Only numbers and
+ * the record's id, never lyric text. Maps are checked before they're stored (written with
+ * wrangler from the test Mac for now), so this endpoint only reads.
+ */
+async function videoMap(url: URL, env: Env): Promise<Response> {
+  if (!env.TRANSLATIONS) return json({ error: "Map store not set up." }, 503);
+  const id = url.searchParams.get("id") ?? "";
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return json({ error: "id must be a YouTube video id." }, 400);
+  const map = await env.TRANSLATIONS.get("vm1:" + id, "json");
+  if (!map) return json({ error: "No map for this video." }, 404);
+  return json(map);
 }
 
 // MARK: Shared memory

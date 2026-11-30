@@ -849,13 +849,52 @@ final class LyricsSession {
     func watch(_ video: EmbeddedVideo) async {
         if isActive { stop() }
         embeddedVideo = video
+        embeddedMap = nil
         embeddedPausedAt = SessionClock.now
         await start()
         guard isActive else { return }
         print("[Undersong] the app's own player: \"\(video.title)\" by \(video.channel), \(Int(video.duration)) s")
         screenChannel = (video.channel, video.title)
         if video.duration > 20 { playerDuration = (video.duration, video.title) }
+        // A video mapped before (a remix, a slowed upload): its song, copy and every line's
+        // place are known, no title lookup or listening needed.
+        if let map = await fetchVideoMap(video.id), embeddedVideo?.id == video.id, isActive,
+           let lyrics = try? await LRCLIBClient().lyrics(recordID: map.recordID), lyrics.isSynced, embeddedVideo?.id == video.id {
+            print("[Undersong] the app's own player: a timing map for this video (\(map.cues.count) cues, LRCLIB \(map.recordID), \(String(format: "%.2f", map.rate))x)")
+            embeddedMap = map
+            lastScreenTitle = video.title
+            let identity = SongIdentity(title: map.title, artist: map.artist, duration: lyrics.duration)
+            medley = MedleyTracker()
+            songLyrics = [:]
+            songIdentities = [:]
+            song = identity
+            songIdentities[identity.stableKey] = identity
+            songStartedAt = SessionClock.now
+            await gate(identity) { [weak self] in await self?.present(lyrics, for: identity, sourceName: "LRCLIB") }
+            return
+        }
         noteScreenTitle(video.title)
+    }
+
+    /// The timing map of the video in the app's own player, when it has one (see `VideoMap`).
+    private var embeddedMap: VideoMap?
+
+    private func fetchVideoMap(_ id: String) async -> VideoMap? {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/videomap"), resolvingAgainstBaseURL: false) else { return nil }
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(VideoMap.self, from: data)
+    }
+
+    /// The video's time now in the app's own player (its last reading, carried on while it plays).
+    private var embeddedVideoTime: TimeInterval? {
+        guard let reading = lastPlayerTimeReading else { return nil }
+        return embeddedPausedAt == nil ? reading.time + (SessionClock.now - reading.clock) : reading.time
     }
 
     /// Leaves the app's own player.
@@ -864,6 +903,7 @@ final class LyricsSession {
         stop()
         embeddedVideo = nil
         embeddedPausedAt = nil
+        embeddedMap = nil
     }
 
     /// The player is at `time` (playing or not). Called several times a second.
@@ -879,8 +919,12 @@ final class LyricsSession {
         if isRecordingTiming { timing.noteVideoClock(time, at: now) }
         // The player's time is exact to a few hundredths; its messages arrive within a few.
         let shown = (time - 0.1)...(time + 0.1)
-        if mashupMode, timelines[Self.timelineKey(video.title)] != nil { followMashupVideo(shown, seenAt: now, exact: true) }
-        if let song, phase == .following, isTitleSongShown {
+        if let map = embeddedMap, let song, phase == .following {
+            // Mapped: the map says where the lyrics are; the clock follows it (beats aside).
+            medley.setBaseRate(map.rate, songKey: song.stableKey, atClock: now)
+            if let t = map.lyricTime(atVideo: time) { medley.seed(songKey: song.stableKey, songTime: t, atClock: now, source: .playerTime) }
+        } else if mashupMode, timelines[Self.timelineKey(video.title)] != nil { followMashupVideo(shown, seenAt: now, exact: true) }
+        if embeddedMap == nil, let song, phase == .following, isTitleSongShown {
             followPlayerTime(shown, seenAt: now, song: song, from: "the player", frameDelay: 0)
         }
         if now - lastEmbeddedLog > 30 {
@@ -2669,7 +2713,13 @@ final class LyricsSession {
         let unplaced = phase == .following && songUnplaced
         // A remix, or a video whose clock isn't the lyrics': only the sung words keep it in time.
         let followsWords = phase == .following && (isRemixVideo || (videoClockUnreliable != nil && videoClockUnreliable == lastScreenTitle))
-        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords
+        // Placed by words alone (no recognition, player time or bar): for the song's first
+        // two minutes, or all along for a slowed or sped-up upload, a clip every few seconds
+        // so the clock sees the version's speed before it drifts far.
+        let wordsOnly = phase == .following && !songUnplaced
+            && (medley.activeTracker?.songClock.readings.allSatisfy { !$0.source.isPrecise && $0.source != .progressBar } ?? false)
+        let settling = wordsOnly && (shown < 120 || lastScreenTitle.map(MediaTitleParser.changesSpeed) == true)
+        let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords || settling
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         if unplaced, !settings.recogniseSingingOnline, let song, unplacedOfflineLogged != song.stableKey,
@@ -3935,6 +3985,10 @@ final class LyricsSession {
             // little before it): show each line a moment later so it lands on the singing.
             // Stopped: hold the line that was showing when it paused; nothing after the end.
             position = playbackStop == .ended ? nil : medley.position(atClock: (heldAt ?? now) + lead + syncNudge - Self.displayDelay)
+            // A mapped video in the app's own player: straight from the map, beats included.
+            if let map = embeddedMap, let shown = lyrics, shown.recordID == map.recordID, let video = embeddedVideoTime {
+                position = map.position(in: shown, atVideo: video + lead + syncNudge - Self.displayDelay)
+            }
             // A remix's own beat: "(music playing)" with the line that comes next, not a line nobody sings.
             if remixVoiceBreakAt != nil, let p = position, !p.isBreak {
                 let next = lyrics.map { p.lineIndex + 1 < $0.lines.count ? p.lineIndex + 1 : p.lineIndex } ?? p.lineIndex
@@ -3987,7 +4041,8 @@ final class LyricsSession {
         }
 
         // Never keep listening when nothing is playing (the mic is silent during a call, so skip then).
-        if hearing, level < 0.02 {
+        // The app's own player has no sound to hear: its own state says whether it plays.
+        if hearing, embeddedVideo == nil, level < 0.02 {
             if quietSince == nil { quietSince = now }
             // With the floating window or screen reading on, the user is clearly in the
             // middle of something (choosing the next video, an ad): wait much longer.
