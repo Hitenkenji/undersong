@@ -58,8 +58,23 @@ final class TestLog: @unchecked Sendable {
         partial = lines.last ?? ""
         for line in lines.dropLast() where line.contains("[Undersong]") {
             pending.append(Self.redact(line))
+            // A simulated play on the Mac also keeps the whole line in a file there, for its
+            // harness to read (it stays on the Mac).
+            if SimulatedPlay.isOn { Self.keepLocally(line) }
         }
         if pending.count > 5000 { pending.removeFirst(pending.count - 5000) }
+    }
+
+    private static let localFile: FileHandle? = {
+        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+            .appendingPathComponent("Library/simulated-play.log") else { return nil }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        return try? FileHandle(forWritingTo: url)
+    }()
+
+    private static func keepLocally(_ line: String) {
+        try? localFile?.write(contentsOf: Data((line + "\n").utf8))
     }
 
     /// Markers of lines whose rest is sung, shown or captioned words.

@@ -44,6 +44,11 @@ final class LiveTranscriber {
     func start(language: SongLanguage) {
         stop()
         self.language = language
+        // Not allowed (or never asked, as in a simulated play): the words are heard online only.
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            print("[Undersong] speech on the phone: not allowed, hearing the words online only")
+            return
+        }
         recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleIdentifier))
         // iOS has no Urdu or Punjabi speech model. Sung Urdu and Hindi are the same spoken
         // language, so the Hindi model hears Urdu songs (and Punjabi ones well enough).

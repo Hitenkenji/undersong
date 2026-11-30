@@ -628,7 +628,10 @@ final class LyricsSession {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
         }
-        if !(await LiveTranscriber.requestPermission()) {
+        // A simulated play on the Mac can't answer iOS's question: hear the words online only.
+        if SimulatedPlay.isOn {
+            print("[Undersong] simulated play: speech recognition on the phone skipped")
+        } else if !(await LiveTranscriber.requestPermission()) {
             // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
             print("[Undersong] speech recognition permission denied")
             syncNote = "Turn on Speech Recognition for Undersong in Settings so it can hear the words"
