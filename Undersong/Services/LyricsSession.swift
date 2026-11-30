@@ -1477,11 +1477,17 @@ final class LyricsSession {
                let fresh = await self.fetchCommunityLyrics(identity), fresh.script != .latin {
                 print("[Undersong] saved copy of \(identity.title) is in English letters: using one in \(fresh.script) instead")
                 await self.present(fresh, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
-            } else if let saved, let lyrics = saved.lyrics {
+            } else if let saved, let lyrics = saved.lyrics, lyrics.source != .audio {
                 await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
                                    songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
+                // Found since only what was heard could be kept: a real copy replaces it.
                 await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
+            } else if let saved, let lyrics = saved.lyrics, lyrics.lines.filter({ !$0.text.isEmpty }).count >= 8 {
+                // No lyrics anywhere, but the words heard last time were kept: start with those.
+                print("[Undersong] no copy online for \(identity.title): using the \(lyrics.lines.count) lines heard last time")
+                await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
+                                   songTime: songTime + (SessionClock.now - now))
             } else {
                 self.beginTranscribing()
             }
@@ -1717,6 +1723,13 @@ final class LyricsSession {
             lyrics.language = songLanguage
             hit = (identity, LyricsFinder.Found(lyrics: lyrics, sourceName: "the video's description"))
             print("[Undersong] lyrics from the video's description: \(lyrics.lines.filter { !$0.text.isEmpty }.count) lines for \(identity.title)")
+        }
+        // Or the copy kept on this phone: the words heard the last time it played.
+        if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true,
+           let kept = parsed.candidates.compactMap({ c in self.savedSong(titled: c.title).flatMap { s in s.lyrics.map { (s.identity, $0) } } })
+               .first(where: { $0.1.lines.filter { !$0.text.isEmpty }.count >= 8 }) {
+            hit = (kept.0, LyricsFinder.Found(lyrics: kept.1, sourceName: kept.1.source == .audio ? "what was heard last time" : "your library"))
+            print("[Undersong] title \"\(raw)\": no copy online, using the saved one for \(kept.0.title)")
         }
         guard let (identity, found) = hit,
               found.lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else {
@@ -3599,6 +3612,15 @@ final class LyricsSession {
         guard let modelContext else { return [] }
         let all = (try? modelContext.fetch(FetchDescriptor<SavedSong>())) ?? []
         return Set(all.map(\.key))
+    }
+
+    /// A saved song by its title alone (recognition saves under the recording's ISRC, the
+    /// screen title only has the name): the most recently played one with that name.
+    private func savedSong(titled title: String) -> SavedSong? {
+        guard let modelContext else { return nil }
+        let wanted = TextNormalizer.normalize(LRCLIBClient.cleanTitle(title))
+        guard wanted.count >= 3, let all = try? modelContext.fetch(FetchDescriptor<SavedSong>(sortBy: [SortDescriptor(\.lastPlayed, order: .reverse)])) else { return nil }
+        return all.first { TextNormalizer.normalize(LRCLIBClient.cleanTitle($0.title)) == wanted }
     }
 
     private func savedSong(for identity: SongIdentity) -> SavedSong? {
