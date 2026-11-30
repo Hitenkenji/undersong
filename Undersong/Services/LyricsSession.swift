@@ -2157,7 +2157,7 @@ final class LyricsSession {
         guard key.count >= 2 else { return true }
         if stickers.contains(key) { return true }
         let now = SessionClock.now
-        var span = captionSpans[key].flatMap { now - $0.last < 4 ? $0 : nil } ?? (now, now)
+        var span: (first: TimeInterval, last: TimeInterval) = captionSpans[key].flatMap { now - $0.last < 4 ? $0 : nil } ?? (first: now, last: now)
         span.last = now
         captionSpans[key] = span
         if captionSpans.count > 300 { captionSpans = captionSpans.filter { now - $0.value.last < 30 } }
