@@ -620,7 +620,7 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       candidates = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
       if (candidates.length === 0) return json({ error: "No video found" }, 404);
     }
-    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv3:" + candidates[0]) : null;
+    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv4:" + candidates[0]) : null;
     if (cached) return json(JSON.parse(cached));
 
     const details = await api("videos", { part: "snippet,contentDetails", id: candidates.join(",") });
@@ -654,7 +654,7 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       }
     }
     if (env.TRANSLATIONS) {
-      await env.TRANSLATIONS.put("yv3:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
+      await env.TRANSLATIONS.put("yv4:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
       if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
     }
     return json(best);
