@@ -81,7 +81,7 @@ struct SongFeedbackCard: View {
                     }
                 } else {
                     Text("What went wrong? (optional)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.cream)
-                    FlowChips(issues: issues, picked: $picked)
+                    IssueChips(issues: issues, picked: $picked)
                     TextField("Other: tell us exactly what was wrong", text: $other, axis: .vertical)
                         .lineLimit(1...4)
                         .focused($typing)
@@ -130,7 +130,7 @@ struct SongFeedbackCard: View {
 }
 
 /// The issue choices as tappable chips that wrap onto new lines.
-private struct FlowChips: View {
+private struct IssueChips: View {
     let issues: [FeedbackIssue]
     @Binding var picked: Set<FeedbackIssue>
 

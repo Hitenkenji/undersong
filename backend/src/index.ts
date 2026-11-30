@@ -646,9 +646,11 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
           .map((t: any) => (t.snippet?.topLevelComment?.snippet?.textDisplay || "") as string)
           .filter((text: string) => timed(text))
           .sort((a: string, b: string) => stamps(b) - stamps(a))[0];
+        console.log(`video ${best.id}: ${(threads.items || []).length} comments checked, ${listed ? stamps(listed) + " times in the best" : "none with a song list"}`);
         if (listed) best = { ...best, description: best.description + "\n\n" + listed };
-      } catch {
+      } catch (e) {
         // Comments turned off: the description is all there is.
+        console.log(`video ${best.id}: comments unavailable (${e instanceof Error ? e.message : e})`);
       }
     }
     if (env.TRANSLATIONS) {
