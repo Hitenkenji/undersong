@@ -57,6 +57,13 @@ struct LyricsCardView: View {
                         } else if session.isTranslating {
                             ProgressView().tint(Theme.saffron)
                         }
+                        // The idiom or poetic image behind the line, when there is one.
+                        if let note = line.note {
+                            Label(note, systemImage: "lightbulb")
+                                .font(.system(size: 14 * settings.textScale, design: .rounded))
+                                .foregroundStyle(Theme.softInk)
+                                .labelStyle(NoteLabelStyle())
+                        }
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -337,6 +344,16 @@ struct SourceLadderView: View {
                 Text(title).fontWeight(used ? .semibold : .regular)
                 if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
+        }
+    }
+}
+
+/// A note under a lyric: the bulb sits on the first line of the text, not centred on it.
+struct NoteLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            configuration.icon.foregroundStyle(Theme.saffron)
+            configuration.title
         }
     }
 }

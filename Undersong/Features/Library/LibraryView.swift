@@ -92,6 +92,12 @@ struct SongDetailView: View {
                         if let tr = line.translation {
                             Text(tr).font(.system(.body, design: .rounded)).foregroundStyle(Theme.softInk)
                         }
+                        if let note = line.note {
+                            Label(note, systemImage: "lightbulb")
+                                .font(.system(.footnote, design: .rounded))
+                                .foregroundStyle(Theme.softInk.opacity(0.9))
+                                .labelStyle(NoteLabelStyle())
+                        }
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)

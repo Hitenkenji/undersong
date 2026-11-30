@@ -105,6 +105,7 @@ public struct LyricsTracker: Sendable {
         for i in lyrics.lines.indices {
             lyrics.lines[i].translation = annotated.lines[i].translation
             lyrics.lines[i].transliteration = annotated.lines[i].transliteration
+            lyrics.lines[i].note = annotated.lines[i].note
         }
     }
 

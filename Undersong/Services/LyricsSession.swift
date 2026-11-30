@@ -520,6 +520,7 @@ final class LyricsSession {
         out.start = line.start
         out.translation = line.translation
         out.transliteration = line.transliteration
+        out.note = line.note
         return out
     }
     @ObservationIgnored private var displayCache: [String: LyricLine] = [:]
@@ -3255,6 +3256,7 @@ final class LyricsSession {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 current.lines[i].translation = t.meaning
+                if let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { current.lines[i].note = note }
                 // Prefer the model's transliteration where our rules were guessing.
                 // A heard line's transliteration comes back corrected (misheard words fixed).
                 if let tr = t.transliteration, !tr.isEmpty, source == .audio

@@ -60,16 +60,20 @@ public struct LyricLine: Codable, Hashable, Sendable, Identifiable {
     /// Filled in lazily by the translation and transliteration steps.
     public var translation: String?
     public var transliteration: String?
+    /// What a translation alone can't carry: the idiom, poetic image or wordplay in the
+    /// line ("Chaudhvin ka chand: the full moon, an old way of saying 'my beautiful one'").
+    public var note: String?
     public var source: LyricsSource
 
     public init(id: Int, start: TimeInterval?, text: String, words: [LyricWord]? = nil,
-                translation: String? = nil, transliteration: String? = nil, source: LyricsSource) {
+                translation: String? = nil, transliteration: String? = nil, note: String? = nil, source: LyricsSource) {
         self.id = id
         self.start = start
         self.text = text
         self.words = words ?? text.split(whereSeparator: \.isWhitespace).map { LyricWord(text: String($0)) }
         self.translation = translation
         self.transliteration = transliteration
+        self.note = note
         self.source = source
     }
 }
