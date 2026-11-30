@@ -52,7 +52,12 @@ struct UndersongApp: App {
             }
             .task {
                 #if DEBUG
-                if SimulatedPlay.isOn { settings.hasOnboarded = true }
+                if SimulatedPlay.isOn {
+                    settings.hasOnboarded = true
+                    // A fresh Simulator has the phone's settings at their defaults: hear the
+                    // singing online as a tester's phone does (UNDERSONG_SIM_ONLINE=0 to test without).
+                    settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
+                }
                 #endif
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,

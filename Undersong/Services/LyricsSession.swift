@@ -1119,6 +1119,8 @@ final class LyricsSession {
         var snapped = 0
         var unclear = 0
         var heardShown = 0
+        /// Seconds from the lyrics showing to their first position (recognition, the words or the video's clock).
+        var placedAfter: TimeInterval?
     }
     private var score = Scorecard(since: 0)
     private var lastScoreTick: TimeInterval = 0
@@ -1127,6 +1129,7 @@ final class LyricsSession {
     private func scoreTick(at now: TimeInterval) {
         let dt = min(2, now - lastScoreTick)
         lastScoreTick = now
+        if score.placedAfter == nil, phase == .following, !songUnplaced, let since = shownSince { score.placedAfter = now - since }
         guard dt > 0, playbackStop == nil, phase == .following || phase == .transcribing, voiceHeardRecently(at: now) else { return }
         score.singing += dt
         if currentLine.map({ !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }) == true { score.singingWithLine += dt }
@@ -1145,6 +1148,7 @@ final class LyricsSession {
               + " source=\(score.source ?? "-") record=\(lyrics?.recordID.map(String.init) ?? "-") synced=\(lyrics?.isSynced == true)"
               + " lyricsAfter=\(score.lyricsAfter.map { String(format: "%.1f", $0) } ?? "-")s remix=\(isRemixVideo) mashup=\(mashupMode)"
               + " singingCovered=\(covered) syncFixes=\(score.syncFixes) nudges=\(score.nudges) nudge=\(String(format: "%+.1f", settings.syncNudge(for: key)))"
+              + " placedAfter=\(score.placedAfter.map { String(format: "%.1f", $0) } ?? "-")s online=\(settings.recogniseSingingOnline)"
               + " heardShown=\(score.heardShown) snapped=\(score.snapped) unclear=\(score.unclear)"
               + " translator=\(songEngines[key].map { "\($0)" } ?? "-") screenReading=\(isScreenReading)")
     }
@@ -2518,6 +2522,7 @@ final class LyricsSession {
     /// Words Whisper heard in clips sent online (see `CloudSinging`).
     private var cloudWords: [HeardWord] = []
     private let singing = CloudSinging()
+    private var unplacedOfflineLogged: String?
 
     /// Whether to send clips now: allowed, a backend exists, and a song needs naming.
     private func updateSinging(at now: TimeInterval) {
@@ -2533,6 +2538,11 @@ final class LyricsSession {
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords
             || (phase == .listening && now - listeningSince > 4)
         singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
+        if unplaced, !settings.recogniseSingingOnline, let song, unplacedOfflineLogged != song.stableKey,
+           let since = shownSince, now - since > 10 {
+            unplacedOfflineLogged = song.stableKey
+            print("[Undersong] \(song.title) has no position after 10 s and Recognise singing online is off: only recognition or the video's clock can place it")
+        }
         singing.latency = soundLatency
         // Short clips while naming or placing the song (the first words come sooner), longer
         // once it's following (more words per clip, better timing checks).

@@ -11,6 +11,7 @@ import Foundation
 ///   UNDERSONG_SIM_TITLE   the video's title, as YouTube shows it under the player
 ///   UNDERSONG_SIM_CHANNEL the channel's handle, e.g. @farooqgotaudio (optional)
 ///   UNDERSONG_SIM_START   seconds of the file to skip (optional)
+///   UNDERSONG_SIM_ONLINE  0 to test with Recognise singing online off (it is on by default)
 /// It prints "[Undersong] simulated play: done" a few seconds after the sound ends.
 enum SimulatedPlay {
     #if DEBUG
