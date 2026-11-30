@@ -2466,10 +2466,22 @@ final class LyricsSession {
 
     private var lastFoundSourceName: String?
 
+    /// A remembered copy timed for another cut than the video playing (another listener's
+    /// video, or a choice made before the length was known): look again instead.
+    private func rememberedCopyIsAnotherCut(_ lyrics: Lyrics) -> Bool {
+        guard let have = lyrics.duration, let title = lastScreenTitle, let video = playerDuration, video.title == title,
+              (60...600).contains(video.length), abs(have - video.length) > 8,
+              MediaTitleParser.versionLabel(title).map(MediaTitleParser.isRearranged) != true,
+              !MediaTitleParser.changesSpeed(title) else { return false }
+        print("[Undersong] the remembered copy is \(Int(have)) s, this video \(Int(video.length)) s: looking again")
+        return true
+    }
+
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
         // The copy that worked before for this song (here or for other listeners).
         if let remembered = await memory.recall(SongMemoryStore.songKey(identity), shared: settings.shareWhatWorks),
-           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id), lyrics.isSynced {
+           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id), lyrics.isSynced,
+           !rememberedCopyIsAnotherCut(lyrics) {
             print("[Undersong] lyrics for \(identity.title): the remembered copy (LRCLIB \(id)), \(lyrics.lines.count) lines")
             lastFoundSourceName = "LRCLIB (remembered)"
             return lyrics
