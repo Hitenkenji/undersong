@@ -366,9 +366,9 @@ final class LyricsSession {
             print("[Undersong] remix: the singing is back after \(String(format: "%.1f", back - since)) s of beat: lyrics carry on from where it stopped")
             return
         }
-        // Online clips come every ~5 s, a second or two after their sound: 12 s with no
-        // word means several seconds of no singing at all.
-        guard lastVoiceWordAt > 0, now - lastVoiceWordAt > 12, now - lastVoiceWordAt < 60,
+        // Online clips come every ~5 s, a second or two after their sound: 8 s with no word
+        // means a whole clip with no singing at all.
+        guard lastVoiceWordAt > 0, now - lastVoiceWordAt > 8, now - lastVoiceWordAt < 60,
               let line = currentLine, !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let since = lastVoiceWordAt + 1.5
         remixVoiceBreakAt = since
@@ -1143,9 +1143,10 @@ final class LyricsSession {
             }
             return
         }
-        let songTime = lyricTime + (now - best.heardAt)
-        print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", songTime)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
-        medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now, source: best.exactTime ? .lineStart : .words)
+        print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", lyricTime)) s, \(String(format: "%.1f", now - best.heardAt)) s ago (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
+        // At the moment the words were sung: the clock carries it on at the version's speed
+        // (a slowed upload moves less than a second of song per second).
+        medley.seed(songKey: song.stableKey, songTime: lyricTime, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
     }
 
     /// Whether recognition's song fits the words being sung clearly better than the song
@@ -1253,7 +1254,9 @@ final class LyricsSession {
               + " singingCovered=\(covered) syncFixes=\(score.syncFixes) nudges=\(score.nudges) nudge=\(String(format: "%+.1f", settings.syncNudge(for: key)))"
               + " placedAfter=\(score.placedAfter.map { String(format: "%.1f", $0) } ?? "-")s online=\(settings.recogniseSingingOnline)"
               + " heardShown=\(score.heardShown) snapped=\(score.snapped) unclear=\(score.unclear)"
-              + " translator=\(songEngines[key].map { "\($0)" } ?? "-") screenReading=\(isScreenReading)")
+              + " translator=\(songEngines[key].map { "\($0)" } ?? "-") screenReading=\(isScreenReading)"
+              + " rate=\(medley.trackers[key].map { String(format: "%.3f/%.3f", $0.rate, $0.baseRate) } ?? "-")"
+              + " readings=\(medley.trackers[key]?.songClock.readings.count ?? 0)")
     }
 
     /// Asks how the lyrics were once a song has been shown a while and then ends (it
@@ -1372,7 +1375,7 @@ final class LyricsSession {
         guard abs(drift) > 0.6 else { pendingJump = nil; return }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
         // taken when the next check puts the song in the same place.
-        let impliedNow = sungAt + (now - best.heardAt)
+        let impliedNow = sungAt + (now - best.heardAt) * tracker.rate
         if abs(drift) > 15 {
             if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at)) - impliedNow) < 3 {
                 pendingJump = nil
@@ -1385,7 +1388,7 @@ final class LyricsSession {
         lastDriftFix = now
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
         score.syncFixes += 1
-        medley.seed(songKey: song.stableKey, songTime: impliedNow, atClock: now, source: best.exactTime ? .lineStart : .words)
+        medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and

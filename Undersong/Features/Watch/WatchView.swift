@@ -41,11 +41,19 @@ struct WatchView: View {
             player.onTime = { time, isPlaying in session.embeddedPlayer(time: time, playing: isPlaying) }
         }
         #if DEBUG
-        .task { await runScriptedWatch() }
+        // Its own task, so a redrawn tab can't cancel the test halfway.
+        .onAppear {
+            guard SimulatedPlay.watchID != nil, !Self.scriptStarted else { return }
+            Self.scriptStarted = true
+            Task { await runScriptedWatch() }
+        }
+        .onDisappear { if SimulatedPlay.watchID != nil { print("[Undersong] watch: the Watch tab went away") } }
         #endif
     }
 
     #if DEBUG
+    nonisolated(unsafe) private static var scriptStarted = false
+
     /// Test builds on the Mac's Simulator: play UNDERSONG_WATCH_ID by itself, make the
     /// seeks asked for, then stop (logging the scorecard). See SimulatedPlay.
     private func runScriptedWatch() async {
@@ -62,6 +70,7 @@ struct WatchView: View {
         let end = SimulatedPlay.watchSeconds ?? (video.duration > 0 ? video.duration : .infinity)
         var lastTime = -1.0
         var movedAt = Date()
+        var why = "cancelled"
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(200))
             let t = player.time
@@ -70,15 +79,18 @@ struct WatchView: View {
                 print("[Undersong] watch: seek \(seek.at)>\(seek.to)")
                 player.seek(to: seek.to)
             }
-            if t >= end - 0.5 || player.state == .ended || player.problem != nil { break }
+            if t >= end - 0.5 { why = "reached \(Int(end)) s"; break }
+            if player.state == .ended { why = "the video ended"; break }
+            if player.problem != nil { why = "the player failed"; break }
             if t != lastTime {
                 lastTime = t
                 movedAt = Date()
             } else if Date().timeIntervalSince(movedAt) > 60 {
-                print("[Undersong] watch: the video stopped moving at \(Int(t)) s")
+                why = "the video stopped moving"
                 break
             }
         }
+        print("[Undersong] watch: stopping at \(String(format: "%.1f", player.time)) s (\(why), state \(player.state), session \(session.isActive ? "on" : "off"))")
         if let problem = player.problem { print("[Undersong] watch: \(problem)") }
         session.stopWatching()
         print("[Undersong] watch: done")

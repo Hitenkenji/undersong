@@ -174,6 +174,10 @@ public struct LyricsTracker: Sendable {
         if let predicted = songClock.lyricTime(atClock: result.heardAt), let seeded = lastPreciseSeed,
            result.heardAt - seeded < preciseHold, abs(lyricTime - predicted) <= jumpThreshold {
             status = .locked
+            // Close to it: a reading like any other, so the version's speed shows over time.
+            if abs(lyricTime - predicted) <= 1.0 {
+                songClock.add(.init(clock: result.heardAt, lyricTime: lyricTime, source: result.exactTime ? .lineStart : .words))
+            }
             offsetSamples.append(lyricTime - predicted)
             if offsetSamples.count > 4 { offsetSamples.removeFirst() }
             if offsetSamples.count >= 3, let lo = offsetSamples.min(), let hi = offsetSamples.max(), hi - lo < 1.0 {
