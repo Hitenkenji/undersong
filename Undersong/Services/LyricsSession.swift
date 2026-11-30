@@ -624,7 +624,8 @@ final class LyricsSession {
         screenReadingStopped = SharedStore.defaults.bool(forKey: SharedStore.Key.screenReading) && !isScreenReading
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
-        guard SimulatedPlay.isOn || (await AudioListener.requestPermission()) else {
+        let micAllowed = SimulatedPlay.isOn ? true : await AudioListener.requestPermission()
+        guard micAllowed else {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
         }
