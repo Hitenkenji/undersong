@@ -3759,13 +3759,16 @@ final class LyricsSession {
 
         #if DEBUG
         // A simulated play: which lyric line shows when, against the test sound's clock.
-        if SimulatedPlay.isOn {
+        if SimulatedPlay.isOn || embeddedVideo != nil {
             let shown = phase == .following ? (position.flatMap { $0.isBreak ? nil : $0.lineIndex } ?? -1) : -1
             let mode = phase == .following ? "lyrics" : phase == .transcribing ? "heard" : "\(phase)"
             if shown != simShownLine || mode != simShownMode {
                 simShownLine = shown
                 simShownMode = mode
-                print("[Undersong] sim line: \(shown) at \(String(format: "%.2f", SimulatedPlay.elapsed)) s (\(mode))")
+                // In the app's own player, the video's time (the player's last reading, carried on).
+                let at = SimulatedPlay.isOn ? SimulatedPlay.elapsed
+                    : embeddedPausedAt == nil ? (lastPlayerTimeReading.map { $0.0 + (now - $0.1) } ?? -1) : (lastPlayerTimeReading?.0 ?? -1)
+                print("[Undersong] sim line: \(shown) at \(String(format: "%.2f", at)) s (\(mode))")
             }
         }
         #endif
