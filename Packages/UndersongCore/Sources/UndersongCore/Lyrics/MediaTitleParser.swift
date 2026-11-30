@@ -16,7 +16,7 @@ public enum MediaTitleParser {
         // Vocals-only versions (music taken out, the singing kept): same song, same lyrics.
         "vocals only", "vocal only", "only vocals", "voice only", "without music", "no music", "music removed",
         "without instruments", "no instruments", "acapella", "a cappella", "acappella", "isolated vocals",
-        "official music video", "official video", "official audio", "official lyric video", "official lyrical video",
+        "official music video", "official video", "music video", "60fps", "30fps", "8k video", "8k", "hdr", "official audio", "official lyric video", "official lyrical video",
         "full video song", "full video", "full song", "video song", "lyrical video", "lyric video", "lyrical", "lyrics",
         "with lyrics", "audio song", "full audio", "audio", "hd video", "hd", "4k", "1080p", "remastered", "song",
         "new song", "latest song", "hindi song", "bollywood song", "punjabi song", "romantic song", "- youtube",
@@ -35,7 +35,9 @@ public enum MediaTitleParser {
         let film = LRCLIBClient.filmName(text)
         text = text.replacingOccurrences(of: #"\[[^\]]*\]|\{[^}]*\}"#, with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\((?:[^()]*(?:official|video|audio|lyric|from|feat|ft\.|hd|4k|remaster|remix|mix|edit|bootleg|rework|flip|reprise|cover|bass|dj\b|8d|slowed|reverb|sped|lo-?fi|nightcore|vocals?|voice|without music|no music|acapp?ella|a cappella|instrumental|karaoke|unplugged|acoustic)[^()]*)\)"#,
-                                         with: " ", options: [.regularExpression, .caseInsensitive])
+                                         // A separator, not a space: "(Official Video) Falguni Pathak" is
+                                         // the singer after the song, not more of its name.
+                                         with: " | ", options: [.regularExpression, .caseInsensitive])
         // "Teri Meri Prem Kahani (Vocals Only )...": the screen's cut-off dots.
         let cutShort = text.range(of: #"(\.{2,}|…)\s*$"#, options: .regularExpression) != nil
         text = text.replacingOccurrences(of: #"\s*(\.{2,}|…)\s*$"#, with: "", options: .regularExpression)

@@ -164,10 +164,23 @@ public struct LRCLIBClient: Sendable {
         let swaps: [(String, String)] = [("aa", "a"), ("ee", "i"), ("oo", "u"), ("Naa", "Na"), ("Na ", "Naa "),
                                          ("Hai", "He"), ("Hae", "Hai"), ("Hain", "Hai"), ("Main", "Mein"), ("Mein", "Main"), ("w", "v"), ("v", "w")]
         var out: [String] = []
+        // "Dilka" for "Dil Ka": a word glued to its "ka/ki/ke". One variant per word split.
+        let words = title.split(separator: " ").map(String.init)
+        for (i, word) in words.enumerated() where word.count >= 5 {
+            let lower = word.lowercased()
+            guard let suffix = ["ka", "ki", "ke"].first(where: { lower.hasSuffix($0) }),
+                  ScreenTextInterpreter.romanisedWords.contains(String(lower.dropLast(2))) else { continue }
+            var split = words
+            split[i] = String(word.dropLast(2)) + " " + (word.last!.isUppercase ? suffix.uppercased() : suffix.capitalized)
+            let v = split.joined(separator: " ")
+            if !out.contains(v) { out.append(v) }
+            if out.count == 2 { break }
+        }
+        let glued = out.count
         for (a, b) in swaps where title.contains(a) {
             let v = title.replacingOccurrences(of: a, with: b)
             if !out.contains(v) { out.append(v) }
-            if out.count == 4 { break }
+            if out.count == glued + 4 { break }
         }
         return out
     }
@@ -356,7 +369,15 @@ public struct LRCLIBClient: Sendable {
             if song.duration == nil, let d = r.duration, d < 120 { s -= 1.5 }
             // Prefer lyrics in the song's own script (Devanagari, Urdu, Arabic…) over a
             // version in English letters: they translate far better.
-            if let text = r.syncedLyrics ?? r.plainLyrics, Script.detect(in: String(text.prefix(400))) != .latin { s += 1.5 }
+            // Gurmukhi less so: a Hindi song's copy in Punjabi letters is usually a fan's, and
+            // Punjabi songs rarely have a copy in any other script to lose to.
+            if let text = r.syncedLyrics ?? r.plainLyrics {
+                switch Script.detect(in: String(text.prefix(400))) {
+                case .latin: break
+                case .gurmukhi: s += 0.5
+                default: s += 1.5
+                }
+            }
             return s
         }
         return records.map { ($0, score($0)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.map(\.0)

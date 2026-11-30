@@ -112,4 +112,16 @@ final class MediaTitleTests: XCTestCase {
         // A one-part title cut short keeps what's there.
         XCTAssertEqual(MediaTitleParser.parse("Teri Meri Prem Kahani (Vocals Only )...").candidates.first?.title, "Teri Meri Prem Kahani")
     }
+
+    func testWordsAfterANoiseBracketAreNotTheTitle() {
+        XCTAssertEqual(MediaTitleParser.parse("Yaad Piya Ki Aane Lagi (Official Video) Falguni Pathak | Sunny Deol, Mahima C | Pyaar Koi Khel Nahin").candidates.first?.title,
+                       "Yaad Piya Ki Aane Lagi")
+        XCTAssertEqual(MediaTitleParser.parse("Aap Jaisa Koi (Music Video) Feroz Khan, Zeenat Aman | Nazia Hassan | Qurbani").candidates.first?.title,
+                       "Aap Jaisa Koi")
+        XCTAssertEqual(MediaTitleParser.parse("Jiya Jale Full Video Song 4k 60fps | Dil Se 1998").candidates.first?.title, "Jiya Jale")
+    }
+
+    func testGluedKaIsSplitAsAVariant() {
+        XCTAssertTrue(LRCLIBClient.spellingVariants("Tumse Milke Dilka Jo Haal").contains("Tumse Milke Dil Ka Jo Haal"))
+    }
 }
