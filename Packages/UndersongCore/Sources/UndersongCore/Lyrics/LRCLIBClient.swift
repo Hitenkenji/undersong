@@ -201,18 +201,27 @@ public struct LRCLIBClient: Sendable {
         return try await fetch(c.url!)
     }
 
+    static let gate = RequestGate(limit: 3)
+
     private func fetch<T: Decodable>(_ url: URL) async throws -> T {
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 8
-        var (data, response) = try await session.data(for: request)
+        // LRCLIB turns away bursts (429): a few requests at a time, from every lookup together.
+        await Self.gate.enter()
+        var (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.data(for: request) } catch { await Self.gate.leave(); throw error }
         var status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        // Too many searches at once: LRCLIB asks us to slow down. Once more, a moment later.
+        // Turned away anyway: once more, a moment later, and slow everyone down a little.
         if status == 429 || status == 503 {
-            try await Task.sleep(nanoseconds: 900_000_000)
-            (data, response) = try await session.data(for: request)
+            await Self.gate.backOff()
+            do {
+                try await Task.sleep(nanoseconds: 1_200_000_000)
+                (data, response) = try await session.data(for: request)
+            } catch { await Self.gate.leave(); throw error }
             status = (response as? HTTPURLResponse)?.statusCode ?? 0
         }
+        await Self.gate.leave()
         #if DEBUG
         if !(200..<300).contains(status), status != 404 { print("[Undersong] LRCLIB \(status) for \(url.path)") }
         #endif
@@ -356,4 +365,42 @@ public struct LRCLIBClient: Sendable {
     static func bestMatch(_ records: [Record], for song: SongIdentity, strict: Bool = false) -> Record? {
         ranked(records, for: song, strict: strict).first
     }
+}
+
+/// At most `limit` requests in flight; the rest wait their turn, in order. After a
+/// "too many requests", new requests start a little apart for a while.
+public actor RequestGate {
+    private let limit: Int
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var spacingUntil = Date.distantPast
+    private var lastStart = Date.distantPast
+
+    public init(limit: Int) { self.limit = limit }
+
+    public func enter() async {
+        if running >= limit {
+            await withCheckedContinuation { waiting.append($0) }
+        } else {
+            running += 1
+        }
+        // Just after being turned away: a quarter second between starts.
+        if Date() < spacingUntil {
+            let wait = lastStart.addingTimeInterval(0.25).timeIntervalSinceNow
+            lastStart = max(Date(), lastStart.addingTimeInterval(0.25))
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        } else {
+            lastStart = Date()
+        }
+    }
+
+    public func leave() {
+        if waiting.isEmpty {
+            running = max(0, running - 1)
+        } else {
+            waiting.removeFirst().resume()   // the slot passes straight to the next in line
+        }
+    }
+
+    public func backOff() { spacingUntil = Date().addingTimeInterval(20) }
 }
