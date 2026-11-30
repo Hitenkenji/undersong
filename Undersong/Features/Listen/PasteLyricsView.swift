@@ -22,7 +22,7 @@ struct PasteLyricsView: View {
                 } header: {
                     Text("Lyrics")
                 } footer: {
-                    Text("Paste lyrics in any script, or import a synced .lrc file. Undersong listens to keep them in time and translates each line. Your lyrics stay on this iPhone.")
+                    Text("Paste lyrics in any script, or import a synced .lrc file. Undersong listens to keep them in time and translates each line. Your lyrics stay on this iPhone.\n\nFor a mashup, paste its song list with times (\"Song: 0:22 - 1:05\"): Undersong switches to each song as the video reaches it.")
                 }
                 Button("Import .lrc file", systemImage: "doc.badge.plus") { importing = true }
             }

@@ -261,6 +261,7 @@ final class LyricsSession {
     /// Starts afresh on the next video, keeping listening (and any call pause) going.
     private func moveToNextVideo(_ title: String) {
         print("[Undersong] next video: \(title) (was \(song?.title ?? "nothing"))")
+        offerRating()
         let pause = micPause
         reset()
         micPause = pause
@@ -313,6 +314,7 @@ final class LyricsSession {
     private var ended: (key: String, lyricTime: TimeInterval)?
 
     private func markEnded(at now: TimeInterval) {
+        offerRating()
         playbackStop = .ended
         ended = song.flatMap { s in medley.activeTracker?.lyricTime(atClock: now).map { (key: s.stableKey, lyricTime: $0) } }
         print("[Undersong] the song played to its end: lyrics stopped")
@@ -688,6 +690,7 @@ final class LyricsSession {
     }
 
     func stop(keepPiP: Bool = false) {
+        offerRating()
         loop?.cancel()
         loop = nil
         pip.setListening(false)
@@ -728,6 +731,11 @@ final class LyricsSession {
     private(set) var isLookingUp = false
 
     func usePastedLyrics(_ text: String, title: String, artist: String) async {
+        // A mashup's song list with times ("Song: (0:22 - 1:05), (6:44 - 7:06)"), not lyrics.
+        if Self.looksLikeSongList(text), let timeline = MashupTimeline.parse(text) {
+            await useMashupList(timeline, text: text)
+            return
+        }
         let identity = SongIdentity(title: title.isEmpty ? "Pasted lyrics" : title, artist: artist)
         let parsed = text.contains("[0") ? LRCParser.parse(text, source: .user) : LRCParser.plain(text, source: .user)
         if !isActive { await start() }
@@ -1056,6 +1064,71 @@ final class LyricsSession {
 
     /// The listener picked the song: show its lyrics (or translate what's sung if none),
     /// and don't let recognition bring the wrong one back for a while.
+    // MARK: Rating a song
+
+    /// The song that just finished, for a thumbs up or down on the Listen screen.
+    private(set) var songToRate: SongToRate?
+    /// Songs rated or offered this session: each is asked about once.
+    private var offeredRatings: Set<String> = []
+
+    /// Asks how the lyrics were once a song has been shown a while and then ends (it
+    /// played out, the next video came on, or listening stopped).
+    private func offerRating() {
+        guard let song, let started = songStartedAt, SessionClock.now - started > 30, lyrics?.lines.isEmpty == false else { return }
+        let key = mashupMode ? "mashup:" + (mashupName ?? lastScreenTitle ?? song.stableKey) : song.stableKey
+        guard offeredRatings.insert(key).inserted else { return }
+        songToRate = SongToRate(identity: song, videoTitle: mashupMode ? (mashupName ?? lastScreenTitle) : lastScreenTitle,
+                                source: lyricsCredit, recordID: lyrics?.recordID, mashup: mashupMode)
+        print("[Undersong] feedback: asking about \(song.title)")
+    }
+
+    func dismissRating(_ which: SongToRate? = nil) {
+        if which == nil || songToRate?.id == which?.id { songToRate = nil }
+    }
+
+    /// Sends the listener's verdict (no audio or lyrics, just the song, the video's title,
+    /// which copy was shown, and what went wrong). A thumbs down for the wrong song or
+    /// lyrics also makes this phone and the shared memory forget that pick for the video.
+    func rateSong(_ rated: SongToRate, good: Bool, issues: [FeedbackIssue], note: String?) {
+        print("[Undersong] feedback: \(good ? "👍" : "👎") \(rated.identity.title)\(issues.isEmpty ? "" : " " + issues.map(\.rawValue).joined(separator: ","))\(note == nil ? "" : " + note")")
+        let memoryKey = rated.videoTitle.flatMap(SongMemoryStore.videoKey)
+        if !good, issues.contains(.wrongSong) || issues.contains(.wrongLyrics), let memoryKey {
+            memory.forget(memoryKey)
+            print("[Undersong] feedback: forgot what was remembered for \(rated.videoTitle ?? "")")
+        }
+        var log = SharedStore.defaults.array(forKey: "songFeedback.v1") as? [[String: Any]] ?? []
+        var item: [String: Any] = ["at": Date().timeIntervalSince1970, "rating": good ? "up" : "down", "title": rated.identity.title,
+                                   "artist": rated.identity.artist, "issues": issues.map(\.rawValue)]
+        if let note { item["note"] = String(note.prefix(500)) }
+        if let video = rated.videoTitle { item["video"] = video }
+        log.append(item)
+        SharedStore.defaults.set(Array(log.suffix(100)), forKey: "songFeedback.v1")
+        guard let base = CloudConfig.baseURL else { return }
+        var songBody: [String: Any] = ["title": rated.identity.title, "artist": rated.identity.artist]
+        if let id = rated.recordID { songBody["recordID"] = id }
+        if let source = rated.source { songBody["source"] = source }
+        var body: [String: Any] = [
+            "rating": good ? "up" : "down",
+            "issues": issues.map(\.rawValue) + (note == nil ? [] : ["other"]),
+            "song": songBody,
+            "mashup": rated.mashup,
+            "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+        ]
+        if let note { body["note"] = String(note.prefix(500)) }
+        if let video = rated.videoTitle { body["videoTitle"] = video }
+        if let memoryKey { body["memoryKey"] = memoryKey }
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var request = URLRequest(url: base.appendingPathComponent("v1/feedback"), timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = data
+        Task.detached {
+            let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+            print("[Undersong] feedback: sent (HTTP \(status))")
+        }
+    }
+
     func choose(_ identity: SongIdentity) async {
         let now = SessionClock.now
         print("[Undersong] the listener chose \(identity.title) / \(identity.artist)")
@@ -1438,6 +1511,51 @@ final class LyricsSession {
         let url = d.string(forKey: SharedStore.Key.titleHintURL).flatMap(URL.init(string:))
         Task { await useTitle(title, url: url) }
     }
+
+    /// Pasted text that's a list of songs with times, not timed lyrics (an .lrc's
+    /// "[00:12.34] line" has times too): most lines carry a time, and none in brackets.
+    static func looksLikeSongList(_ text: String) -> Bool {
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard lines.count >= 2, lines.count <= 80,
+              text.range(of: #"(?m)^\[\d{1,2}:\d{2}[.:]\d{2,3}\]"#, options: .regularExpression) == nil else { return false }
+        let timed = lines.filter { $0.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil }
+        return Double(timed.count) / Double(lines.count) >= 0.6
+    }
+
+    private static let pastedListsKey = "pastedMashupLists.v1"
+
+    /// A song list the listener pasted for the mashup on screen: the video's time then
+    /// names each song as it comes. Kept for that video, so it works next time too.
+    func useMashupList(_ timeline: MashupTimeline, text: String) async {
+        if !isActive { await start() }
+        guard isActive else { return }
+        let title = lastScreenTitle ?? mashupName ?? "Mashup"
+        let key = Self.timelineKey(title)
+        mashupMode = true
+        recognizer.shortWindows = true
+        if mashupName == nil { mashupName = title }
+        timelines[key] = timeline
+        pastedTimeline = timeline
+        var lists = SharedStore.defaults.dictionary(forKey: Self.pastedListsKey) as? [String: String] ?? [:]
+        lists[key] = String(text.prefix(8000))
+        if lists.count > 50, let other = lists.keys.first(where: { $0 != key }) { lists[other] = nil }
+        SharedStore.defaults.set(lists, forKey: Self.pastedListsKey)
+        print("[Undersong] mashup songs (pasted): \(timeline.entries.map { "\(Int($0.start))s \($0.title)" }.joined(separator: ", "))")
+        syncNote = "Mashup: your list of \(Set(timeline.entries.map(\.title)).count) songs"
+        if mashupOffsets[key] != nil {
+            activate(timelineKey: key)
+        } else {
+            await prefetch(timeline, around: 0)
+        }
+    }
+
+    /// A list pasted for this video before.
+    private func pastedList(for key: String) -> MashupTimeline? {
+        (SharedStore.defaults.dictionary(forKey: Self.pastedListsKey) as? [String: String])?[key].flatMap(MashupTimeline.parse)
+    }
+
+    /// The list pasted this session, for a mashup recognition names under another title.
+    private var pastedTimeline: MashupTimeline?
 
     /// A list of song names the user typed for a mashup.
     func useSongList(_ text: String) async {
@@ -2415,6 +2533,9 @@ final class LyricsSession {
     private func heardMashup(_ identity: SongIdentity, songTime: TimeInterval, at now: TimeInterval) {
         let key = Self.timelineKey(identity.title)
         mashupOffsets[key] = (songTime - now, now)
+        // Recognition names the mashup by another title than the screen's: a list pasted
+        // this session is for the mashup playing.
+        if timelines[key] == nil, let pasted = pastedTimeline { timelines[key] = pasted }
         if timelines[key] != nil { activate(timelineKey: key) }
         lookUpTimeline(title: identity.title, artist: identity.artist, url: nil)
     }
@@ -2435,6 +2556,12 @@ final class LyricsSession {
     /// ahead of time so each appears the moment its part starts.
     private func lookUpTimeline(title: String, artist: String, url: URL?) {
         let key = Self.timelineKey(title)
+        if timelines[key] == nil, let pasted = pastedList(for: key) {
+            timelines[key] = pasted
+            print("[Undersong] mashup songs: the list pasted for this video before")
+            if mashupOffsets[key] != nil { activate(timelineKey: key) } else { Task { await prefetch(pasted, around: 0) } }
+            return
+        }
         guard timelines[key] == nil, timelineLookups.insert(key + (url.map { "|\($0.absoluteString)" } ?? "")).inserted else { return }
         Task { [weak self] in
             guard let found = await YouTubeTimeline.find(title: title, artist: artist, url: url), let self, self.isActive else { return }
@@ -3380,6 +3507,7 @@ final class LyricsSession {
         pendingCaption = nil
         shownCaptions = []
         timelines = [:]
+        pastedTimeline = nil
         mashupOffsets = [:]
         activeTimelineKey = nil
         timelineIndex = nil

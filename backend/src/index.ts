@@ -166,7 +166,8 @@ export default {
     const isMemory = url.pathname === "/v1/memory" && (request.method === "GET" || request.method === "POST");
     const isOCR = url.pathname === "/v1/ocr" && request.method === "POST";
     const isModels = url.pathname === "/v1/models" && request.method === "GET";
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels) return json({ error: "Not found" }, 404);
+    const isFeedback = url.pathname === "/v1/feedback" && request.method === "POST";
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -180,6 +181,7 @@ export default {
     if (isMemory) return memory(request, url, env);
     if (isOCR) return readCaptionImage(request, url, env);
     if (isModels) return geminiModels(env);
+    if (isFeedback) return feedback(request, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -618,7 +620,7 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       candidates = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
       if (candidates.length === 0) return json({ error: "No video found" }, 404);
     }
-    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv2:" + candidates[0]) : null;
+    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv3:" + candidates[0]) : null;
     if (cached) return json(JSON.parse(cached));
 
     const details = await api("videos", { part: "snippet,contentDetails", id: candidates.join(",") });
@@ -637,17 +639,20 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
     // Many mashups list their songs in a pinned or top comment instead (1 unit).
     if (!timed(best.description)) {
       try {
-        const threads = await api("commentThreads", { part: "snippet", videoId: best.id, order: "relevance", maxResults: "5", textFormat: "plainText" });
+        // The comment listing the most times is the song list ("Song: (0:22 - 1:05), (6:44 - 7:06)").
+        const threads = await api("commentThreads", { part: "snippet", videoId: best.id, order: "relevance", maxResults: "20", textFormat: "plainText" });
+        const stamps = (d: string) => (d.match(/\b\d{1,2}:\d{2}\b/g) || []).length;
         const listed = (threads.items || [])
           .map((t: any) => (t.snippet?.topLevelComment?.snippet?.textDisplay || "") as string)
-          .find((text: string) => timed(text));
+          .filter((text: string) => timed(text))
+          .sort((a: string, b: string) => stamps(b) - stamps(a))[0];
         if (listed) best = { ...best, description: best.description + "\n\n" + listed };
       } catch {
         // Comments turned off: the description is all there is.
       }
     }
     if (env.TRANSLATIONS) {
-      await env.TRANSLATIONS.put("yv2:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
+      await env.TRANSLATIONS.put("yv3:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
       if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
     }
     return json(best);
@@ -1017,6 +1022,60 @@ async function geniusSearch(text: string, env: Env): Promise<Suggestion[]> {
 }
 
 // MARK: Shared memory
+
+/**
+ * POST /v1/feedback  { rating: "up"|"down", issues?: string[], note?: string, song: { title, artist,
+ *   recordID?, source? }, videoTitle?, memoryKey?, mashup?, appVersion? }
+ *
+ * A listener's thumbs up or down at the end of a song, and on a thumbs down what went
+ * wrong. Kept for 180 days to see what to fix, with nothing about who sent it, no audio
+ * and no lyric text (the note is what the listener typed, cut to 500 characters).
+ * "Wrong song" or "wrong lyrics" also takes a vote off that song in the shared memory
+ * for the video, so other listeners aren't shown it again.
+ */
+const FEEDBACK_ISSUES = new Set(["wrong_song", "wrong_lyrics", "too_early", "too_late", "out_of_sync",
+  "wrong_transliteration", "wrong_translation", "missed_mashup_switch", "slow_to_find", "other"]);
+const FEEDBACK_TTL = 60 * 60 * 24 * 180;
+
+async function feedback(request: Request, env: Env): Promise<Response> {
+  const b: any = await request.json().catch(() => null);
+  if (!b || (b.rating !== "up" && b.rating !== "down")) return json({ error: "rating must be up or down." }, 400);
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : undefined);
+  const issues: string[] = Array.isArray(b.issues) ? b.issues.filter((i: unknown) => typeof i === "string" && FEEDBACK_ISSUES.has(i)).slice(0, 10) : [];
+  const song = b.song && typeof b.song === "object" ? b.song : {};
+  const entry = {
+    rating: b.rating as string,
+    issues,
+    note: str(b.note, 500),
+    song: {
+      title: str(song.title, 300) ?? "",
+      artist: str(song.artist, 300) ?? "",
+      recordID: Number.isInteger(song.recordID) && song.recordID > 0 ? song.recordID : undefined,
+      source: str(song.source, 80),
+    },
+    videoTitle: str(b.videoTitle, 300),
+    mashup: b.mashup === true,
+    appVersion: str(b.appVersion, 40),
+    at: Date.now(),
+  };
+  console.log(`feedback ${entry.rating}${issues.length ? " " + issues.join(",") : ""}: ${entry.song.title}${entry.videoTitle ? " / " + entry.videoTitle : ""}`);
+  if (!env.TRANSLATIONS) return json({ ok: true, stored: false });
+  await env.TRANSLATIONS.put(`fb1:${entry.at}:${crypto.randomUUID().slice(0, 8)}`, JSON.stringify(entry), { expirationTtl: FEEDBACK_TTL });
+
+  const memoryKey = str(b.memoryKey, 200);
+  if (entry.rating === "down" && memoryKey && /^[ts]:/.test(memoryKey) && (issues.includes("wrong_song") || issues.includes("wrong_lyrics"))) {
+    const storeKey = "m1:" + memoryKey;
+    const stored: MemoryCandidate[] = (await env.TRANSLATIONS.get(storeKey, "json")) ?? [];
+    const wrong = (c: MemoryCandidate) => c.title.toLowerCase() === entry.song.title.toLowerCase()
+      && (entry.song.recordID == null || c.recordID === entry.song.recordID);
+    const kept = stored.map((c) => (wrong(c) ? { ...c, votes: c.votes - 1 } : c)).filter((c) => c.votes > 0);
+    if (kept.length !== stored.length || kept.some((c, i) => c.votes !== stored[i]?.votes)) {
+      if (kept.length) await env.TRANSLATIONS.put(storeKey, JSON.stringify(kept), { expirationTtl: MEMORY_TTL });
+      else await env.TRANSLATIONS.delete(storeKey);
+    }
+  }
+  return json({ ok: true });
+}
 
 /**
  * GET  /v1/memory?key=t:<video title> | s:<song key>

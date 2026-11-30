@@ -18,6 +18,11 @@ struct ListenView: View {
                 GlowBackground()
                 ScrollView {
                     VStack(spacing: 22) {
+                        // After a song: how were its lyrics?
+                        if let rated = session.songToRate {
+                            SongFeedbackCard(song: rated).id(rated.id)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                         if session.isActive || session.lyrics != nil {
                             // Screen reading is optional: offered when the mic is unsure or can't be used
                             // (a call), since it hears the phone's own sound.
