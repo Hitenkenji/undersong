@@ -81,6 +81,9 @@ public struct SongClock: Sendable {
     /// upload followed at 1× jumps again and again the same way, and only the whole run
     /// shows that the speed is wrong, not the place.
     private var history: [Reading] = []
+    /// Far-off heard-word readings, kept as long as `history` (`waiting` forgets after 25 s,
+    /// sooner than a slowed upload heard every 20 s or so shows its speed).
+    private var far: [Reading] = []
     private var line: (clock: TimeInterval, lyricTime: TimeInterval)?
 
     /// Readings older than this (on the clock) no longer shape the line.
@@ -115,6 +118,7 @@ public struct SongClock: Sendable {
         for i in readings.indices where readings[i].clock <= clock { readings[i].clock += seconds }
         for i in waiting.indices where waiting[i].clock <= clock { waiting[i].clock += seconds }
         for i in history.indices where history[i].clock <= clock { history[i].clock += seconds }
+        for i in far.indices where far[i].clock <= clock { far[i].clock += seconds }
         if let l = line, l.clock <= clock { line = (l.clock + seconds, l.lyricTime) }
         refit()
     }
@@ -131,6 +135,7 @@ public struct SongClock: Sendable {
         for i in readings.indices { readings[i].lyricTime += delta }
         for i in waiting.indices { waiting[i].lyricTime += delta }
         for i in history.indices { history[i].lyricTime += delta }
+        for i in far.indices { far[i].lyricTime += delta }
         refit()
     }
 
@@ -139,6 +144,7 @@ public struct SongClock: Sendable {
         readings = []
         waiting = []
         history = []
+        far = []
         line = nil
         rate = baseRate
     }
@@ -151,6 +157,7 @@ public struct SongClock: Sendable {
         readings.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
         waiting.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
         history.removeAll { $0.clock < reading.clock - memory || ($0.source == reading.source && abs($0.clock - reading.clock) < 0.3) }
+        far.removeAll { $0.clock < reading.clock - memory || ($0.source == reading.source && abs($0.clock - reading.clock) < 0.3) }
         guard let predicted = lyricTime(atClock: reading.clock) else {
             readings = [reading]
             history = [reading]
@@ -174,12 +181,13 @@ public struct SongClock: Sendable {
             return .agreed(error)
         }
         // The same over the longer run: readings from before earlier heard-word jumps, and
-        // those still waiting, all on one line of another speed.
-        let run = (history + waiting + [reading]).sorted { $0.clock < $1.clock }
-        if run.count > readings.count + 1, Self.isDrift(run, baseRate: rate, tolerance: tolerance) {
+        // the far-off ones since, all on one line of another speed (one stray chorus match
+        // among them may be left out).
+        if !reading.source.jumpsAlone, let run = driftRun(with: reading, tolerance: tolerance) {
             readings = run
             history = run
             waiting = []
+            far = []
             refit()
             return .agreed(error)
         }
@@ -191,12 +199,33 @@ public struct SongClock: Sendable {
         if reading.source.jumpsAlone || !confirming.isEmpty {
             readings = confirming + [reading]
             history = reading.source.jumpsAlone ? readings : history + readings
+            far = reading.source.jumpsAlone ? [] : far.filter { f in !readings.contains { $0.clock == f.clock } }
             waiting = []
             refit()
             return .jumped(error)
         }
         waiting.append(reading)
+        far.append(reading)
         return .waiting(error)
+    }
+
+    /// `history`, `far` and `reading` (or all of them but one, never `reading`) when they
+    /// drift away at another speed; nil otherwise.
+    private func driftRun(with reading: Reading, tolerance: (Reading) -> TimeInterval) -> [Reading]? {
+        var seen: [Reading] = []
+        for r in (history + far).sorted(by: { $0.clock < $1.clock }) where !seen.contains(where: { $0.source == r.source && abs($0.clock - r.clock) < 0.3 }) {
+            seen.append(r)
+        }
+        let all = seen + [reading]
+        guard all.count > readings.count + 1, all.count >= 4 else { return nil }
+        if Self.isDrift(all, baseRate: rate, tolerance: tolerance) { return all }
+        guard all.count >= 5 else { return nil }
+        for skip in seen.indices {
+            var run = all
+            run.remove(at: skip)
+            if Self.isDrift(run, baseRate: rate, tolerance: tolerance) { return run }
+        }
+        return nil
     }
 
     /// Whether the readings (at least four, over 10 s or more) drift away at another speed
