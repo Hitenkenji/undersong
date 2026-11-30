@@ -334,6 +334,37 @@ final class LyricsSession {
         print("[Undersong] the song played to its end: lyrics stopped")
     }
 
+    /// A remix plays its own beat for a while (no singing) where the original goes on
+    /// singing: hold the lyrics where the voice stopped, and carry on from there when the
+    /// singing comes back, instead of running ahead on the original's clock.
+    private func updateRemixVoiceBreak(at now: TimeInterval) {
+        guard phase == .following, isRemixVideo, !mashupMode, playbackStop == nil, singing.isWanted,
+              let song, medley.activeKey == song.stableKey, !songUnplaced else {
+            if remixVoiceBreakAt != nil {
+                remixVoiceBreakAt = nil
+                if playbackStop == nil { heldAt = nil }
+            }
+            return
+        }
+        if let since = remixVoiceBreakAt {
+            guard lastVoiceWordAt > since else { return }
+            let back = cloudWords.first { $0.time > since }?.time ?? lastVoiceWordAt
+            medley.hold(for: max(0, back - since))
+            remixVoiceBreakAt = nil
+            heldAt = nil
+            print("[Undersong] remix: the singing is back after \(String(format: "%.1f", back - since)) s of beat: lyrics carry on from where it stopped")
+            return
+        }
+        // Online clips come every ~5 s, a second or two after their sound: 12 s with no
+        // word means several seconds of no singing at all.
+        guard lastVoiceWordAt > 0, now - lastVoiceWordAt > 12, now - lastVoiceWordAt < 60,
+              let line = currentLine, !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let since = lastVoiceWordAt + 1.5
+        remixVoiceBreakAt = since
+        heldAt = since
+        print("[Undersong] remix: no singing for \(Int(now - lastVoiceWordAt)) s where the lyrics sing: holding them (the remix's own beat)")
+    }
+
     private func updatePlayback(at now: TimeInterval) {
         guard phase == .following, medley.activeTracker != nil else {
             if playbackStop != nil { playbackStop = nil; heldAt = nil; ended = nil }
@@ -813,7 +844,10 @@ final class LyricsSession {
                 // Over loud beats (remixes) the phone's own speech recognition hears little:
                 // the online words are then the only ones, so they make the lines too.
                 let text = words.map(\.text).joined(separator: " ")
-                if Self.isMeaningful(text) { self.lastCloudTextAt = SessionClock.now }
+                if Self.isMeaningful(text) {
+                    self.lastCloudTextAt = SessionClock.now
+                    self.lastVoiceWordAt = max(self.lastVoiceWordAt, words.last?.time ?? SessionClock.now)
+                }
                 if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
                    Self.isMeaningful(text), self.lyrics?.lines.last?.text != text {
                     self.appendHeardLine(text)
@@ -1032,11 +1066,11 @@ final class LyricsSession {
         guard Self.distinctWords(heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }) >= 5 else { return }
         let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         let aligner = LyricAligner(lyrics: tracker.lyrics)
-        let best = [aligner.align(heard), aligner.align(roman)].compactMap { $0 }.max { $0.confidence < $1.confidence }
+        let best = [aligner.align(heard), aligner.align(roman), aligner.align(inLyricsScript(heard))].compactMap { $0 }.max { $0.confidence < $1.confidence }
         guard let best, best.matchedWords >= 5, best.confidence >= 0.55, let lyricTime = best.lyricTime else {
             if now - lastPlaceLog > 10 {
                 lastPlaceLog = now
-                print("[Undersong] placing \(song.title) by its words: not yet (best \(Int((best?.confidence ?? 0) * 100))%, \(best?.matchedWords ?? 0) words)")
+                print("[Undersong] placing \(song.title) by its words: not yet (best \(Int((best?.confidence ?? 0) * 100))%, \(best?.matchedWords ?? 0) of \(heard.count) heard words, lyrics in \(originalScript.rawValue))")
             }
             return
         }
@@ -1259,7 +1293,10 @@ final class LyricsSession {
         guard heard.count >= 6 else { return }
         let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         let aligner = LyricAligner(lyrics: tracker.lyrics)
-        guard let best = [aligner.align(heard), aligner.align(roman)].compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
+        // A chorus sung again matches each of its places: prefer the one near the line showing.
+        let near = tracker.position(atClock: now)?.lineIndex
+        guard let best = [aligner.align(heard, near: near), aligner.align(roman, near: near), aligner.align(inLyricsScript(heard), near: near)]
+                .compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
               best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
               let clockSays = tracker.lyricTime(atClock: best.heardAt) else { return }
         let drift = sungAt - clockSays
@@ -2450,6 +2487,10 @@ final class LyricsSession {
     /// In transcription mode each finished phrase becomes a line ("from audio").
     /// When Whisper last returned real words.
     private var lastCloudTextAt: TimeInterval = -1000
+    /// When the newest meaningful word heard online was sung (its own time, on the session clock).
+    private var lastVoiceWordAt: TimeInterval = -1000
+    /// A remix's own beat (no singing where the lyrics sing): the lyrics are held from here.
+    private var remixVoiceBreakAt: TimeInterval?
 
     private func heardPhrase(_ text: String, at time: TimeInterval) {
         switch phase {
@@ -3614,6 +3655,7 @@ final class LyricsSession {
         updateAdState()
         updateMicTrial(at: now)
         updatePlayback(at: now)
+        updateRemixVoiceBreak(at: now)
         let phoneSound = appAudio.isFeeding
         if phoneSound != hearsPhoneSound {
             hearsPhoneSound = phoneSound
@@ -3739,6 +3781,11 @@ final class LyricsSession {
             // little before it): show each line a moment later so it lands on the singing.
             // Stopped: hold the line that was showing when it paused; nothing after the end.
             position = playbackStop == .ended ? nil : medley.position(atClock: (heldAt ?? now) + lead + syncNudge - Self.displayDelay)
+            // A remix's own beat: "(music playing)" with the line that comes next, not a line nobody sings.
+            if remixVoiceBreakAt != nil, let p = position, !p.isBreak {
+                let next = lyrics.map { p.lineIndex + 1 < $0.lines.count ? p.lineIndex + 1 : p.lineIndex } ?? p.lineIndex
+                position = .init(lineIndex: p.lineIndex, lineProgress: 1, wordIndex: 0, isBreak: true, upcomingLineIndex: next, upcomingIn: nil)
+            }
             // "(music playing)" only when nobody is singing: a voice heard means the timing
             // is a little off, so show the line coming up (or keep the last one) instead.
             if let p = position, p.isBreak, playbackStop == nil, let shown = lyrics, voiceHeardRecently(at: now) {
@@ -3809,6 +3856,12 @@ final class LyricsSession {
         let cutoff = SessionClock.now - 10
         let words = (transcriber.window(seconds: 10) + screenWords.filter { $0.time >= cutoff } + cloudWords.filter { $0.time >= cutoff })
             .sorted { $0.time < $1.time }
+        return inLyricsScript(words)
+    }
+
+    /// Heard words written in the lyrics' own script (Whisper writes Hindi in Devanagari,
+    /// a copy may be in Urdu letters or Roman), so they can be lined up with the lyrics.
+    private func inLyricsScript(_ words: [HeardWord]) -> [HeardWord] {
         let target = originalScript
         guard let first = words.first(where: { !$0.text.isEmpty }) else { return words }
         let heardScript = Script.detect(in: first.text)
@@ -3829,6 +3882,8 @@ final class LyricsSession {
         // A restart (the floating window's ▶) should pick the title on screen up again at once.
         triedScreenTitles = []
         timedCopyTried = []
+        lastVoiceWordAt = -1000
+        remixVoiceBreakAt = nil
         mashupMode = false
         micPreferred = false
         micTrialUntil = 0
