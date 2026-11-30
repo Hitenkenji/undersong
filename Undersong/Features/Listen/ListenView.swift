@@ -26,11 +26,11 @@ struct ListenView: View {
                         if session.isActive || session.lyrics != nil {
                             // Screen reading is optional: offered when the mic is unsure or can't be used
                             // (a call), since it hears the phone's own sound.
-                            if !session.isScreenReading, session.needsHelpIdentifying || session.micPause != nil { ScreenReadingCard(prompt: true) }
+                            if !session.isScreenReading, session.needsHelpIdentifying || session.micPause != nil || session.screenReadingStopped { ScreenReadingCard(prompt: true) }
                             LyricsCardView()
                             controls
                             // Always within reach: it also hears the phone's own sound (calls, headphones).
-                            if session.isScreenReading || !(session.needsHelpIdentifying || session.micPause != nil) { ScreenReadingCard() }
+                            if session.isScreenReading || !(session.needsHelpIdentifying || session.micPause != nil || session.screenReadingStopped) { ScreenReadingCard() }
                             floatingPreview
                         } else {
                             idle

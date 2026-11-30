@@ -617,6 +617,10 @@ final class LyricsSession {
     func start() async {
         guard !isActive else { return }
         reset()
+        // Listen offers to start screen reading when it isn't running: go by whether the
+        // extension is really there, not by a flag a stopped broadcast left behind.
+        isScreenReading = SharedStore.screenReadingAlive
+        screenReadingStopped = SharedStore.defaults.bool(forKey: SharedStore.Key.screenReading) && !isScreenReading
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
         guard await AudioListener.requestPermission() else {
@@ -1454,6 +1458,12 @@ final class LyricsSession {
                 return
             }
         }
+        // Found before to have no lyrics and nothing naming it: it stays a guess until the
+        // title on screen names it.
+        if unbackedGroups.contains(group), !titleOnScreenNames(identity) {
+            if song == nil { tentativeSong = looksForeign(identity) ? nil : identity }
+            return
+        }
         // Before showing a song recognition named, check its lyrics against the first sung
         // words (when singing is heard online): recognition sometimes names the wrong one.
         if needsVerification(group) {
@@ -1934,6 +1944,9 @@ final class LyricsSession {
     }
     /// True while the user has screen reading (Screen Recording › Undersong) running.
     private(set) var isScreenReading = false
+    /// Screen reading was started but iOS has ended it (a new build was installed, or
+    /// memory ran short): the title can't be read until it's started again.
+    private(set) var screenReadingStopped = false
     /// The mic hasn't settled on a song for a while, or keeps hearing different ones:
     /// time to offer screen reading or Share.
     var needsHelpIdentifying: Bool {
@@ -1951,9 +1964,20 @@ final class LyricsSession {
         copyDebugFrame()
         #endif
         let d = SharedStore.defaults
-        let on = d.bool(forKey: SharedStore.Key.screenReading)
-        if on != isScreenReading { print("[Undersong] screen reading \(on ? "on" : "off")") }
+        // iOS ends the broadcast without a word to it when a new build is installed (and
+        // sometimes under memory pressure), leaving its "on" flag set: trust the flag only
+        // while the extension is still heard from.
+        let flagged = d.bool(forKey: SharedStore.Key.screenReading)
+        let on = SharedStore.screenReadingAlive
+        if on != isScreenReading || (flagged && !on) != screenReadingStopped {
+            if on { print("[Undersong] screen reading on") }
+            else if flagged {
+                let beat = d.double(forKey: SharedStore.Key.screenReadingBeat)
+                print("[Undersong] screen reading stopped: nothing from the broadcast for \(beat > 0 ? "\(Int(Date().timeIntervalSince1970 - beat)) s" : "ever")")
+            } else { print("[Undersong] screen reading off") }
+        }
         isScreenReading = on
+        screenReadingStopped = flagged && !on
         guard isScreenReading, let data = d.data(forKey: SharedStore.Key.screenText),
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let at = body["at"] as? Double, at > lastScreenAt else { return }
@@ -3083,6 +3107,16 @@ final class LyricsSession {
     private var pendingVerification: (group: String, identity: SongIdentity, offset: TimeInterval, speed: Double, artwork: URL?, since: TimeInterval, early: Bool)?
     private var verifiedGroups: Set<String> = []
 
+    /// Songs recognition named that have no lyrics anywhere and that no title backs.
+    private var unbackedGroups: Set<String> = []
+
+    /// Whether the title on screen names this song.
+    private func titleOnScreenNames(_ identity: SongIdentity) -> Bool {
+        guard isScreenReading, let onScreen = lastScreenTitle else { return false }
+        let name = TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title))
+        return name.count >= 3 && TextNormalizer.normalize(onScreen).contains(name)
+    }
+
     private func needsVerification(_ group: String) -> Bool {
         settings.recogniseSingingOnline && CloudConfig.baseURL != nil && !mashupMode && !verifiedGroups.contains(group)
     }
@@ -3106,7 +3140,18 @@ final class LyricsSession {
                     if let shown = tentativeSong, matchingGroup(for: shown) == p.group { tentativeSong = nil }
                 }
                 pendingVerification = nil
-            } else { accept(p, why: "no lyrics to check") }
+            } else if titleOnScreenNames(p.identity) {
+                accept(p, why: "no lyrics to check, but the title on screen names it")
+            } else {
+                // Nothing backs it: no lyrics to check the singing against, and no title on
+                // screen naming it. Recognition can match a remix's beat or a sample to an
+                // unrelated track ("Milane Bulati Ho…" for Hai Mera Dil 2.0 heard through the
+                // mic): keep it a guess ("…?"), not the song, and don't remember it.
+                print("[Undersong] \(p.identity.title): no lyrics anywhere and no title on screen names it: only a guess")
+                unbackedGroups.insert(p.group)
+                tentativeSong = looksForeign(p.identity) ? nil : p.identity
+                pendingVerification = nil
+            }
             return
         }
         let heard = cloudWords.filter { $0.time >= p.since - 10 }
@@ -3597,6 +3642,7 @@ final class LyricsSession {
         candidateLyrics = [:]
         pendingVerification = nil
         verifiedGroups = []
+        unbackedGroups = []
         wordsNamed = nil
         remixReturnKey = nil
         pendingCaption = nil

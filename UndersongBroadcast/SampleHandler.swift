@@ -36,6 +36,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         SharedStore.defaults.set(true, forKey: SharedStore.Key.screenReading)
+        SharedStore.defaults.set(Date().timeIntervalSince1970, forKey: SharedStore.Key.screenReadingBeat)
         SharedStore.defaults.set("started at \(Date())", forKey: AppAudioPipe.Key.status)
     }
 
@@ -50,6 +51,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastResumed() {
         SharedStore.defaults.set(true, forKey: SharedStore.Key.screenReading)
+        SharedStore.defaults.set(Date().timeIntervalSince1970, forKey: SharedStore.Key.screenReadingBeat)
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -62,6 +64,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let now = CACurrentMediaTime()
         if now - lastStatus > 5 {
             lastStatus = now
+            SharedStore.defaults.set(Date().timeIntervalSince1970, forKey: SharedStore.Key.screenReadingBeat)
             var format = "?"
             if sampleBufferType == .audioApp, let d = CMSampleBufferGetFormatDescription(sampleBuffer),
                let a = CMAudioFormatDescriptionGetStreamBasicDescription(d)?.pointee {

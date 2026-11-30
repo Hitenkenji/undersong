@@ -22,6 +22,10 @@ enum SharedStore {
         /// Screen reading (broadcast extension): whether it's on, and the latest text seen.
         static let screenReading = "screenReading"
         static let screenText = "screenText"
+        /// When the broadcast extension last received anything from iOS. iOS can end the
+        /// extension without telling it (installing a new build does), leaving
+        /// `screenReading` set: the app trusts the flag only while this is recent.
+        static let screenReadingBeat = "screenReadingBeat"
         /// Quick progress-bar readings, several a second (see the broadcast extension).
         static let screenBar = "screenBar"
         /// Set by "Start Undersong" (Control Center, Shortcuts, Back Tap).
@@ -33,6 +37,16 @@ enum SharedStore {
         defaults.set(title, forKey: Key.titleHint)
         defaults.set(url?.absoluteString, forKey: Key.titleHintURL)
         defaults.set(Date().timeIntervalSince1970, forKey: Key.titleHintAt)
+    }
+
+    /// Seconds without word from the extension before screen reading counts as stopped.
+    static let screenReadingStaleAfter: TimeInterval = 30
+
+    /// Whether screen reading is really running: switched on, and heard from lately.
+    static var screenReadingAlive: Bool {
+        guard defaults.bool(forKey: Key.screenReading) else { return false }
+        let beat = defaults.double(forKey: Key.screenReadingBeat)
+        return beat > 0 && Date().timeIntervalSince1970 - beat < screenReadingStaleAfter
     }
 
     static var isPro: Bool {

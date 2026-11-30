@@ -16,10 +16,14 @@ struct ScreenReadingCard: View {
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.isScreenReading ? "Reading the screen" : prompt ? "Can't tell which song?" : "Using the YouTube app?")
+                Text(session.isScreenReading ? "Reading the screen"
+                     : session.screenReadingStopped ? "Screen reading stopped"
+                     : prompt ? "Can't tell which song?" : "Using the YouTube app?")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 Text(session.isScreenReading
                      ? "Undersong hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
+                     : session.screenReadingStopped
+                     ? "iOS ended it (it does when Undersong updates), so the video's title can't be read. Tap here, then Start Broadcast."
                      : "Tap here, then Start Broadcast. Undersong hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen.")
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
