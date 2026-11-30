@@ -1420,7 +1420,13 @@ final class LyricsSession {
               best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
               let clockSays = tracker.lyricTime(atClock: best.heardAt) else { return }
         let drift = sungAt - clockSays
-        guard abs(drift) > 0.6 else { pendingJump = nil; return }
+        guard abs(drift) > 0.6 else {
+            // In time: still a reading, so the clock sees the version's speed over time.
+            pendingJump = nil
+            lastDriftFix = now
+            medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
+            return
+        }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
         // taken when the next check puts the song in the same place.
         let impliedNow = sungAt + (now - best.heardAt) * tracker.rate
