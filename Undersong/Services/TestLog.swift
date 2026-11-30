@@ -24,6 +24,7 @@ final class TestLog: @unchecked Sendable {
     private var timer: Timer?
     private var started = false
     private var flusher: DispatchSourceTimer?
+    private var pipe: Pipe?
 
     static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
 
@@ -34,7 +35,10 @@ final class TestLog: @unchecked Sendable {
         // writing to the original output raises SIGPIPE, which would end the app.
         signal(SIGPIPE, SIG_IGN)
         setvbuf(stdout, nil, _IOLBF, 0)
+        // Kept for the life of the app: a Pipe that's let go closes its ends, and then
+        // every print hits a closed pipe.
         let pipe = Pipe()
+        self.pipe = pipe
         console = dup(STDOUT_FILENO)
         _ = fcntl(console, F_SETNOSIGPIPE, 1)
         _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)

@@ -44,8 +44,9 @@ final class LiveTranscriber {
     func start(language: SongLanguage) {
         stop()
         self.language = language
-        // Not allowed (or never asked, as in a simulated play): the words are heard online only.
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+        // Not allowed (or never asked, as in a simulated play, where even asking for the
+        // status raises iOS's question): the words are heard online only.
+        guard !SimulatedPlay.isOn, SFSpeechRecognizer.authorizationStatus() == .authorized else {
             print("[Undersong] speech on the phone: not allowed, hearing the words online only")
             return
         }

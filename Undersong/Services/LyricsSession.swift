@@ -692,6 +692,8 @@ final class LyricsSession {
 
     /// Follows Apple Music directly: no mic needed.
     private func syncWithAppleMusic() async {
+        // A simulated play has no Apple Music, and asking raises iOS's media question.
+        if SimulatedPlay.isOn { return }
         lastAppleMusicSync = SessionClock.now
         guard let now = NowPlayingService.appleMusic(), now.isPlaying else { return }
         await identified(now.identity, songTime: now.position, speed: 1, artwork: nil, at: SessionClock.now, viaMic: false)
