@@ -16,6 +16,9 @@ struct SongMemory: Codable, Equatable {
     var versionOffset: TimeInterval
     var videoLength: TimeInterval?
     var savedAt: Date
+    /// The video's speed against the lyrics' recording (a slowed upload ≈ 0.85), learned
+    /// from the singing: video entries only. Nil for 1×.
+    var rate: Double? = nil
 }
 
 @MainActor
@@ -91,6 +94,7 @@ final class SongMemoryStore {
         var recordID: Int?
         var versionOffset: Double
         var videoLength: Double?
+        var rate: Double?
     }
 
     private static func request(_ key: String) -> URLRequest? {
@@ -112,7 +116,8 @@ final class SongMemoryStore {
         identity.isrc = wire.isrc
         identity.duration = wire.duration
         return SongMemory(identity: identity, recordID: wire.recordID, versionOffset: wire.versionOffset,
-                          videoLength: wire.videoLength, savedAt: .now)
+                          videoLength: wire.videoLength, savedAt: .now,
+                          rate: wire.rate.flatMap { (0.6...1.5).contains($0) ? $0 : nil })
     }
 
     private static func share(_ entry: SongMemory, for key: String) async {
@@ -121,7 +126,7 @@ final class SongMemoryStore {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let wire = Wire(title: entry.identity.title, artist: entry.identity.artist, isrc: entry.identity.isrc,
                         duration: entry.identity.duration, recordID: entry.recordID,
-                        versionOffset: entry.versionOffset, videoLength: entry.videoLength)
+                        versionOffset: entry.versionOffset, videoLength: entry.videoLength, rate: entry.rate)
         request.httpBody = try? JSONEncoder().encode(wire)
         guard let (_, response) = try? await URLSession.shared.data(for: request) else { return }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

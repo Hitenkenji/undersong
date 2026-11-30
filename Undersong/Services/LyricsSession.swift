@@ -209,6 +209,11 @@ final class LyricsSession {
         let name = TextNormalizer.normalize(LRCLIBClient.cleanTitle(song.title))
         guard name.count >= 3, TextNormalizer.normalize(title).contains(name) else { return }
         entry.videoLength = playerDuration.flatMap { $0.title == title ? $0.length : nil }
+        // This upload's speed, once the singing has shown it (a slowed upload): the next
+        // play starts at it instead of learning it again.
+        if let tracker = medley.activeTracker, tracker.songClock.readings.count >= 4, abs(tracker.rate - 1) > 0.03 {
+            entry.rate = (tracker.rate * 1000).rounded() / 1000
+        }
         memory.remember(entry, for: key, shared: settings.shareWhatWorks)
     }
 
@@ -252,6 +257,7 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups.insert(Self.songGroup(m.identity))
         if let length = m.videoLength { playerDuration = (length, title) }
+        rememberedRate = m.rate.map { ($0, title) }
         // A remix remembered with its own copy ("Haare Haare" by Nuh Beats): follow the video's clock.
         versionLyricsFor = nil
         if MediaTitleParser.versionLabel(title).map(MediaTitleParser.isRearranged) == true {
@@ -1398,6 +1404,16 @@ final class LyricsSession {
     }
 
     private var lastDriftFix: TimeInterval = 0
+    private var lastDriftSkipLog: TimeInterval = 0
+    /// Test builds: why the words didn't check the timing (at most every 10 s).
+    private func driftCheckSkipped(_ why: @autoclosure () -> String) {
+        #if DEBUG
+        let now = SessionClock.now
+        guard now - lastDriftSkipLog > 10 else { return }
+        lastDriftSkipLog = now
+        print("[Undersong] sync check skipped: \(why())")
+        #endif
+    }
     private var pendingJump: (songTime: TimeInterval, at: TimeInterval)?
 
     /// Once placed, the sung words keep the lyrics in time: where they put the song versus
@@ -1406,11 +1422,18 @@ final class LyricsSession {
     /// Recognition's own match, when fresh, is more exact and wins.
     private func correctDriftByWords(song: SongIdentity, tracker: LyricsTracker) {
         let now = SessionClock.now
-        guard now - lastDriftFix > 6, now - lastCurrentMatchAt > 15, playbackStop == nil else { return }
+        guard now - lastDriftFix > 6 else { return }
+        guard now - lastCurrentMatchAt > 15, playbackStop == nil else {
+            driftCheckSkipped("recognition matched \(Int(now - lastCurrentMatchAt)) s ago, stop \(playbackStop.map { "\($0)" } ?? "none")")
+            return
+        }
         let language = songLanguage ?? settings.listeningLanguages.first
         // Whisper's words only: they carry their own times (the phone's recogniser lags).
         let heard = cloudWords.filter { $0.time >= now - 20 }
-        guard heard.count >= 6 else { return }
+        guard heard.count >= 6 else {
+            driftCheckSkipped("\(heard.count) words heard online in 20 s (clips \(singing.isWanted ? "on" : "off"))")
+            return
+        }
         let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         let aligner = LyricAligner(lyrics: tracker.lyrics)
         // A chorus sung again matches each of its places: prefer the one near the line showing.
@@ -1418,7 +1441,10 @@ final class LyricsSession {
         guard let best = [aligner.align(heard, near: near), aligner.align(roman, near: near), aligner.align(inLyricsScript(heard), near: near)]
                 .compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
               best.matchedWords >= 6, best.confidence >= 0.65, let sungAt = best.lyricTime,
-              let clockSays = tracker.lyricTime(atClock: best.heardAt) else { return }
+              let clockSays = tracker.lyricTime(atClock: best.heardAt) else {
+            driftCheckSkipped("the words didn't line up with the lyrics")
+            return
+        }
         let drift = sungAt - clockSays
         guard abs(drift) > 0.6 else {
             // In time: still a reading, so the clock sees the version's speed over time.
@@ -2727,7 +2753,13 @@ final class LyricsSession {
         let settling = wordsOnly && (shown < 120 || lastScreenTitle.map(MediaTitleParser.changesSpeed) == true)
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords || settling
             || (phase == .listening && now - listeningSince > 4)
-        singing.isWanted = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
+        let wantClips = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
+        #if DEBUG
+        if wantClips != singing.isWanted {
+            print("[Undersong] clips \(wantClips ? "on" : "off"): settling \(settling), words only \(wordsOnly), shown \(Int(min(shown, 9999))) s, spot \(spotCheck), unplaced \(unplaced), follows words \(followsWords), hearing \(hearing)")
+        }
+        #endif
+        singing.isWanted = wantClips
         if unplaced, !settings.recogniseSingingOnline, let song, unplacedOfflineLogged != song.stableKey,
            let since = shownSince, now - since > 10 {
             unplacedOfflineLogged = song.stableKey
@@ -3470,6 +3502,8 @@ final class LyricsSession {
 
     /// Shazam's measure of a version's speed (from how far its pitch is shifted), per song.
     private var heardSpeed: (speed: Double, songKey: String)?
+    /// The speed remembered for the video on screen (see `SongMemory.rate`).
+    private var rememberedRate: (rate: Double, title: String)?
     private var loggedVideoRate: (rate: Double, song: String)?
 
     /// How fast this upload plays the song: a slowed one (0.85×) or a sped-up one (1.2×),
@@ -3493,6 +3527,7 @@ final class LyricsSession {
             // another upload's (remembered from the original's video), so it says nothing.
             if abs(rate - 1) <= 0.03, !slowed, !sped { return 1 }
         }
+        if let remembered = rememberedRate, remembered.title == title { return remembered.rate }
         if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
         return learnedRate(for: song)
     }

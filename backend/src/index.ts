@@ -1239,7 +1239,7 @@ async function feedback(request: Request, env: Env): Promise<Response> {
 
 /**
  * GET  /v1/memory?key=t:<video title> | s:<song key>
- *   -> { title, artist, isrc?, duration?, recordID?, versionOffset, videoLength? } or 404
+ *   -> { title, artist, isrc?, duration?, recordID?, versionOffset, videoLength?, rate? } or 404
  * POST /v1/memory?key=…  (same body): one listener confirming what worked.
  *
  * What a listener's phone confirmed for a video or song: which song it is, which LRCLIB
@@ -1255,6 +1255,8 @@ interface MemoryEntry {
   recordID?: number;
   versionOffset: number;
   videoLength?: number;
+  /** A video's speed against the lyrics' recording (a slowed upload ≈ 0.85). */
+  rate?: number;
 }
 interface MemoryCandidate extends MemoryEntry { votes: number; updated: number }
 
@@ -1271,10 +1273,12 @@ function validMemory(b: any): MemoryEntry | string {
   if (b.duration != null && !num(b.duration, 1, 7200)) return "Bad duration.";
   if (b.videoLength != null && !num(b.videoLength, 1, 36000)) return "Bad videoLength.";
   if (b.recordID != null && !(Number.isInteger(b.recordID) && b.recordID > 0)) return "Bad recordID.";
+  if (b.rate != null && !num(b.rate, 0.6, 1.5)) return "Bad rate.";
   return {
     title: b.title.trim(), artist: b.artist.trim(),
     isrc: b.isrc ?? undefined, duration: b.duration ?? undefined,
     recordID: b.recordID ?? undefined, versionOffset: b.versionOffset, videoLength: b.videoLength ?? undefined,
+    rate: b.rate ?? undefined,
   };
 }
 
@@ -1304,6 +1308,7 @@ async function memory(request: Request, url: URL, env: Env): Promise<Response> {
     match.votes += 1;
     match.updated = Date.now();
     match.videoLength = parsed.videoLength ?? match.videoLength;
+    match.rate = parsed.rate ?? match.rate;
   } else {
     stored.push({ ...parsed, votes: 1, updated: Date.now() });
   }
