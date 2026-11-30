@@ -38,6 +38,8 @@ public struct LyricAligner: Sendable {
         let line: Int
         let word: Int
         let time: TimeInterval?
+        /// The time is the lyrics' own (a line's start or a timed word), not a spread guess.
+        let exact: Bool
     }
 
     private let tokens: [Token]
@@ -54,17 +56,20 @@ public struct LyricAligner: Sendable {
             let words = line.words.isEmpty ? [LyricWord(text: line.text)] : line.words
             for (wi, word) in words.enumerated() {
                 let time: TimeInterval?
+                var exact = false
                 if let ws = word.start {
                     time = ws
+                    exact = true
                 } else if let ls = line.start {
+                    exact = wi == 0
                     // Spread unsynced words evenly across the line (cap 6 s per line).
                     let span = min(6, max(0.5, (nextStart ?? ls + 4) - ls))
                     time = ls + span * Double(wi) / Double(max(1, words.count))
                 } else {
                     time = nil
                 }
-                for t in TextNormalizer.tokens(word.text) {
-                    tokens.append(Token(text: t, line: li, word: wi, time: time))
+                for (ti, t) in TextNormalizer.tokens(word.text).enumerated() {
+                    tokens.append(Token(text: t, line: li, word: wi, time: time, exact: exact && ti == 0))
                 }
             }
         }
@@ -110,12 +115,16 @@ public struct LyricAligner: Sendable {
         // Walk back to count matched heard words and find the last matched pair.
         var i = bestI, j = bestJ, matched = 0
         var last: (Int, Int)?
+        // Matched words whose lyric time is exact (a line's first word), newest first:
+        // lyric time minus the time it was heard.
+        var anchors: [(heard: TimeInterval, offset: TimeInterval)] = []
         while i > 0, j > 0, score[idx(i, j)] > 0 {
             switch trace[idx(i, j)] {
             case 1:
                 if TextNormalizer.similarity(h[i - 1].0, tokens[j - 1].text) >= fuzzyThreshold {
                     matched += 1
                     if last == nil { last = (i - 1, j - 1) }
+                    if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t - h[i - 1].1)) }
                 }
                 i -= 1; j -= 1
             case 2: i -= 1
@@ -125,10 +134,16 @@ public struct LyricAligner: Sendable {
         }
         guard let (hi, tj) = last else { return nil }
         let token = tokens[tj]
+        // A line's later words have only a guessed time (spread across the whole line, which
+        // often ends well after the singing does), so when the run holds a line's first word
+        // the position comes from those: up to the three newest within 12 s of the last word.
+        var lyricTime = token.time
+        let near = anchors.filter { h[hi].1 - $0.heard <= 12 }.prefix(3).map(\.offset).sorted()
+        if !token.exact, !near.isEmpty { lyricTime = h[hi].1 + near[near.count / 2] }
         return AlignmentResult(lineIndex: token.line,
                                wordIndex: token.word,
                                confidence: Double(matched) / Double(rows),
-                               lyricTime: token.time,
+                               lyricTime: lyricTime,
                                heardAt: h[hi].1,
                                matchedWords: matched)
     }

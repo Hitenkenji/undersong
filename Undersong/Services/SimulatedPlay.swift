@@ -12,6 +12,8 @@ import Foundation
 ///   UNDERSONG_SIM_CHANNEL the channel's handle, e.g. @farooqgotaudio (optional)
 ///   UNDERSONG_SIM_START   seconds of the file to skip (optional)
 ///   UNDERSONG_SIM_ONLINE  0 to test with Recognise singing online off (it is on by default)
+///   UNDERSONG_SIM_BAR     0 for no progress bar: for made-up sound under a real title, whose
+///                         video (and length, which the app looks up) isn't this sound
 /// It prints "[Undersong] simulated play: done" a few seconds after the sound ends.
 enum SimulatedPlay {
     #if DEBUG
@@ -41,6 +43,7 @@ enum SimulatedPlay {
         let samples = audio.dropFirst(min(audio.count, skip))
         let length = Double(samples.count / 2) / rate
         let channel = environment["UNDERSONG_SIM_CHANNEL"]
+        let showsBar = environment["UNDERSONG_SIM_BAR"] != "0"
         print("[Undersong] simulated play: \"\(title)\", \(Int(length)) s of sound at \(Int(rate)) Hz")
 
         let d = SharedStore.defaults
@@ -70,7 +73,7 @@ enum SimulatedPlay {
                 // The bar several times a second, the screen's text about once a second.
                 let bar = min(1, elapsed / max(length, 1))
                 let step = 1.0 / 1179
-                if let data = try? JSONSerialization.data(withJSONObject: ["at": now, "bar": bar, "barStep": step, "barY": 0.262]) {
+                if showsBar, let data = try? JSONSerialization.data(withJSONObject: ["at": now, "bar": bar, "barStep": step, "barY": 0.262]) {
                     d.set(data, forKey: SharedStore.Key.screenBar)
                 }
                 if elapsed - lastScreen >= 1 {
@@ -80,8 +83,8 @@ enum SimulatedPlay {
                         ["t": "1.2M views  3y ago  ...more", "x": 0.04, "y": 0.45, "w": 0.6, "h": 0.016],
                     ]
                     if let channel { items.append(["t": channel, "x": 0.16, "y": 0.49, "w": 0.4, "h": 0.016]) }
-                    let body: [String: Any] = ["at": now, "items": items, "landscape": false, "langs": ["hi-IN", "en-US"],
-                                               "bar": bar, "barStep": step, "barY": 0.262]
+                    var body: [String: Any] = ["at": now, "items": items, "landscape": false, "langs": ["hi-IN", "en-US"]]
+                    if showsBar { body.merge(["bar": bar, "barStep": step, "barY": 0.262]) { $1 } }
                     if let data = try? JSONSerialization.data(withJSONObject: body) { d.set(data, forKey: SharedStore.Key.screenText) }
                 }
                 Thread.sleep(forTimeInterval: 0.1)

@@ -41,9 +41,21 @@ final class AlignmentTests: XCTestCase {
         let status = tracker.ingest(heard("tere bina kya wajood mera", from: 102, step: 0.5))
         guard case .jumped(let by) = status else { return XCTFail("expected jump, got \(status)") }
         XCTAssertGreaterThan(by, 10)
-        // Last heard word "mera" was at clock 104 ≈ song 39 s, still line 5.
+        // Last heard word "mera" was at clock 104 ≈ song 37 s (the line began at 35 with "tere" at 102), still line 5.
         let pos = tracker.position(atClock: 104.5)
         XCTAssertEqual(pos?.lineIndex, 5)
+    }
+
+    func testALinesFirstWordPlacesItNotTheSpreadGuess() {
+        // Each line is sung in its first 2 s and the rest of its 5 s is music. Heard from
+        // clock 100 = song 20 s: the last word ("ho", line 3, 2 s after its start at 25) is
+        // at song 27 s, not near the end of the line as spreading its words would guess.
+        let aligner = LyricAligner(lyrics: original)
+        let words = heard("chain bhi mera dard bhi", from: 100, step: 0.4) + heard("meri aashiqui ab tum hi ho", from: 105, step: 0.4)
+        let r = aligner.align(words)
+        XCTAssertEqual(r?.lineIndex, 3)
+        XCTAssertEqual(r?.heardAt ?? 0, 107, accuracy: 0.001)
+        XCTAssertEqual(r?.lyricTime ?? 0, 27, accuracy: 0.05)
     }
 
     func testStaysLockedWhenInTime() {
