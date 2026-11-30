@@ -3064,6 +3064,7 @@ final class LyricsSession {
     #if DEBUG
     private var simShownLine = -2
     private var simShownMode = ""
+    private var simClockState = ""
     #endif
 
     // MARK: A remix's own timing, to share with LRCLIB
@@ -3426,7 +3427,12 @@ final class LyricsSession {
         if let video = playerDuration, video.title == title, video.length > 30,
            let length = lyrics?.duration ?? song.duration, length > 30 {
             let rate = length / video.length
-            if (0.6...1.5).contains(rate), abs(rate - 1) > 0.03 { return rate }
+            // Only the way the title says: a "slowed" upload is slower. A ratio the other
+            // way means the length is another upload's or the lyrics another cut's.
+            let slowed = title.range(of: #"\b(slow|daycore)"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let sped = title.range(of: #"\b(sped|speed|nightcore)"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let plausible = slowed && !sped ? (0.6...0.97).contains(rate) : sped && !slowed ? (1.03...1.5).contains(rate) : (0.6...1.5).contains(rate)
+            if plausible, abs(rate - 1) > 0.03 { return rate }
             if abs(rate - 1) <= 0.03 { return 1 }
         }
         if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
@@ -3822,6 +3828,16 @@ final class LyricsSession {
                 let at = SimulatedPlay.isOn ? SimulatedPlay.elapsed
                     : embeddedPausedAt == nil ? (lastPlayerTimeReading.map { $0.0 + (now - $0.1) } ?? -1) : (lastPlayerTimeReading?.0 ?? -1)
                 print("[Undersong] sim line: \(shown) at \(String(format: "%.2f", at)) s (\(mode))")
+            }
+            // The song clock's state whenever it changes: readings dropping to one is a jump.
+            if let clock = medley.activeTracker?.songClock {
+                let span = (clock.readings.map(\.clock).max() ?? 0) - (clock.readings.map(\.clock).min() ?? 0)
+                let state = "\(clock.readings.count) readings over \(Int(span)) s, rate \(String(format: "%.3f", clock.rate)) (base \(String(format: "%.3f", clock.baseRate)))"
+                    + ", sources \(Set(clock.readings.map(\.source.rawValue)).sorted().joined(separator: "+"))"
+                if state != simClockState {
+                    simClockState = state
+                    print("[Undersong] clock: \(state)")
+                }
             }
         }
         #endif
