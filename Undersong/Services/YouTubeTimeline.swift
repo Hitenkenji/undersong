@@ -45,12 +45,16 @@ enum YouTubeTimeline {
         /// The uploader added captions (from YouTube's `contentDetails.caption`). Missing
         /// for lookups cached before this was asked.
         var captions: Bool?
+        /// The server's cached copy left lyrics out of the description: ask again with
+        /// `fresh` to read them.
+        var lyricsOmitted: Bool?
     }
 
-    static func viaBackend(id: String?, query: String) async -> Video? {
+    static func viaBackend(id: String?, query: String, fresh: Bool = false) async -> Video? {
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/video"), resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = [id.map { URLQueryItem(name: "id", value: $0) } ?? URLQueryItem(name: "q", value: query)]
+        if fresh { components.queryItems?.append(URLQueryItem(name: "fresh", value: "1")) }
         guard let url = components.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 15)
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }

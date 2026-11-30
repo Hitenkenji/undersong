@@ -65,6 +65,10 @@ public struct LyricsFinder: Sendable {
     public struct Found: Sendable {
         public var lyrics: Lyrics
         public var sourceName: String
+        public init(lyrics: Lyrics, sourceName: String) {
+            self.lyrics = lyrics
+            self.sourceName = sourceName
+        }
     }
 
     public var lrclib = LRCLIBClient()

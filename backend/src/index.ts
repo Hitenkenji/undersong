@@ -620,7 +620,10 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       candidates = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
       if (candidates.length === 0) return json({ error: "No video found" }, 404);
     }
-    const cached = env.TRANSLATIONS && candidates.length === 1 ? await env.TRANSLATIONS.get("yv4:" + candidates[0]) : null;
+    // fresh=1: the phone wants the description as YouTube has it (to read lyrics an
+    // uploader pasted there), which the cached copy leaves out.
+    const fresh = url.searchParams.get("fresh") === "1";
+    const cached = env.TRANSLATIONS && candidates.length === 1 && !fresh ? await env.TRANSLATIONS.get("yv5:" + candidates[0]) : null;
     if (cached) return json(JSON.parse(cached));
 
     const details = await api("videos", { part: "snippet,contentDetails", id: candidates.join(",") });
@@ -654,7 +657,11 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
       }
     }
     if (env.TRANSLATIONS) {
-      await env.TRANSLATIONS.put("yv4:" + best.id, JSON.stringify(best), { expirationTtl: VIDEO_CACHE_TTL });
+      // Undersong never keeps lyric text: the cached copy has any lyrics in the
+      // description taken out (song lists and credits stay), and says so.
+      const kept = withoutLyrics(best.description);
+      const stored = { ...best, description: kept.text, lyricsOmitted: kept.removed || undefined };
+      await env.TRANSLATIONS.put("yv5:" + best.id, JSON.stringify(stored), { expirationTtl: VIDEO_CACHE_TTL });
       if (q) await env.TRANSLATIONS.put(searchKey, best.id, { expirationTtl: VIDEO_CACHE_TTL });
     }
     return json(best);
@@ -662,6 +669,44 @@ async function videoInfo(url: URL, env: Env): Promise<Response> {
     const status = e instanceof HttpError ? e.status : 502;
     return json({ error: e instanceof Error ? e.message : "YouTube lookup failed" }, status);
   }
+}
+
+/**
+ * A description without its lyrics: runs of eight or more short lines with no links,
+ * hashtags, credits ("Singer: …") or timestamps are taken out. The same idea as the
+ * app's DescriptionLyrics, kept loose: removing a little too much only costs a lookup.
+ */
+export function withoutLyrics(description: string): { text: string; removed: boolean } {
+  const lines = description.replace(/\r/g, "").split("\n");
+  const lyricLike = (raw: string) => {
+    const line = raw.trim();
+    if (line.length < 3 || line.length > 90) return false;
+    if (/https?:\/\/|www\.|#|@|©|℗/i.test(line)) return false;
+    if (/\b\d{1,2}:\d{2}\b/.test(line)) return false;
+    if (/^[\p{L} .\/&']{2,28}\s*[:：\-–—|]\s*\S/u.test(line)) return false;
+    const letters = (line.match(/\p{L}/gu) || []).length;
+    return letters >= 3 && letters / line.length > 0.6;
+  };
+  const drop = new Set<number>();
+  let start = -1, sung = 0, blanks = 0;
+  const close = (end: number) => {
+    if (start >= 0 && sung >= 8) for (let i = start; i < end; i++) drop.add(i);
+    start = -1; sung = 0; blanks = 0;
+  };
+  lines.forEach((line, i) => {
+    if (!line.trim()) {
+      blanks++;
+      if (blanks >= 3) close(i);
+      return;
+    }
+    if (lyricLike(line)) {
+      if (start < 0) start = i;
+      sung++; blanks = 0;
+    } else close(i);
+  });
+  close(lines.length);
+  if (drop.size === 0) return { text: description, removed: false };
+  return { text: lines.filter((_, i) => !drop.has(i)).join("\n"), removed: true };
 }
 
 function isoSeconds(iso: string): number {

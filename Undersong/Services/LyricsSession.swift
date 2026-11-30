@@ -1709,6 +1709,15 @@ final class LyricsSession {
                 if !fresh.isEmpty { hit = await lyricsFinder.find(candidates: Array(fresh.prefix(8))) }
             }
         }
+        // No lyrics site has it: lyrical uploads often have the whole song in the description.
+        if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true,
+           let fromDescription = await descriptionLyrics(for: raw) {
+            let identity = parsed.candidates.first ?? SongIdentity(title: raw, artist: "")
+            var lyrics = fromDescription
+            lyrics.language = songLanguage
+            hit = (identity, LyricsFinder.Found(lyrics: lyrics, sourceName: "the video's description"))
+            print("[Undersong] lyrics from the video's description: \(lyrics.lines.filter { !$0.text.isEmpty }.count) lines for \(identity.title)")
+        }
         guard let (identity, found) = hit,
               found.lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else {
             print("[Undersong] no usable lyrics for the title \"\(raw)\"")
@@ -2795,6 +2804,15 @@ final class LyricsSession {
         videoLookups[query] = task
         if videoLookups.count > 50, let other = videoLookups.keys.first(where: { $0 != query }) { videoLookups[other] = nil }
         return await task.value
+    }
+
+    /// Lyrics the uploader pasted into the description of the video on screen. The
+    /// server's cached copy leaves them out, so ask YouTube afresh when it says it did.
+    private func descriptionLyrics(for screenTitle: String) async -> Lyrics? {
+        guard let video = await lookUpVideo(screenTitle), Self.isSameVideo(video.title, shownAs: screenTitle) else { return nil }
+        if let lyrics = DescriptionLyrics.extract(video.description) { return lyrics }
+        guard video.lyricsOmitted == true, let full = await YouTubeTimeline.viaBackend(id: video.id, query: "", fresh: true) else { return nil }
+        return DescriptionLyrics.extract(full.description)
     }
 
     /// The screen title is often cut short: the video found must start the same way.
