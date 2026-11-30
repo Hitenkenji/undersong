@@ -38,6 +38,8 @@ struct SongToRate: Identifiable, Equatable {
     var source: String?
     var recordID: Int?
     var mashup: Bool
+    /// A remix's timing, worked out while it played, that the listener can share.
+    var timing: LRCLIBPublisher.Submission? = nil
 }
 
 /// "How were the lyrics?" after a song: a thumbs up, or a thumbs down with what went wrong.
@@ -48,6 +50,10 @@ struct SongFeedbackCard: View {
     @State private var picked: Set<FeedbackIssue> = []
     @State private var other = ""
     @State private var sent = false
+    /// After a thumbs up on a remix with its own timing: offer to share it.
+    @State private var offeringShare = false
+    @State private var sharing: ShareState?
+    private enum ShareState { case working, done, failed }
     @FocusState private var typing: Bool
 
     private var issues: [FeedbackIssue] {
@@ -56,7 +62,9 @@ struct SongFeedbackCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if sent {
+            if offeringShare {
+                shareTiming
+            } else if sent {
                 Label("Thanks, that helps fix it.", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.accent)
@@ -76,7 +84,10 @@ struct SongFeedbackCard: View {
                 }
                 if !down {
                     HStack(spacing: 12) {
-                        thumb("hand.thumbsup.fill", "Good") { session.rateSong(song, good: true, issues: [], note: nil); finish() }
+                        thumb("hand.thumbsup.fill", "Good") {
+                            session.rateSong(song, good: true, issues: [], note: nil)
+                            if song.timing != nil { withAnimation { offeringShare = true } } else { finish() }
+                        }
                         thumb("hand.thumbsdown.fill", "Had a problem") { withAnimation { down = true } }
                     }
                 } else {
@@ -106,6 +117,47 @@ struct SongFeedbackCard: View {
         }
         .padding(16)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    /// No lyrics site has this remix in time: Undersong worked its timing out by ear, and
+    /// the listener can give it to LRCLIB so everyone after gets it straight away.
+    @ViewBuilder private var shareTiming: some View {
+        switch sharing {
+        case .done:
+            Label("Shared. Everyone who plays this remix now gets it in time.", systemImage: "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+        case .failed:
+            Label("Couldn't share it this time.", systemImage: "exclamationmark.circle")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.softInk)
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Share this remix's timing?").font(.headline).foregroundStyle(Theme.cream)
+                Text("No lyrics site has this remix in time. Undersong worked it out as it played. Sharing sends the song's name, the video's length and the timed lines to LRCLIB, the free lyrics library, so everyone gets this remix in time.")
+                    .font(.caption).foregroundStyle(Theme.softInk)
+            }
+            HStack {
+                Button("Not now") { offeringShare = false; finish() }
+                    .foregroundStyle(Theme.softInk)
+                Spacer()
+                Button {
+                    sharing = .working
+                    Task {
+                        let ok = await session.shareTiming(song)
+                        withAnimation { sharing = ok ? .done : .failed }
+                        try? await Task.sleep(for: .seconds(2.5))
+                        session.dismissRating(song)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if sharing == .working { ProgressView().tint(Theme.midnight) }
+                        Text(sharing == .working ? "Sharing…" : "Share").font(.subheadline.weight(.bold))
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.midnight)
+                }
+                .disabled(sharing == .working)
+            }
+        }
     }
 
     private func thumb(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {

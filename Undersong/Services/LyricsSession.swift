@@ -1097,7 +1097,8 @@ final class LyricsSession {
         let key = mashupMode ? "mashup:" + (mashupName ?? lastScreenTitle ?? song.stableKey) : song.stableKey
         guard offeredRatings.insert(key).inserted else { return }
         songToRate = SongToRate(identity: song, videoTitle: mashupMode ? (mashupName ?? lastScreenTitle) : lastScreenTitle,
-                                source: lyricsCredit, recordID: lyrics?.recordID, mashup: mashupMode)
+                                source: lyricsCredit, recordID: lyrics?.recordID, mashup: mashupMode, timing: timingToShare())
+        if songToRate?.timing != nil { print("[Undersong] share timing: this remix's timing can be shared") }
         print("[Undersong] feedback: asking about \(song.title)")
     }
 
@@ -2039,7 +2040,7 @@ final class LyricsSession {
             let changed = previous != nil && previous != title
             lastScreenTitle = title
             if titleSeen?.title != title { titleSeen = (title, SessionClock.now) }
-            if changed { songBoundaryAt = SessionClock.now; stickers = []; captionSpans = [:]; print("[Undersong] new video on screen") }
+            if changed { songBoundaryAt = SessionClock.now; stickers = []; captionSpans = [:]; timingKey = nil; print("[Undersong] new video on screen") }
             // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
             if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
             if !Self.looksLikeSongTitle(title) {
@@ -2063,6 +2064,8 @@ final class LyricsSession {
             lookUpVideoLength(title)
         }
         if let t = reading.playerTime {
+            // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
+            if isRecordingTiming { timing.noteVideoClock(t + 0.5, at: clock - 0.15) }
             // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
             if followsMashupVideo { followMashupVideo(t...(t + 1), seenAt: clock, exact: true) }
         }
@@ -2847,6 +2850,66 @@ final class LyricsSession {
     private var playerOffsetSong: String?
     private var lastPlayerSeed: TimeInterval = 0
     private var loggedRemixClock = false
+
+    // MARK: A remix's own timing, to share with LRCLIB
+
+    /// When each line was sung in the remix playing now (see `VersionTimingRecorder`).
+    private var timing = VersionTimingRecorder()
+    /// The video whose timing is being written down, and its song (a title read a little
+    /// differently now and then is still the same video; a new video starts again).
+    private var timingVideo: String?
+    private var timingKey: String?
+    private var timingLine: Int?
+
+    /// A remix no lyrics site has timed, followed by its words: worth writing down.
+    private var isRecordingTiming: Bool {
+        guard let title = lastScreenTitle, let key = song?.stableKey, isRemixVideo, isTitleSongShown, !mashupMode else { return false }
+        if timingKey != key {
+            timingKey = key
+            timingVideo = title
+            timing = VersionTimingRecorder()
+            timingLine = nil
+            print("[Undersong] share timing: writing down when each line is sung in \(title.prefix(40))")
+        }
+        return true
+    }
+
+    private func recordTiming(at now: TimeInterval) {
+        guard isRecordingTiming, playbackStop == nil, let tracker = medley.activeTracker, tracker.status == .locked,
+              let p = tracker.position(atClock: now + syncNudge), let lyricNow = tracker.lyricTime(atClock: now + syncNudge) else { return }
+        let index = p.isBreak ? nil : p.lineIndex
+        guard index != timingLine else { return }
+        timingLine = index
+        guard let index, let line = tracker.lyrics.lines[safe: index] else {
+            timing.noteGap(at: now)
+            return
+        }
+        // When the line began, not when this tick noticed it.
+        let began = line.start.map { now - max(0, lyricNow - $0) / max(tracker.rate, 0.5) } ?? now
+        timing.noteLine(line.text, at: began)
+    }
+
+    /// What Share would send for the video that just played, when it's good enough to share.
+    private func timingToShare() -> LRCLIBPublisher.Submission? {
+        guard let title = timingVideo, timingKey == song?.stableKey, let song, let total = playerDuration,
+              total.title == title || total.title == lastScreenTitle,
+              let lrc = timing.lrc(videoLength: total.length) else { return nil }
+        let label = versionLabel ?? "Remix"
+        return .init(trackName: "\(LRCLIBClient.cleanTitle(song.title)) (\(label))", artistName: song.artist,
+                     albumName: label, duration: total.length, syncedLyrics: lrc)
+    }
+
+    /// Sends the timing to LRCLIB: only when the listener taps Share.
+    func shareTiming(_ rated: SongToRate) async -> Bool {
+        guard let submission = rated.timing else { return false }
+        do {
+            try await LRCLIBPublisher.publish(submission)
+            return true
+        } catch {
+            print("[Undersong] share timing: not shared (\(error))")
+            return false
+        }
+    }
     /// When the video's own (non-English) captions were last seen, over the last 25 s.
     private var captionTimes: [TimeInterval] = []
     /// The video whose captions were picked over the lyrics found: don't swap back to those.
@@ -3004,6 +3067,8 @@ final class LyricsSession {
             }
             return
         }
+        // The bar's played part is whole pixels: on average half a pixel short.
+        if isRecordingTiming { timing.noteVideoClock(t + slack / 2, at: clock - 0.15) }
         if mashupMode, timelines[Self.timelineKey(title)] != nil {
             followMashupVideo(max(0, t - slack)...(t + slack + 1), seenAt: clock, exact: false)
             return
@@ -3520,6 +3585,7 @@ final class LyricsSession {
                 // back to the lyrics as soon as it matches them again.
                 print("[Undersong] remix: these words aren't in \(song?.title ?? "the original")'s lyrics: showing what's sung")
                 remixReturnKey = song?.stableKey
+                if isRecordingTiming { timing.noteGap(at: now) }
                 beginTranscribing()
                 return
             case .switched(_, let to):
@@ -3569,6 +3635,7 @@ final class LyricsSession {
             }
         }
 
+        if phase == .following { recordTiming(at: now) }
         if phase == .following {
             let lead = settings.slowMode ? 1.5 : 0
             // Published line times usually mark the very start of the first syllable (or a
@@ -3700,6 +3767,7 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups = []
         unbackedGroups = []
+        timingKey = nil
         stickers = []
         captionSpans = [:]
         loggedOwnCaptions = []
