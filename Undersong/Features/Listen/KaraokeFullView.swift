@@ -47,6 +47,13 @@ struct KaraokeFullView: View {
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
                         }
+                        // The song, its artist and the video's channel, credited.
+                        if let song = session.song {
+                            Text("\(song.title) · \(song.artist)").font(.caption).foregroundStyle(Theme.softInk.opacity(0.7))
+                        }
+                        if let video = session.videoCredit {
+                            Text(video).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7))
+                        }
                         Color.clear.frame(height: 300)
                     }
                     .padding(.horizontal, 24)

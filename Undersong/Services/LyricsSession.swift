@@ -102,6 +102,15 @@ final class LyricsSession {
         }
     }
 
+    /// Credit for the video the song is playing in: its channel (a remix's producer, the
+    /// label), when screen reading saw it under this video's title.
+    var videoCredit: String? {
+        guard let channel = screenChannel, let title = lastScreenTitle, channel.title == nil || channel.title == title else { return nil }
+        let name = channel.name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        return "Video by \(name) on YouTube"
+    }
+
     /// A few characters for the floating window, e.g. "Synced · Apple".
     var sourceChip: String? {
         guard let lyricsSource else { return nil }
@@ -2103,7 +2112,7 @@ final class LyricsSession {
         // Undersong itself on screen (its own app, not a video): nothing to read.
         guard UIApplication.shared.applicationState != .active || SimulatedPlay.isOn else { return }
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
-            + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine, lyricsCredit].compactMap { $0 } + Self.ownPhrases
+            + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine, lyricsCredit, videoCredit].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
         if reading.isAd {
             // Twice in a row (a label flashing past isn't an ad), and not while song

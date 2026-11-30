@@ -171,6 +171,9 @@ struct LyricsCardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.shownTitle ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
                 Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
+                if let video = session.videoCredit {
+                    Text(video).font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8)).lineLimit(1)
+                }
             }
             Spacer()
             if session.song != nil { wrongSongMenu }
