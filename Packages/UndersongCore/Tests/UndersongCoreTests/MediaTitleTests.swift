@@ -73,4 +73,29 @@ final class MediaTitleTests: XCTestCase {
     func testSeparatorMisreadAfterAQuote() {
         XCTAssertEqual(MediaTitleParser.parse("Haare Haare\" I Juh Beats Remix").candidates.first?.title, "Haare Haare")
     }
+
+    func testTitleInHindiLettersFirstGoesByTheEnglishName() {
+        let parsed = MediaTitleParser.parse("बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर | Baazigar O Baazigar - 4K | Shahrukh Khan, Kajol | Kumar Sanu")
+        XCTAssertEqual(parsed.candidates.first?.title, "Baazigar O Baazigar")
+        XCTAssertFalse(parsed.isMashup)
+    }
+
+    func testDashStuckToATag() {
+        let parsed = MediaTitleParser.parse("Dil Ne Yeh Kaha Hain Dil Se -HD | Dhadkan | Sonu Nigam")
+        XCTAssertEqual(parsed.candidates.first?.title, "Dil Ne Yeh Kaha Hain Dil Se")
+        XCTAssertFalse(parsed.candidates.contains { $0.title.contains("HD") })
+    }
+
+    func testTwoSongsBlendedWithAnX() {
+        let parsed = MediaTitleParser.parse("Hae Mera Dil X Dil Kehta Hai || Banger || Hip Hop || Trap || Remix DNa")
+        XCTAssertEqual(parsed.mashupSongs, ["Hae Mera Dil", "Dil Kehta Hai"])
+        // Two singers aren't two songs.
+        XCTAssertFalse(MediaTitleParser.parse("Badshah x Aastha Gill - Kar Gayi Chull").isMashup)
+    }
+
+    func testBracketedSecondNameIsOptional() {
+        let parsed = MediaTitleParser.parse("Haare Haare (Hum To Dil Se Haare) HD - Josh 2000 - Aishwarya Rai - Free")
+        XCTAssertEqual(parsed.candidates.first?.title, "Haare Haare")
+        XCTAssertTrue(parsed.candidates.contains { $0.title.hasPrefix("Haare Haare (Hum To Dil Se Haare") })
+    }
 }

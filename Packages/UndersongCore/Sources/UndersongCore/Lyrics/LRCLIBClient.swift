@@ -55,19 +55,37 @@ public struct LRCLIBClient: Sendable {
         for variant in Self.spellingVariants(title).prefix(6) where variant != title {
             attempts.append([.init(name: "track_name", value: variant)])
         }
-        // All at once, so the lyrics show in one round trip, not one per attempt: the exact
-        // signature lookup wins, then the searches in the order above.
-        var jobs: [@Sendable () async -> Lyrics?] = []
-        if let duration = song.duration {
-            jobs.append { (try? await self.get(song, duration: duration)).flatMap { try? Self.lyrics(from: $0) } }
+        // The same query twice (a title with nothing to clean) is one search.
+        var seenQueries = Set<[URLQueryItem]>()
+        attempts = attempts.filter { query in
+            query.allSatisfy { ($0.value ?? "").trimmingCharacters(in: .whitespaces).isEmpty == false } && seenQueries.insert(query).inserted
         }
-        for query in attempts {
-            jobs.append {
-                guard let results = try? await self.search(query), let best = Self.bestMatch(results, for: song) else { return nil }
-                return try? Self.lyrics(from: best)
+        // All at once, so the lyrics show in one round trip, not one per attempt. The exact
+        // signature lookup wins outright; otherwise every search's results are pooled and the
+        // best copy among them all is chosen (the first search to answer may only have a
+        // cover or a snippet), waiting at most a moment for slower searches.
+        if let duration = song.duration, artist.isEmpty == false,
+           let record = try? await get(song, duration: duration), let lyrics = try? Self.lyrics(from: record) {
+            return lyrics
+        }
+        let pooled = await withTaskGroup(of: [Record]?.self) { group -> [Record] in
+            for query in attempts { group.addTask { (try? await self.search(query)) ?? [] } }
+            group.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000); return nil }   // the deadline
+            var records: [Record] = [], seen = Set<Int>(), answered = 0
+            var firstAt: Date?
+            for await result in group {
+                guard let result else { break }   // the deadline passed
+                answered += 1
+                for r in result where seen.insert(r.id).inserted { records.append(r) }
+                if firstAt == nil, !result.isEmpty { firstAt = Date() }
+                if answered == attempts.count { break }
+                // Once something's found, a slow search gets under a second more.
+                if let firstAt, Date().timeIntervalSince(firstAt) > 0.8 { break }
             }
+            group.cancelAll()
+            return records
         }
-        if let found = await Concurrent.firstInOrder(jobs) { return found }
+        if let best = Self.bestMatch(pooled, for: song), let lyrics = try? Self.lyrics(from: best) { return lyrics }
         // LRCLIB's search needs every word to match, so one odd spelling ("Dilka" for
         // "Dil Ka", a recognition typo like "Haj") finds nothing. Search on part of the
         // title instead, and accept only a record whose whole title is spelt nearly the same.
@@ -122,7 +140,7 @@ public struct LRCLIBClient: Sendable {
     /// Other common spellings of a romanised Hindi/Urdu title, at most a few.
     public static func spellingVariants(_ title: String) -> [String] {
         let swaps: [(String, String)] = [("aa", "a"), ("ee", "i"), ("oo", "u"), ("Naa", "Na"), ("Na ", "Naa "),
-                                         ("Hai", "He"), ("Main", "Mein"), ("Mein", "Main"), ("w", "v"), ("v", "w")]
+                                         ("Hai", "He"), ("Hae", "Hai"), ("Hain", "Hai"), ("Main", "Mein"), ("Mein", "Main"), ("w", "v"), ("v", "w")]
         var out: [String] = []
         for (a, b) in swaps where title.contains(a) {
             let v = title.replacingOccurrences(of: a, with: b)
@@ -282,10 +300,17 @@ public struct LRCLIBClient: Sendable {
             if let a = r.artistName, TextNormalizer.similarity(TextNormalizer.normalize(a), artist) > 0.7 { s += 2 }
             if let d = song.duration, let rd = r.duration {
                 let diff = abs(d - rd)
-                if diff > 10 { s -= 3 } else { s += 1 - diff / 10 }
+                // The further off, the worse: a 400 s film cut for a 267 s video loses to a
+                // copy of about the video's length, even an unsynced one.
+                if diff > 10 { s -= 3 + min((diff - 10) / 60, 1.5) } else { s += 1 - diff / 10 }
             }
             if r.instrumental == true { s -= 5 }
             if isTranslatedCopy(r) { return -10 }
+            // Two or three lines aren't a song's lyrics.
+            if let text = r.syncedLyrics ?? r.plainLyrics,
+               text.split(whereSeparator: \.isNewline)
+                .filter({ !$0.replacingOccurrences(of: #"\[[0-9:.]+\]"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).isEmpty })
+                .count < 5 { return -10 }
             // With no length to go by, a snippet (a 90 s cover of the hook) loses to the whole song.
             if song.duration == nil, let d = r.duration, d < 120 { s -= 1.5 }
             // Prefer lyrics in the song's own script (Devanagari, Urdu, Arabic…) over a

@@ -148,7 +148,14 @@ public struct ScreenTextInterpreter: Sendable {
             let key = TextNormalizer.normalize(text)
             return ownKeys.contains(key) || ownKeys.contains { !$0.isEmpty && ($0.contains(key) && key.count >= 8 || key.contains($0) && $0.count >= 8) }
         }
-        let usable = items.filter { !isOwn($0.text) }
+        // A title whose Hindi or Urdu part the reader couldn't read ("aR fea, fecur | Baazigar
+        // O Baazigar - 4K | Shahrukh Khan"): keep the parts it did read.
+        let usable = items.filter { !isOwn($0.text) }.map { item -> Item in
+            guard let kept = Self.readablePartsOfTitle(item.text) else { return item }
+            var item = item
+            item.text = kept
+            return item
+        }
 
         // During an ad nothing on screen is about the song: forget the title guess too.
         // Only labels on the video itself count: "Sponsored" cards and promoted videos
@@ -164,6 +171,8 @@ public struct ScreenTextInterpreter: Sendable {
         var title: String?
         let titleLike: (Item) -> Bool = { item in
             item.text.split(separator: " ").count >= 2 && item.text.count <= 150
+                // "S >": a scrap of a line, not a title.
+                && item.text.filter(\.isLetter).count >= 3
                 && Self.notTitleWords.firstMatch(in: item.text, range: NSRange(item.text.startIndex..., in: item.text)) == nil
                 && !Self.looksGarbledTitle(item.text)
         }
@@ -232,6 +241,19 @@ public struct ScreenTextInterpreter: Sendable {
     /// show or translate these.
     /// A title misread by the iPhone's text reader. Lighter than `looksGarbled`: titles have
     /// numbers ("4K", "Pt. 2"), names in mixed case, and are often cut short mid-bracket.
+    /// The readable parts of a title split by "|", when another part is misread or in
+    /// letters the reader doesn't know; nil when nothing needs dropping.
+    public static func readablePartsOfTitle(_ text: String) -> String? {
+        let parts = text.components(separatedBy: CharacterSet(charactersIn: "|｜")).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count >= 2 else { return nil }
+        let kept = parts.filter { part in
+            part.filter(\.isLetter).count >= 3 && !looksGarbledTitle(part)
+                && (Script.detect(in: part) != .latin || !looksGarbled(part.replacingOccurrences(of: #"\b(4K|8K|HD|1080p|720p|2160p|\d+)\b"#, with: "", options: [.regularExpression, .caseInsensitive])))
+        }
+        guard kept.count < parts.filter({ !$0.isEmpty }).count, let first = kept.first, first.split(separator: " ").count >= 2 else { return nil }
+        return kept.joined(separator: " | ")
+    }
+
     public static func looksGarbledTitle(_ text: String) -> Bool {
         var t = text
         if let open = t.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { t.removeSubrange(open) }
@@ -312,7 +334,7 @@ public struct ScreenTextInterpreter: Sendable {
     /// The commonest words of Hindi, Urdu and Punjabi songs as they're spelled in English
     /// letters, for telling real romanised captions from misread ones.
     static let romanisedWords: Set<String> = [
-        "main", "mein", "mai", "hai", "hain", "ho", "hoon", "hu", "tu", "tum", "tera", "teri", "tere", "mera", "meri", "mere",
+        "main", "mein", "mai", "hai", "hain", "hae", "kehta", "kehte", "kehti", "ho", "hoon", "hu", "tu", "tum", "tera", "teri", "tere", "mera", "meri", "mere",
         "dil", "pyaar", "pyar", "ishq", "jaan", "yaar", "na", "nahi", "nahin", "kya", "ki", "ka", "ke", "ko", "se", "ye", "yeh",
         "wo", "woh", "aur", "bhi", "hum", "ham", "mujhe", "tujhe", "mujhko", "tujhko", "kar", "karo", "kare", "karu", "hua",
         "re", "aa", "ja", "jaa", "de", "do", "le", "lo", "haan", "sab", "koi", "kahin", "kabhi", "phir", "fir", "ab", "jab",

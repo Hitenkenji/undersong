@@ -2,9 +2,12 @@ import XCTest
 @testable import UndersongCore
 
 final class LRCLIBTests: XCTestCase {
+    static let verse = (1...8).map { "line \($0)" }.joined(separator: "\n")
+    static let syncedVerse = (1...8).map { "[00:\(String(format: "%02d", $0 * 4)).00]line \($0)" }.joined(separator: "\n")
+
     func record(_ id: Int, artist: String, duration: Double, synced: Bool) -> LRCLIBClient.Record {
         .init(id: id, trackName: "Song", artistName: artist, albumName: nil, duration: duration, instrumental: false,
-              plainLyrics: "a", syncedLyrics: synced ? "[00:01.00]a" : nil)
+              plainLyrics: Self.verse, syncedLyrics: synced ? Self.syncedVerse : nil)
     }
 
     func testPicksClosestDurationSyncedVersion() {
@@ -50,7 +53,7 @@ final class LyricsVariantTests: XCTestCase {
     func testRejectsUnrelatedTitles() {
         func rec(_ title: String) -> LRCLIBClient.Record {
             LRCLIBClient.Record(id: 1, trackName: title, artistName: "Someone", albumName: nil, duration: nil,
-                                instrumental: false, plainLyrics: "la", syncedLyrics: "[00:01.00]la")
+                                instrumental: false, plainLyrics: LRCLIBTests.verse, syncedLyrics: LRCLIBTests.syncedVerse)
         }
         let song = SongIdentity(title: "Main Hoon Na", artist: "")
         XCTAssertNil(LRCLIBClient.bestMatch([rec("Hustlin'"), rec("Chak Dum Dum")], for: song))
@@ -61,7 +64,7 @@ final class LyricsVariantTests: XCTestCase {
     func testOddSpellingsFindTheSongOnPartOfTheTitle() {
         func rec(_ title: String) -> LRCLIBClient.Record {
             LRCLIBClient.Record(id: 1, trackName: title, artistName: "Someone", albumName: nil, duration: nil,
-                                instrumental: false, plainLyrics: "la", syncedLyrics: "[00:01.00]la")
+                                instrumental: false, plainLyrics: LRCLIBTests.verse, syncedLyrics: LRCLIBTests.syncedVerse)
         }
         XCTAssertEqual(LRCLIBClient.cleanTitle("Tumse Milke Dilka Jo Haal [Full Song]"), "Tumse Milke Dilka Jo Haal")
         XCTAssertEqual(LRCLIBClient.partialQueries(title: "Tumse Milke Dilka Jo Haal", artist: ""),
@@ -120,5 +123,27 @@ final class LyricsVariantTests: XCTestCase {
         let none: [@Sendable () async -> String?] = [{ nil }, { nil }]
         let empty = await Concurrent.firstInOrder(none)
         XCTAssertNil(empty)
+    }
+}
+
+final class LRCLIBCopyChoiceTests: XCTestCase {
+    func rec(_ id: Int, _ duration: Double, lines: Int = 8) -> LRCLIBClient.Record {
+        let synced = (0..<lines).map { "[00:\(String(format: "%02d", $0 * 4)).00]baadshah o baadshah \($0)" }.joined(separator: "\n")
+        return .init(id: id, trackName: "Baadshah O Baadshah", artistName: "Abhijeet", albumName: nil, duration: duration,
+                     instrumental: false, plainLyrics: nil, syncedLyrics: synced)
+    }
+
+    func testCopyNearTheVideosLengthBeatsAFilmCut() {
+        let song = SongIdentity(title: "Baadshah O Baadshah", artist: "", duration: 267)
+        var unsynced = rec(2, 266)
+        unsynced.syncedLyrics = nil
+        unsynced.plainLyrics = (0..<8).map { "baadshah o baadshah \($0)" }.joined(separator: "\n")
+        XCTAssertEqual(LRCLIBClient.bestMatch([rec(1, 400), unsynced], for: song)?.id, 2)
+    }
+
+    func testTwoLinesAreNotTheSong() {
+        let song = SongIdentity(title: "Baadshah O Baadshah", artist: "")
+        XCTAssertNil(LRCLIBClient.bestMatch([rec(1, 418, lines: 2)], for: song))
+        XCTAssertEqual(LRCLIBClient.bestMatch([rec(1, 418, lines: 2), rec(2, 300)], for: song)?.id, 2)
     }
 }

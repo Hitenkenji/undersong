@@ -1695,8 +1695,15 @@ final class LyricsSession {
             // (Acapella)" for "VOCALS ONLY ACAPELLA"): only the video on screen counts.
             if let video = await lookUpVideo(raw), Self.isSameVideo(video.title, shownAs: raw) {
                 if lastScreenTitle == raw { videoTitle = (video.title, raw) }
-                let fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
-                let fresh = fromVideo.filter { !parsed.candidates.contains($0) }
+                var fromVideo = MediaTitleParser.songsInDescription(video.description) + MediaTitleParser.parse(video.title).candidates
+                // The same length rule as the title's guesses: a cover or a film cut of
+                // another length loses to the copy timed like this video.
+                if let length = video.duration ?? guesses.first?.duration, length > 20,
+                   MediaTitleParser.versionLabel(video.title).map(MediaTitleParser.isRearranged) != true,
+                   !MediaTitleParser.changesSpeed(video.title), !MediaTitleParser.changesSpeed(raw) {
+                    fromVideo = fromVideo.map { var g = $0; if g.duration == nil { g.duration = length }; return g }
+                }
+                let fresh = fromVideo.filter { !guesses.contains($0) && !parsed.candidates.contains($0) }
                 print("[Undersong] title \"\(raw)\": the video is \"\(video.title)\", trying \(fresh.prefix(6).map(\.title))")
                 if !fresh.isEmpty { hit = await lyricsFinder.find(candidates: Array(fresh.prefix(8))) }
             }

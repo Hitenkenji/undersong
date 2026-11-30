@@ -45,6 +45,8 @@ public enum MediaTitleParser {
 
         let parts = text
             .replacingOccurrences(of: "｜", with: "|")
+            // "Dil Ne Yeh Kaha Hain Dil Se -HD": a dash before a tag, missing its space.
+            .replacingOccurrences(of: #"\s-(?=[A-Za-z0-9])"#, with: " - ", options: .regularExpression)
             // "||" read off the screen as "II": "Dil Kehta Hai II Banger".
             .replacingOccurrences(of: #"\s(II|ll|Il|lI)\s"#, with: " | ", options: .regularExpression)
             // A single "|" read as "I" after a closing quote: 'Haare Haare" I Juh Beats'.
@@ -68,7 +70,32 @@ public enum MediaTitleParser {
             return Result(candidates: songs.map { SongIdentity(title: $0, artist: "") }, mashupSongs: Array(songs.prefix(12)))
         }
 
-        guard let first = parts.first else { return Result(candidates: [], mashupSongs: []) }
+        // "Hae Mera Dil X Dil Kehta Hai || Banger": two songs blended, with no "mashup" said.
+        // Only when both sides read as Hindi or Punjabi song names: "Badshah x Aastha Gill"
+        // is two singers.
+        for part in parts {
+            let pieces = part.components(separatedBy: CharacterSet(charactersIn: "×"))
+                .flatMap { $0.components(separatedBy: " x ") }
+                .flatMap { $0.components(separatedBy: " X ") }
+                .map(clean)
+                .filter { !$0.isEmpty }
+            if pieces.count >= 2,
+               pieces.allSatisfy({ songWords($0).count >= 2 && LRCLIBClient.namesHindustaniSong($0) }) {
+                return Result(candidates: pieces.map { SongIdentity(title: $0, artist: "") }, mashupSongs: Array(pieces.prefix(12)))
+            }
+        }
+
+        guard var first = parts.first else { return Result(candidates: [], mashupSongs: []) }
+        var rest = Array(parts.dropFirst())
+        // "बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर | Baazigar O Baazigar - 4K": a first
+        // line in Hindi letters, then the song's usual name in English letters, which is
+        // what lyric sites file it under. Go by that, keeping the Hindi line to try later.
+        if Script.detect(in: first) != .latin,
+           let latin = rest.firstIndex(where: { Script.detect(in: $0) == .latin && namesASong($0) && !isYearOrNoise($0) }) {
+            let named = rest.remove(at: latin)
+            rest.append(first)
+            first = named
+        }
         var candidates: [SongIdentity] = []
         func add(_ title: String, _ artist: String) {
             // A genre tag ("Hip Hop", "Trap") is neither a song nor its singer.
@@ -78,11 +105,18 @@ public enum MediaTitleParser {
             guard title.filter(\.isLetter).count >= 2, namesASong(title) else { return }
             if !candidates.contains(identity) { candidates.append(identity) }
         }
-        let rest = Array(parts.dropFirst())
+        // "Haare Haare (Hum To Dil Se Haare)": the bracketed second name narrows the search
+        // to copies spelt with it. The name alone finds those and the rest.
+        let bare = first.replacingOccurrences(of: #"\s*\([^()]*\)?"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if bare != first, bare.filter(\.isLetter).count >= 4, namesASong(bare) {
+            for other in rest.prefix(2) { add(bare, other) }
+            add(bare, "")
+        }
         // "Title | Film | Singer": try the title with each other part as the artist.
         for other in rest.prefix(3) { add(first, other) }
         // "Artist - Title": the other way round.
-        if let second = rest.first { add(second, first) }
+        if let second = rest.first, Script.detect(in: second) == .latin { add(second, first) }
         add(first, "")
         if let film, film.lowercased() != first.lowercased() { add(first, film) }
         return Result(candidates: candidates, mashupSongs: [])

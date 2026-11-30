@@ -189,4 +189,20 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("I will love you in this life", language: .english))
         XCTAssertTrue(ScreenTextInterpreter.isReadableCaption("main hoon na tere saath", language: .hindi))
     }
+
+    func testTitleWithAHindiFirstPart() {
+        let info = Item(text: "8.1M views 2y ago", x: 0.04, y: 0.43, w: 0.4, h: 0.016)
+        // Read as Hindi: the whole row is the title.
+        var reader = ScreenTextInterpreter()
+        let hindi = Item(text: "बाज़ीगर मैं बाज़ीगर, दिलवालों का मैं दिलबर | Baazigar O Baazigar - 4K", x: 0.04, y: 0.37, w: 0.9, h: 0.028)
+        XCTAssertEqual(reader.read([hindi, info]).title, hindi.text)
+        // Misread (the reader doesn't know the letters): only the parts it read count.
+        var other = ScreenTextInterpreter()
+        let misread = Item(text: "Ba бN đак а Ik à | Baazigar O Baazigar - 4K | Shahrukh Khan", x: 0.04, y: 0.37, w: 0.9, h: 0.028)
+        XCTAssertEqual(other.read([misread, info]).title, "Baazigar O Baazigar - 4K | Shahrukh Khan")
+        // A scrap is not a title.
+        var third = ScreenTextInterpreter()
+        XCTAssertNil(third.read([Item(text: "S >", x: 0.04, y: 0.37, w: 0.1, h: 0.03), info]).title)
+        XCTAssertNil(ScreenTextInterpreter.readablePartsOfTitle("Main Hoon Na - Full Song | Shah Rukh Khan | Josh 2000"))
+    }
 }

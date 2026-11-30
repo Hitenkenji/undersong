@@ -42,7 +42,12 @@ final class TitleEvalTests: XCTestCase {
                 }
                 found = await finder.find(candidates: guesses)
                 if found.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true, let description = v.description {
-                    let fresh = (MediaTitleParser.songsInDescription(description) + parsed.candidates).filter { !guesses.contains($0) }
+                    var fresh = MediaTitleParser.songsInDescription(description) + parsed.candidates
+                    if let length = v.length, MediaTitleParser.versionLabel(v.title).map(MediaTitleParser.isRearranged) != true,
+                       !MediaTitleParser.changesSpeed(v.title) {
+                        fresh = fresh.map { var g = $0; if g.duration == nil { g.duration = length }; return g }
+                    }
+                    fresh = fresh.filter { !guesses.contains($0) }
                     if !fresh.isEmpty, let more = await finder.find(candidates: Array(fresh.prefix(8))) {
                         found = more
                         how = "description"
@@ -52,13 +57,13 @@ final class TitleEvalTests: XCTestCase {
             let seconds = Date().timeIntervalSince(started)
             let guesses = parsed.candidates.prefix(3).map(\.title).joined(separator: " / ")
             guard let (identity, hit) = found else {
-                print("EVAL \(v.pair) \(v.kind) \(v.id): NO LYRICS in \(String(format: "%.1f", seconds)) s · title \"\(v.title.prefix(70))\" · guesses [\(guesses)]")
+                print("EVAL \(v.pair) \(v.kind) \(v.id): NO LYRICS in \(String(format: "%.1f", seconds)) s · title \"\(v.title.prefix(140))\" · guesses [\(guesses)]")
                 continue
             }
             let l = hit.lyrics
             chosen["\(v.pair) \(v.kind)"] = TextNormalizer.normalize(LRCLIBClient.cleanTitle(identity.title))
             let lengthNote = l.duration.map { d in v.length.map { "copy \(Int(d)) s vs video \(Int($0)) s" } ?? "copy \(Int(d)) s" } ?? "copy length ?"
-            print("EVAL \(v.pair) \(v.kind) \(v.id): \(identity.title) / \(identity.artist) via \(hit.sourceName) (\(how)) in \(String(format: "%.1f", seconds)) s · record \(l.recordID.map(String.init) ?? "-") by \(l.recordArtist ?? "-") · \(l.lines.filter { !$0.text.isEmpty }.count) lines, \(l.script), \(l.isSynced ? "synced" : "plain") · \(lengthNote) · title \"\(v.title.prefix(70))\" · guesses [\(guesses)]")
+            print("EVAL \(v.pair) \(v.kind) \(v.id): \(identity.title) / \(identity.artist) via \(hit.sourceName) (\(how)) in \(String(format: "%.1f", seconds)) s · record \(l.recordID.map(String.init) ?? "-") by \(l.recordArtist ?? "-") · \(l.lines.filter { !$0.text.isEmpty }.count) lines, \(l.script), \(l.isSynced ? "synced" : "plain") · \(lengthNote) · title \"\(v.title.prefix(140))\" · guesses [\(guesses)]")
         }
         for pair in Set(videos.map(\.pair)).sorted() {
             let a = chosen["\(pair) original"], b = chosen["\(pair) remix"]

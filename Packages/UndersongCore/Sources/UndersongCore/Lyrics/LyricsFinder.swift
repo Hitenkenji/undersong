@@ -193,9 +193,13 @@ public struct LyricsFinder: Sendable {
     /// Three at a time, so a title's likeliest guesses are looked up together; the first in
     /// order with lyrics wins.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
-        let all = Array(candidates.prefix(6))
-        for start in stride(from: 0, to: all.count, by: 3) {
-            let jobs: [@Sendable () async -> (SongIdentity, Found)?] = all[start..<min(all.count, start + 3)].map { candidate in
+        // Guesses often share a title and differ only in the artist ("Meri Mehbooba" with
+        // "Pardes", with the singer, with none). Each lookup already searches the title
+        // alone too, so one per title is enough; more only gets LRCLIB to slow us down.
+        var seenTitles = Set<String>()
+        let all = Array(candidates.filter { seenTitles.insert(TextNormalizer.normalize(LRCLIBClient.cleanTitle($0.title))).inserted }.prefix(6))
+        for start in stride(from: 0, to: all.count, by: 2) {
+            let jobs: [@Sendable () async -> (SongIdentity, Found)?] = all[start..<min(all.count, start + 2)].map { candidate in
                 { await self.find(candidate).map { (candidate, $0) } }
             }
             if let hit = await Concurrent.firstInOrder(jobs) { return hit }
