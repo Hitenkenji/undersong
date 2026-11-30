@@ -12,6 +12,8 @@ import Foundation
 ///   UNDERSONG_SIM_CHANNEL the channel's handle, e.g. @farooqgotaudio (optional)
 ///   UNDERSONG_SIM_START   seconds of the file to skip (optional)
 ///   UNDERSONG_SIM_ONLINE  0 to test with Recognise singing online off (it is on by default)
+///   UNDERSONG_SIM_SHAZAM_ALL 1 to match song recognition every 4 s for the whole play and
+///                         log "sim shazam: title | isrc | offset Y at T s" (for remix maps)
 ///   UNDERSONG_SIM_BAR     0 for no progress bar: for made-up sound under a real title, whose
 ///                         video (and length, which the app looks up) isn't this sound
 /// It prints "[Undersong] simulated play: done" a few seconds after the sound ends.

@@ -50,6 +50,12 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     private var lastWindowMatch: TimeInterval = 0
     private var lastWindowFound: TimeInterval = -.infinity
     private var windowEnds: [ObjectIdentifier: TimeInterval] = [:]
+    #if DEBUG
+    /// Test plays (map building): where in the test sound each window ended, and whether to
+    /// keep matching every 4 s for the whole play (UNDERSONG_SIM_SHAZAM_ALL=1).
+    private var windowSimEnds: [ObjectIdentifier: Double] = [:]
+    private static let matchAllWindows = SimulatedPlay.isOn && SimulatedPlay.environment["UNDERSONG_SIM_SHAZAM_ALL"] == "1"
+    #endif
 
     func appendWindowed(_ buffer: AVAudioPCMBuffer) {
         appendLock.lock()
@@ -64,7 +70,10 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         let keep = Int(rate * 8)
         if ring.count > keep { ring.removeFirst(ring.count - keep) }
         let now = SessionClock.now
-        let hop = now - lastWindowFound < 60 ? 10.0 : 2.5
+        var hop = now - lastWindowFound < 60 ? 10.0 : 2.5
+        #if DEBUG
+        if Self.matchAllWindows { hop = 4 }
+        #endif
         guard Double(ring.count) / rate >= 3.5, now - lastWindowMatch >= hop,
               let format = ringFormat,
               let window = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(ring.count)),
@@ -80,6 +89,12 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         let signature = generator.signature()
         windowEnds[ObjectIdentifier(signature)] = now
         if windowEnds.count > 20 { windowEnds.removeAll() }
+        #if DEBUG
+        if SimulatedPlay.isOn {
+            windowSimEnds[ObjectIdentifier(signature)] = SimulatedPlay.elapsed
+            if windowSimEnds.count > 20 { windowSimEnds.removeAll() }
+        }
+        #endif
         session.match(signature)
     }
 
@@ -128,7 +143,18 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         appendLock.lock()
         let windowEnd = windowEnds.removeValue(forKey: ObjectIdentifier(match.querySignature))
         if windowEnd != nil { lastWindowFound = SessionClock.now }
+        #if DEBUG
+        let simEnd = windowSimEnds.removeValue(forKey: ObjectIdentifier(match.querySignature))
+        #endif
         appendLock.unlock()
+        #if DEBUG
+        // For building remix maps: the window's start in the test sound against its place
+        // in the original recording (matchOffset is where the window's start lines up).
+        if let simEnd {
+            let start = simEnd - match.querySignature.duration
+            print("[Undersong] sim shazam: \(title) | \(item.isrc ?? "-") | offset \(String(format: "%.2f", item.matchOffset)) at \(String(format: "%.2f", start)) s (window \(String(format: "%.1f", match.querySignature.duration)) s, skew \(String(format: "%.4f", skew)))")
+        }
+        #endif
         // A windowed match: the signature starts at matchOffset in the song and lasts its
         // duration, so the song was there when its last sound was heard.
         let songTime = windowEnd != nil ? item.matchOffset + match.querySignature.duration : item.predictedCurrentMatchOffset
@@ -147,6 +173,11 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
         if let error { print("[Undersong] Shazam error: \(error) (signature \(String(format: "%.1f", signature.duration)) s)") }
         appendLock.lock()
         windowEnds.removeValue(forKey: ObjectIdentifier(signature))
+        #if DEBUG
+        if let simEnd = windowSimEnds.removeValue(forKey: ObjectIdentifier(signature)) {
+            print("[Undersong] sim shazam: no match at \(String(format: "%.2f", simEnd - signature.duration)) s")
+        }
+        #endif
         appendLock.unlock()
         onNoMatch?()
     }
