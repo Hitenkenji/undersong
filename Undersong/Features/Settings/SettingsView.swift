@@ -151,6 +151,18 @@ struct SettingsView: View {
                     Link("Privacy policy", destination: URL(string: "https://undersong.app/privacy")!)
                 }
 
+                #if DEBUG
+                Section {
+                    Toggle("Send test logs", isOn: Binding(
+                        get: { TestLog.isOn },
+                        set: { UserDefaults.standard.set(!$0, forKey: TestLog.offKey) }))
+                } header: {
+                    Text("Test build")
+                } footer: {
+                    Text("Sends what Undersong decided on each play (the title it read, the lyrics it chose, how the timing went, your ratings) so problems can be fixed. No audio and no lyrics. Only in test builds, never in the App Store version.")
+                }
+                #endif
+
                 Section {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }

@@ -1,0 +1,111 @@
+#if DEBUG
+import Foundation
+import UIKit
+
+/// Test builds only (compiled out of App Store builds): sends the app's decision log for
+/// each run to Undersong's server, so a problem can be found from what the app decided
+/// (the title it read, the lyrics it chose and why, timing fixes), without the phone
+/// tethered to a Mac. No audio, and no lyric text: lines that carry sung or shown words
+/// keep only how many words there were, and quoted text and Hindi or Urdu letters are
+/// taken out before anything leaves the phone.
+///
+/// It reads the app's own `[Undersong]` lines from its standard output, which it passes
+/// on unchanged, so the Xcode console still shows everything.
+final class TestLog: @unchecked Sendable {
+    static let shared = TestLog()
+    static let offKey = "testLogsOff"
+
+    private let lock = NSLock()
+    private var pending: [String] = []
+    private var partial = ""
+    private var part = 0
+    private var console: Int32 = -1
+    private let run = ISO8601DateFormatter().string(from: Date())
+    private var timer: Timer?
+    private var started = false
+
+    static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
+
+    func start() {
+        guard !started, CloudConfig.baseURL != nil else { return }
+        started = true
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let pipe = Pipe()
+        console = dup(STDOUT_FILENO)
+        dup2(pipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self, !data.isEmpty else { return }
+            data.withUnsafeBytes { _ = write(self.console, $0.baseAddress, data.count) }
+            self.take(String(decoding: data, as: UTF8.self))
+        }
+        DispatchQueue.main.async {
+            self.timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.send() }
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.send()
+            }
+        }
+    }
+
+    private func take(_ text: String) {
+        lock.lock(); defer { lock.unlock() }
+        let lines = (partial + text).components(separatedBy: "\n")
+        partial = lines.last ?? ""
+        for line in lines.dropLast() where line.contains("[Undersong]") {
+            pending.append(Self.redact(line))
+        }
+        if pending.count > 5000 { pending.removeFirst(pending.count - 5000) }
+    }
+
+    /// Markers of lines whose rest is sung, shown or captioned words.
+    static let wordMarkers = ["identifying by words", "singing online", "heard line", "shown:", "screen captions",
+                              "words vs", "words search skipped", "transcri", "caption", "translat", "has stayed on screen",
+                              "own text read back", "appendHeard", "words:"]
+
+    static func redact(_ line: String) -> String {
+        var line = line
+        if let marker = wordMarkers.first(where: { line.localizedCaseInsensitiveContains($0) }),
+           let range = line.range(of: marker, options: .caseInsensitive) {
+            let rest = line[range.upperBound...]
+            if let colon = rest.firstIndex(of: ":") ?? (marker.hasSuffix(":") ? rest.startIndex : nil) {
+                let words = rest[rest.index(after: colon == rest.startIndex && marker.hasSuffix(":") ? colon : colon)...]
+                    .split(whereSeparator: \.isWhitespace).count
+                line = String(line[..<range.upperBound]) + String(rest[..<colon]) + ": (\(words) words)"
+            }
+        }
+        line = line.replacingOccurrences(of: #""[^"]*""#, with: "\"…\"", options: .regularExpression)
+        line = line.replacingOccurrences(of: #"[^\u{0000}-\u{024F}\u{2000}-\u{27FF}\s]+"#, with: "·", options: .regularExpression)
+        return String(line.prefix(400))
+    }
+
+    func send() {
+        guard Self.isOn, let base = CloudConfig.baseURL else { return }
+        lock.lock()
+        let lines = pending
+        pending = []
+        part += 1
+        let part = self.part
+        lock.unlock()
+        guard !lines.isEmpty else { return }
+        let body: [String: Any] = [
+            "run": run, "part": part, "lines": lines,
+            "app": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")",
+            "device": UIDevice.current.model + " iOS " + UIDevice.current.systemVersion,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var request = URLRequest(url: base.appendingPathComponent("v1/testlog"), timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = data
+        Task.detached {
+            let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+            if status != 200 {
+                // Keep them for the next try.
+                self.lock.lock(); self.pending.insert(contentsOf: lines, at: 0); self.lock.unlock()
+            }
+        }
+    }
+}
+#endif

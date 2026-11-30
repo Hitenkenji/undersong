@@ -472,6 +472,7 @@ final class LyricsSession {
     var syncNudge: TimeInterval { song.map { settings.syncNudge(for: $0.stableKey) } ?? 0 }
     func nudgeSync(by delta: TimeInterval) {
         guard let song else { return }
+        score.nudges += 1
         let value = (settings.syncNudge(for: song.stableKey) + delta).clamped(to: -5...5)
         settings.setSyncNudge(abs(value) < 0.01 ? 0 : value, for: song.stableKey)
     }
@@ -1090,12 +1091,56 @@ final class LyricsSession {
     /// Songs rated or offered this session: each is asked about once.
     private var offeredRatings: Set<String> = []
 
+    // MARK: Scorecard (one line per play, for the test logs)
+
+    /// The numbers that say how a play went: how fast the lyrics came, whether they were
+    /// showing while someone sang, and how often the timing had to be fixed.
+    private struct Scorecard {
+        var since: TimeInterval
+        var lyricsAfter: TimeInterval?
+        var source: String?
+        var singing: TimeInterval = 0
+        var singingWithLine: TimeInterval = 0
+        var syncFixes = 0
+        var nudges = 0
+        var snapped = 0
+        var unclear = 0
+        var heardShown = 0
+    }
+    private var score = Scorecard(since: 0)
+    private var lastScoreTick: TimeInterval = 0
+    private var songStartedKeyForScore: String?
+
+    private func scoreTick(at now: TimeInterval) {
+        let dt = min(2, now - lastScoreTick)
+        lastScoreTick = now
+        guard dt > 0, playbackStop == nil, phase == .following || phase == .transcribing, voiceHeardRecently(at: now) else { return }
+        score.singing += dt
+        if currentLine.map({ !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }) == true { score.singingWithLine += dt }
+    }
+
+    /// "scorecard: …", once a song ends or gives way to another.
+    private func logScorecard() {
+        guard let song else { return }
+        let covered = score.singing > 5 ? "\(Int(score.singingWithLine / score.singing * 100))%" : "-"
+        let key = song.stableKey
+        let target = settings.targetLanguage
+        print("[Undersong] scorecard: video=\(lastScreenTitle.map { String($0.prefix(80)) } ?? "-") song=\(song.title) / \(song.artist)"
+              + " language=\(songLanguage?.rawValue ?? "?") script=\(lyrics?.script.rawValue ?? "?") to=\(target)"
+              + " source=\(score.source ?? "-") record=\(lyrics?.recordID.map(String.init) ?? "-") synced=\(lyrics?.isSynced == true)"
+              + " lyricsAfter=\(score.lyricsAfter.map { String(format: "%.1f", $0) } ?? "-")s remix=\(isRemixVideo) mashup=\(mashupMode)"
+              + " singingCovered=\(covered) syncFixes=\(score.syncFixes) nudges=\(score.nudges) nudge=\(String(format: "%+.1f", settings.syncNudge(for: key)))"
+              + " heardShown=\(score.heardShown) snapped=\(score.snapped) unclear=\(score.unclear)"
+              + " translator=\(songEngines[key].map { "\($0)" } ?? "-") screenReading=\(isScreenReading)")
+    }
+
     /// Asks how the lyrics were once a song has been shown a while and then ends (it
     /// played out, the next video came on, or listening stopped).
     private func offerRating() {
         guard let song, let started = songStartedAt, SessionClock.now - started > 30, lyrics?.lines.isEmpty == false else { return }
         let key = mashupMode ? "mashup:" + (mashupName ?? lastScreenTitle ?? song.stableKey) : song.stableKey
         guard offeredRatings.insert(key).inserted else { return }
+        logScorecard()
         songToRate = SongToRate(identity: song, videoTitle: mashupMode ? (mashupName ?? lastScreenTitle) : lastScreenTitle,
                                 source: lyricsCredit, recordID: lyrics?.recordID, mashup: mashupMode, timing: timingToShare())
         if songToRate?.timing != nil { print("[Undersong] share timing: this remix's timing can be shared") }
@@ -1214,6 +1259,7 @@ final class LyricsSession {
         }
         lastDriftFix = now
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
+        score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: impliedNow, atClock: now)
     }
 
@@ -2331,6 +2377,12 @@ final class LyricsSession {
         songSources[identity.stableKey] = (sourceKind, sourceName ?? (alreadyTranslated ? "Saved" : "Lyrics"))
         let firstLines = lyrics.lines.filter { !$0.text.isEmpty }.prefix(2).map { "\($0.start.map { String(format: "%.1f", $0) } ?? "-") \($0.text.prefix(40))" }
         print("[Undersong] lyrics source=\(sourceKind) (\(sourceName ?? "saved")) for \(identity.title): \(lyrics.lines.count) lines, \(lyrics.script), record \(lyrics.recordID.map(String.init) ?? "-") by \(lyrics.recordArtist ?? "-"), \(lyrics.duration.map { "\(Int($0)) s" } ?? "length ?"), first: \(firstLines.joined(separator: " | "))")
+        if score.lyricsAfter == nil || songStartedKeyForScore != identity.stableKey {
+            if songStartedKeyForScore != identity.stableKey { score = Scorecard(since: max(listeningSince, songBoundaryAt)) }
+            songStartedKeyForScore = identity.stableKey
+            score.lyricsAfter = SessionClock.now - max(listeningSince, songBoundaryAt)
+            score.source = sourceName ?? "saved"
+        }
         print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")"
               + (titleSeen.map { $0.title == lastScreenTitle ? String(format: ", %.1f s after the title was read", SessionClock.now - $0.at) : "" } ?? ""))
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
@@ -3384,6 +3436,7 @@ final class LyricsSession {
             let fresh = match.lines.filter { !recent.contains($0.text) }
             guard !fresh.isEmpty else { return }
             print("[Undersong] heard line is in the lyrics (\(Int(match.similarity * 100))%): showing the lyric")
+            score.snapped += 1
             var untranslated: [Int] = []
             for known in fresh {
                 var line = LyricLine(id: lyrics.lines.count, start: nil, text: known.text, translation: known.translation,
@@ -3405,6 +3458,7 @@ final class LyricsSession {
         let remix = remixReturnKey != nil
         guard HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix) else {
             print("[Undersong] heard line not clear enough to show: \"\(text.prefix(24))\"")
+            score.unclear += 1
             if remix, let last = lyrics.lines.last {
                 position = .init(lineIndex: last.id, lineProgress: 1, wordIndex: -1, isBreak: true)
             }
@@ -3412,6 +3466,7 @@ final class LyricsSession {
         }
         let key = TextNormalizer.normalize(text)
         if lyrics.lines.suffix(2).contains(where: { TextNormalizer.similarity(TextNormalizer.normalize($0.text), key) >= 0.85 }) { return }
+        score.heardShown += 1
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
         // Real English (a line sung in English) stays as it is.
         line.transliteration = ScreenTextInterpreter.looksEnglish(text)
@@ -3557,6 +3612,7 @@ final class LyricsSession {
             readQuickBar()
         }
         if now - lastTitleHintCheck > 1 {
+            scoreTick(at: now)
             lastTitleHintCheck = now
             checkTitleHint()
             flushCaption(ifStableAt: now)
@@ -3767,6 +3823,7 @@ final class LyricsSession {
         pendingVerification = nil
         verifiedGroups = []
         unbackedGroups = []
+        songStartedKeyForScore = nil
         timingKey = nil
         stickers = []
         captionSpans = [:]

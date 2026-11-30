@@ -44,6 +44,10 @@ struct UndersongApp: App {
                 }
             }
             .task {
+                #if DEBUG
+                // Test builds send their decision log back for each run (see TestLog).
+                TestLog.shared.start()
+                #endif
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)

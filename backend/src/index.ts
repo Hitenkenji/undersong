@@ -167,7 +167,8 @@ export default {
     const isOCR = url.pathname === "/v1/ocr" && request.method === "POST";
     const isModels = url.pathname === "/v1/models" && request.method === "GET";
     const isFeedback = url.pathname === "/v1/feedback" && request.method === "POST";
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback) return json({ error: "Not found" }, 404);
+    const isTestLog = url.pathname === "/v1/testlog" && (request.method === "GET" || request.method === "POST");
+    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -182,6 +183,7 @@ export default {
     if (isOCR) return readCaptionImage(request, url, env);
     if (isModels) return geminiModels(env);
     if (isFeedback) return feedback(request, env);
+    if (isTestLog) return testLog(request, url, env);
 
     const parsed = validate(await request.json().catch(() => null));
     if (typeof parsed === "string") return json({ error: parsed }, 400);
@@ -1083,6 +1085,39 @@ async function geniusSearch(text: string, env: Env): Promise<Suggestion[]> {
 const FEEDBACK_ISSUES = new Set(["wrong_song", "wrong_lyrics", "too_early", "too_late", "out_of_sync",
   "wrong_transliteration", "wrong_translation", "missed_mashup_switch", "slow_to_find", "other"]);
 const FEEDBACK_TTL = 60 * 60 * 24 * 180;
+
+// MARK: - Test builds' decision logs
+
+const TESTLOG_TTL = 14 * 24 * 3600;
+
+/**
+ * Test (DEBUG) builds send the app's decision log for each run, so problems can be found
+ * without the phone tethered to a Mac. App Store builds don't contain the sender. The app
+ * strips lyric text before sending (see TestLog.swift); this keeps only short lines, and
+ * drops anything that still looks like lyrics (non-Latin script runs, quoted text).
+ * GET ?since=<ms> returns the stored runs, newest last.
+ */
+async function testLog(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!env.TRANSLATIONS) return json({ error: "No storage." }, 500);
+  if (request.method === "GET") {
+    const since = Number(url.searchParams.get("since") ?? 0) || 0;
+    const listed = await env.TRANSLATIONS.list({ prefix: "tl1:", limit: 1000 });
+    const keys = listed.keys.map((k) => k.name).filter((k) => Number(k.split(":")[1]) >= since).sort().slice(-200);
+    const runs = await Promise.all(keys.map((k) => env.TRANSLATIONS!.get(k, "json")));
+    return json({ runs: runs.filter(Boolean) });
+  }
+  const b: any = await request.json().catch(() => null);
+  if (!b || !Array.isArray(b.lines)) return json({ error: "lines must be a list." }, 400);
+  const clean = (line: string) => line
+    .replace(/"[^"]*"/g, '"…"')
+    .replace(/[^\u0000-\u024F\u2000-\u27FF\s]+/g, "·")
+    .slice(0, 400);
+  const lines = b.lines.filter((l: unknown) => typeof l === "string").slice(0, 3000).map(clean);
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+  const entry = { run: str(b.run, 60), part: Number.isInteger(b.part) ? b.part : 0, app: str(b.app, 40), device: str(b.device, 60), at: Date.now(), lines };
+  await env.TRANSLATIONS.put(`tl1:${entry.at}:${crypto.randomUUID().slice(0, 8)}`, JSON.stringify(entry), { expirationTtl: TESTLOG_TTL });
+  return json({ ok: true, lines: lines.length });
+}
 
 async function feedback(request: Request, env: Env): Promise<Response> {
   const b: any = await request.json().catch(() => null);
