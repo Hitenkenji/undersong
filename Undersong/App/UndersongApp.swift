@@ -13,6 +13,13 @@ struct UndersongApp: App {
     @State private var session: LyricsSession?
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        #if DEBUG
+        // Before anything prints, so every line reaches the test log (see TestLog).
+        TestLog.shared.start()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -44,10 +51,6 @@ struct UndersongApp: App {
                 }
             }
             .task {
-                #if DEBUG
-                // Test builds send their decision log back for each run (see TestLog).
-                TestLog.shared.start()
-                #endif
                 #if DEBUG
                 if SimulatedPlay.isOn { settings.hasOnboarded = true }
                 #endif

@@ -23,6 +23,7 @@ final class TestLog: @unchecked Sendable {
     private let run = ISO8601DateFormatter().string(from: Date())
     private var timer: Timer?
     private var started = false
+    private var flusher: DispatchSourceTimer?
 
     static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
 
@@ -44,6 +45,13 @@ final class TestLog: @unchecked Sendable {
             data.withUnsafeBytes { _ = write(self.console, $0.baseAddress, data.count) }
             self.take(String(decoding: data, as: UTF8.self))
         }
+        // print() keeps its own buffer when the output isn't a terminal: push it through
+        // every second so lines arrive while they're fresh.
+        let flusher = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        flusher.schedule(deadline: .now() + 1, repeating: 1)
+        flusher.setEventHandler { fflush(stdout) }
+        flusher.resume()
+        self.flusher = flusher
         DispatchQueue.main.async {
             self.timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.send() }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
