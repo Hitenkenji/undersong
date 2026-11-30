@@ -52,40 +52,27 @@ public struct LRCLIBClient: Sendable {
             attempts.append([.init(name: "q", value: "\(title) \(film)")])
         }
         // Romanised Hindi/Urdu has no fixed spelling: try common variants (Naa/Na, Hai/He…).
-        for variant in Self.spellingVariants(title).prefix(6) where variant != title {
-            attempts.append([.init(name: "track_name", value: variant)])
-        }
+        let variants: [[URLQueryItem]] = Self.spellingVariants(title).prefix(6).filter { $0 != title }
+            .map { [.init(name: "track_name", value: $0)] }
         // The same query twice (a title with nothing to clean) is one search.
         var seenQueries = Set<[URLQueryItem]>()
-        attempts = attempts.filter { query in
+        let usable: ([URLQueryItem]) -> Bool = { query in
             query.allSatisfy { ($0.value ?? "").trimmingCharacters(in: .whitespaces).isEmpty == false } && seenQueries.insert(query).inserted
         }
-        // All at once, so the lyrics show in one round trip, not one per attempt. The exact
-        // signature lookup wins outright; otherwise every search's results are pooled and the
-        // best copy among them all is chosen (the first search to answer may only have a
-        // cover or a snippet), waiting at most a moment for slower searches.
-        if let duration = song.duration, artist.isEmpty == false,
-           let record = try? await get(song, duration: duration), let lyrics = try? Self.lyrics(from: record) {
-            return lyrics
-        }
-        let pooled = await withTaskGroup(of: [Record]?.self) { group -> [Record] in
-            for query in attempts { group.addTask { (try? await self.search(query)) ?? [] } }
-            group.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000); return nil }   // the deadline
-            var records: [Record] = [], seen = Set<Int>(), answered = 0
-            var firstAt: Date?
-            for await result in group {
-                guard let result else { break }   // the deadline passed
-                answered += 1
-                for r in result where seen.insert(r.id).inserted { records.append(r) }
-                if firstAt == nil, !result.isEmpty { firstAt = Date() }
-                if answered == attempts.count { break }
-                // Once something's found, a slow search gets under a second more.
-                if let firstAt, Date().timeIntervalSince(firstAt) > 0.8 { break }
-            }
-            group.cancelAll()
-            return records
-        }
-        if let best = Self.bestMatch(pooled, for: song), let lyrics = try? Self.lyrics(from: best) { return lyrics }
+        attempts = attempts.filter(usable)
+        let spellings = variants.filter(usable)
+
+        // The main searches all at once, with the exact signature lookup alongside (it can
+        // take seconds when LRCLIB asks elsewhere, so it only wins if it's back in time).
+        // Every search's results are pooled and the best copy among them all is chosen: the
+        // first search to answer may only have a cover or a snippet.
+        let exactLookup: (@Sendable () async -> Record?)? = {
+            guard let duration = song.duration, artist.isEmpty == false else { return nil }
+            return { try? await self.get(song, duration: duration) }
+        }()
+        if let found = await pooledSearch(attempts, exact: exactLookup, for: song, deadline: 4) { return found }
+        // Then the other spellings, together.
+        if !spellings.isEmpty, let found = await pooledSearch(spellings, exact: nil, for: song, deadline: 3) { return found }
         // LRCLIB's search needs every word to match, so one odd spelling ("Dilka" for
         // "Dil Ka", a recognition typo like "Haj") finds nothing. Search on part of the
         // title instead, and accept only a record whose whole title is spelt nearly the same.
@@ -98,6 +85,41 @@ public struct LRCLIBClient: Sendable {
         }
         if let found = await Concurrent.firstInOrder(partial) { return found }
         throw Failure.notFound
+    }
+
+    private enum Answer: Sendable { case exact(Record?), found([Record]), deadline }
+
+    /// Runs searches together (and the exact lookup, when given) and returns the lyrics of
+    /// the best copy among all their results, trying the next best when one won't parse.
+    private func pooledSearch(_ queries: [[URLQueryItem]], exact: (@Sendable () async -> Record?)?, for song: SongIdentity,
+                              deadline seconds: Double) async -> Lyrics? {
+        guard !queries.isEmpty || exact != nil else { return nil }
+        let (exactRecord, pooled) = await withTaskGroup(of: Answer.self) { group -> (Record?, [Record]) in
+            for query in queries { group.addTask { .found((try? await self.search(query)) ?? []) } }
+            if let exact { group.addTask { .exact(await exact()) } }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); return .deadline }
+            var records: [Record] = [], seen = Set<Int>(), answered = 0
+            var exactRecord: Record?
+            loop: for await answer in group {
+                switch answer {
+                case .deadline: break loop
+                case .exact(let record):
+                    // The copy filed under this exact song, singer and length: nothing to rank.
+                    if let record, (try? Self.lyrics(from: record)) != nil { exactRecord = record; break loop }
+                case .found(let result):
+                    answered += 1
+                    for r in result where seen.insert(r.id).inserted { records.append(r) }
+                    if answered == queries.count { break loop }
+                }
+            }
+            group.cancelAll()
+            return (exactRecord, records)
+        }
+        if let exactRecord, let lyrics = try? Self.lyrics(from: exactRecord) { return lyrics }
+        for record in Self.ranked(pooled, for: song) {
+            if let lyrics = try? Self.lyrics(from: record) { return lyrics }
+        }
+        return nil
     }
 
     /// Searches on part of a title: its first three and two words, and its last three,
@@ -183,8 +205,17 @@ public struct LRCLIBClient: Sendable {
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 8
-        let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var (data, response) = try await session.data(for: request)
+        var status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // Too many searches at once: LRCLIB asks us to slow down. Once more, a moment later.
+        if status == 429 || status == 503 {
+            try await Task.sleep(nanoseconds: 900_000_000)
+            (data, response) = try await session.data(for: request)
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        #if DEBUG
+        if !(200..<300).contains(status), status != 404 { print("[Undersong] LRCLIB \(status) for \(url.path)") }
+        #endif
         if status == 404 { throw Failure.notFound }
         guard (200..<300).contains(status) else { throw Failure.http(status) }
         return try JSONDecoder().decode(T.self, from: data)
@@ -274,7 +305,8 @@ public struct LRCLIBClient: Sendable {
     /// Prefers synced lyrics, matching artist, and the closest duration (within 10 s).
     /// `strict`: for searches on part of the title, the whole title must be spelt nearly
     /// the same (spaces aside), not merely contain or be contained in the one asked for.
-    static func bestMatch(_ records: [Record], for song: SongIdentity, strict: Bool = false) -> Record? {
+    /// The copies worth showing, best first: right title, then synced, singer, length, script.
+    static func ranked(_ records: [Record], for song: SongIdentity, strict: Bool = false) -> [Record] {
         let artist = TextNormalizer.normalize(song.artist)
         let wanted = TextNormalizer.normalize(cleanTitle(song.title)).replacingOccurrences(of: " ", with: "")
         /// How much the record's title looks like the one we asked for (spaces and
@@ -318,6 +350,10 @@ public struct LRCLIBClient: Sendable {
             if let text = r.syncedLyrics ?? r.plainLyrics, Script.detect(in: String(text.prefix(400))) != .latin { s += 1.5 }
             return s
         }
-        return records.max { score($0) < score($1) }.flatMap { score($0) > 0 ? $0 : nil }
+        return records.map { ($0, score($0)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    static func bestMatch(_ records: [Record], for song: SongIdentity, strict: Bool = false) -> Record? {
+        ranked(records, for: song, strict: strict).first
     }
 }

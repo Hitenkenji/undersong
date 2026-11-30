@@ -98,4 +98,10 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertEqual(parsed.candidates.first?.title, "Haare Haare")
         XCTAssertTrue(parsed.candidates.contains { $0.title.hasPrefix("Haare Haare (Hum To Dil Se Haare") })
     }
+
+    func testFilmAfterABarIsNotTheSong() {
+        let parsed = MediaTitleParser.parse("Guzarish (Farooq Got Audio Remix) | Ghajini | Hip Hop/Trap Mix")
+        XCTAssertEqual(parsed.candidates.first?.title, "Guzarish")
+        XCTAssertFalse(parsed.candidates.contains { $0.title == "Ghajini" })
+    }
 }

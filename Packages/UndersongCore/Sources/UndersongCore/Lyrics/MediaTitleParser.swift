@@ -116,7 +116,13 @@ public enum MediaTitleParser {
         // "Title | Film | Singer": try the title with each other part as the artist.
         for other in rest.prefix(3) { add(first, other) }
         // "Artist - Title": the other way round.
-        if let second = rest.first, Script.detect(in: second) == .latin { add(second, first) }
+        // Only for a dash before any "|": in "Guzarish | Ghajini | Hip Hop" the second part is
+        // the film, never the song.
+        let beforeBar = text.components(separatedBy: CharacterSet(charactersIn: "|｜•")).first ?? text
+        if let second = rest.first, Script.detect(in: second) == .latin,
+           beforeBar.contains(" - ") || beforeBar.contains(" – ") || beforeBar.contains(" — ") {
+            add(second, first)
+        }
         add(first, "")
         if let film, film.lowercased() != first.lowercased() { add(first, film) }
         return Result(candidates: candidates, mashupSongs: [])

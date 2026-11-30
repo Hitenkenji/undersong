@@ -154,11 +154,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let listening = SharedStore.defaults.stringArray(forKey: "listeningLanguages") ?? ["ur", "hi"]
         // Urdu and Punjabi songs are often captioned in Hindi letters.
         let wanted = (listening + (listening.contains { ["ur", "pa"].contains($0) } ? ["hi"] : [])).compactMap { vision[$0] }
-        var codes = ["en-US"]
-        for code in wanted where !codes.contains(code) && codes.count < 4 {
-            if let match = supported.first(where: { $0 == code }) ?? supported.first(where: { $0.lowercased().hasPrefix(String(code.prefix(2))) }),
-               !codes.contains(match) { codes.append(match) }
+        // Languages in other scripts go first: the reader reads letters by its first language,
+        // and with English first a Hindi title comes out as Latin nonsense ("aşirr A'aşiur |
+        // Baazigar O Baazigar"). English letters still read fine with Hindi first.
+        let nonLatin: Set<String> = ["hi", "mr", "ar", "fa", "ru", "uk", "zh", "ja", "ko", "th"]
+        var first: [String] = [], after: [String] = ["en-US"]
+        for code in wanted where first.count + after.count < 4 {
+            guard let match = supported.first(where: { $0 == code }) ?? supported.first(where: { $0.lowercased().hasPrefix(String(code.prefix(2))) }),
+                  !first.contains(match), !after.contains(match) else { continue }
+            if nonLatin.contains(String(match.prefix(2)).lowercased()) { first.append(match) } else { after.append(match) }
         }
+        let codes = first + after
         chosenLanguages = (codes, now)
         return codes
     }
