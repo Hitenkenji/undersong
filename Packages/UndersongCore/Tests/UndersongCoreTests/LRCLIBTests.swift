@@ -77,4 +77,35 @@ final class LyricsVariantTests: XCTestCase {
         XCTAssertEqual(LRCLIBClient.bestMatch(records, for: typo, strict: true)?.trackName, "Tumse Milke Dil Ka Jo Haal")
         XCTAssertNil(LRCLIBClient.bestMatch([rec("Tumse Milke")], for: odd, strict: true))
     }
+
+    func testEnglishTranslationIsNotTheLyrics() {
+        func rec(_ title: String, _ lines: [String]) -> LRCLIBClient.Record {
+            let synced = lines.enumerated().map { "[00:\(String(format: "%02d", $0.offset * 4)).00]\($0.element)" }.joined(separator: "\n")
+            return LRCLIBClient.Record(id: 1, trackName: title, artistName: "Abhijeet", albumName: nil, duration: nil,
+                                       instrumental: false, plainLyrics: nil, syncedLyrics: synced)
+        }
+        let english = rec("Chori Chori Sapno Mein", [
+            "Someone comes in my dreams secretly", "Someone keeps me awake at night", "My heart has been stolen by you",
+            "I can't sleep without you", "Tell me who you are, my beloved", "Every night you come into my dreams",
+        ])
+        let romanised = rec("Chori Chori Sapno Mein", [
+            "Chori chori sapno mein koi aata hai", "Raaton ko mujhe jagata hai", "Dil mera tune chura liya",
+            "Tere bina neend nahi aati", "Kaun hai tu mujhe bata de", "Har raat tu sapno mein aata hai",
+        ])
+        XCTAssertTrue(LRCLIBClient.isTranslatedCopy(english))
+        XCTAssertFalse(LRCLIBClient.isTranslatedCopy(romanised))
+        XCTAssertThrowsError(try LRCLIBClient.lyrics(from: english))
+        XCTAssertEqual(LRCLIBClient.bestMatch([english, romanised], for: SongIdentity(title: "Chori Chori Sapno Mein", artist: ""))?.syncedLyrics,
+                       romanised.syncedLyrics)
+        // English songs keep their English lyrics, whatever the title.
+        XCTAssertFalse(LRCLIBClient.isTranslatedCopy(rec("Main Street", english.syncedLyrics!.components(separatedBy: "\n"))))
+        XCTAssertFalse(LRCLIBClient.isTranslatedCopy(rec("Do It", english.syncedLyrics!.components(separatedBy: "\n"))))
+        // The translation under each line is dropped, the song's own lines kept.
+        let mixed = rec("Chori Chori Sapno Mein", zip(romanised.syncedLyrics!.components(separatedBy: "\n").map { String($0.dropFirst(10)) },
+                                                       english.syncedLyrics!.components(separatedBy: "\n").map { String($0.dropFirst(10)) })
+                                                   .flatMap { [$0, $1] })
+        let kept = try? LRCLIBClient.lyrics(from: mixed)
+        XCTAssertEqual(kept?.lines.filter { !$0.text.isEmpty }.count, 6)
+        XCTAssertEqual(kept?.lines.first?.text, "Chori chori sapno mein koi aata hai")
+    }
 }

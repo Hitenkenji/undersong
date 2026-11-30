@@ -167,6 +167,9 @@ public struct LRCLIBClient: Sendable {
 
     static func lyrics(from record: Record) throws -> Lyrics {
         if record.instrumental == true { throw Failure.instrumental }
+        // Some uploads of Hindi and Urdu songs are an English translation filed as the lyrics
+        // ("Someone comes in my dreams secretly" for Chori Chori Sapno Mein): never show one.
+        if isTranslatedCopy(record) { throw Failure.notFound }
         var lyrics: Lyrics
         if let synced = record.syncedLyrics, !synced.isEmpty {
             lyrics = LRCParser.parse(synced, source: .community)
@@ -175,10 +178,67 @@ public struct LRCLIBClient: Sendable {
         } else {
             throw Failure.notFound
         }
+        // A copy with the English translation under each line: keep only the song's own lines.
+        if let title = record.trackName, namesHindustaniSong(title), lyrics.script == .latin {
+            let kept = lyrics.lines.filter { $0.text.isEmpty || !isEnglishLine($0.text) }
+            let sung = lyrics.lines.filter { !$0.text.isEmpty }.count
+            let dropped = sung - kept.filter { !$0.text.isEmpty }.count
+            if dropped >= 2, dropped * 5 >= sung { lyrics.lines = kept }
+        }
         lyrics.recordID = record.id
         lyrics.recordArtist = record.artistName
         lyrics.duration = record.duration
         return lyrics
+    }
+
+    /// Common English words that aren't also common in romanised Hindi, Urdu or Punjabi.
+    static let englishLyricWords: Set<String> = [
+        "i", "you", "me", "my", "your", "is", "are", "am", "and", "of", "in", "a", "an", "it", "will", "with", "for",
+        "this", "that", "what", "when", "we", "not", "dont", "can", "cant", "without", "all", "so", "on", "there", "here",
+        "was", "have", "has", "who", "how", "now", "never", "always", "love", "heart", "someone", "somebody", "comes", "come",
+        "keeps", "keep", "awake", "dreams", "dream", "night", "eyes", "know", "just", "like", "from", "at", "by", "if", "but",
+        "or", "yes", "only", "one", "why", "where", "feel", "see", "said", "say", "her", "his", "she", "he", "they", "them",
+        "our", "us", "been", "be", "would", "could", "should", "life", "world", "every", "into", "away", "again", "still",
+        "let", "go", "goes", "gone", "came", "even", "more", "than", "then", "too", "very", "these", "those", "secretly",
+        "beloved", "o", "oh", "its", "im", "youre", "ive", "ill", "get", "got", "give", "take", "tell", "look", "want",
+    ]
+
+    static func englishShare(_ text: String) -> (english: Double, romanised: Double, words: Int) {
+        let words = TextNormalizer.tokens(text.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: ""))
+        guard !words.isEmpty else { return (0, 0, 0) }
+        let english = words.filter { englishLyricWords.contains($0) && !ScreenTextInterpreter.romanisedWords.contains($0) }.count
+        let romanised = words.filter { ScreenTextInterpreter.romanisedWords.contains($0) && !englishLyricWords.contains($0) }.count
+        return (Double(english) / Double(words.count), Double(romanised) / Double(words.count), words.count)
+    }
+
+    static func isEnglishLine(_ text: String) -> Bool {
+        let share = englishShare(text)
+        return share.words >= 3 && share.english >= 0.25 && share.romanised <= 0.1
+    }
+
+    /// A title in romanised Hindi, Urdu or Punjabi: "Chori Chori Sapno Mein", "Tum Hi Ho".
+    /// Words that are also English ("Main Street", "Do It", "Oh Baby") don't count.
+    static func namesHindustaniSong(_ title: String) -> Bool {
+        let words = TextNormalizer.tokens(cleanTitle(title))
+        let strong = words.filter { ScreenTextInterpreter.romanisedWords.contains($0) && !englishLyricWords.contains($0) && !alsoEnglish.contains($0) }.count
+        let english = words.filter { englishLyricWords.contains($0) }.count
+        return strong > 0 && strong >= english
+    }
+
+    static let alsoEnglish: Set<String> = [
+        "main", "man", "do", "to", "the", "hi", "pal", "ya", "baby", "oh", "ooh", "hey", "rang", "sang", "bin", "par", "pe",
+        "nu", "di", "da", "ve", "re", "ek", "bas", "tab", "kar", "din", "le", "lo", "de", "ja", "aa", "ho", "na", "ne", "ji",
+        "ab", "jab", "sab", "ko", "ka", "ke", "ki", "se", "ye", "wo", "tu", "hum", "ham", "mann", "nain", "chal", "jee", "rab",
+        "baar", "toh", "hare", "fir", "mai", "mahi",
+    ]
+
+    /// An English translation uploaded as a Hindi, Urdu or Punjabi song's lyrics.
+    static func isTranslatedCopy(_ record: Record) -> Bool {
+        guard let title = record.trackName, namesHindustaniSong(title),
+              let text = record.plainLyrics ?? record.syncedLyrics.map({ $0.replacingOccurrences(of: #"\[[0-9:.]+\]"#, with: " ", options: .regularExpression) }),
+              Script.detect(in: String(text.prefix(600))) == .latin else { return false }
+        let share = englishShare(text)
+        return share.words >= 20 && share.english >= 0.15 && share.english > share.romanised * 3
     }
 
     /// One LRCLIB record by its id: the exact copy that worked before.
@@ -218,6 +278,7 @@ public struct LRCLIBClient: Sendable {
                 if diff > 10 { s -= 3 } else { s += 1 - diff / 10 }
             }
             if r.instrumental == true { s -= 5 }
+            if isTranslatedCopy(r) { return -10 }
             // Prefer lyrics in the song's own script (Devanagari, Urdu, Arabic…) over a
             // version in English letters: they translate far better.
             if let text = r.syncedLyrics ?? r.plainLyrics, Script.detect(in: String(text.prefix(400))) != .latin { s += 1.5 }
