@@ -95,6 +95,12 @@ final class CloudSinging: @unchecked Sendable {
         var sum = 0.0
         for sample in clip { let x = Double(sample); sum += x * x }
         let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
+        // Near silence (a pause, a quiet bridge): the hearing engines make words up in it.
+        guard rms >= 0.006 else {
+            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms))), not sent")
+            lock.withLock { inFlight = false }
+            return
+        }
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
         let start = end - latency - Double(clip.count) / Self.sampleRate
         Task { [weak self] in
@@ -113,7 +119,7 @@ final class CloudSinging: @unchecked Sendable {
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
-            if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) {
+            if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) || Self.loopsOverQuiet(text, level: rms) {
                 print("[Undersong] singing online: ignored a made-up phrase")
                 return
             }
@@ -126,6 +132,17 @@ final class CloudSinging: @unchecked Sendable {
                                 "thank you for watching", "thanks for watching", "please subscribe", "subscribe to",
                                 "subtitles by", "amara.org", "字幕", "спасибо за просмотр", "продолжение следует",
                                 "देखने के लिए धन्यवाद", "सब्सक्राइब"]
+
+    /// One or two words over and over ("झाल झाल झाल झाल") from a quiet clip: the engine
+    /// looping on nothing. A loud clip can really be a chorus ("haare haare haare").
+    static func loopsOverQuiet(_ text: String, level: Double) -> Bool {
+        let tokens = TextNormalizer.tokens(text)
+        guard tokens.count >= 3 else { return false }
+        let distinct = Set(tokens).count
+        if distinct <= 2, level < 0.03 { return true }
+        // A long run of one word is a loop at any level.
+        return tokens.count >= 8 && Double(distinct) / Double(tokens.count) < 0.2
+    }
 
     /// Whisper sometimes writes out its prompt when it hears no voice. The prompt is the
     /// song's words in alphabetical order, so a run of them in that order is the prompt.

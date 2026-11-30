@@ -212,6 +212,12 @@ final class LyricsSession {
         }
         // Copies remembered before only timed lyrics were saved may be plain text.
         guard let lyrics, !lyrics.lines.isEmpty, lyrics.isSynced, lastScreenTitle == title else { return false }
+        // A snippet (a 96 s cover of the hook) can't follow a whole video: look it up afresh.
+        if let length = m.videoLength, let copy = lyrics.duration, copy < length * 0.75 {
+            print("[Undersong] memory: the copy remembered for \(title) is \(Int(copy)) s, the video \(Int(length)) s: looking again")
+            memory.forget(key)
+            return false
+        }
         print("[Undersong] memory: \(title) is \(m.identity.title), as confirmed before")
         let now = SessionClock.now
         medley = MedleyTracker()

@@ -47,6 +47,10 @@ public enum MediaTitleParser {
             .replacingOccurrences(of: "｜", with: "|")
             // "||" read off the screen as "II": "Dil Kehta Hai II Banger".
             .replacingOccurrences(of: #"\s(II|ll|Il|lI)\s"#, with: " | ", options: .regularExpression)
+            // A single "|" read as "I" after a closing quote: 'Haare Haare" I Juh Beats'.
+            .replacingOccurrences(of: #"["”’')\]]\s+[Il]\s+"#, with: " | ", options: .regularExpression)
+            // A stray quote left at a word's end is the reader's, not the title's.
+            .replacingOccurrences(of: #"(?<=\w)["”]"#, with: "", options: .regularExpression)
             .components(separatedBy: CharacterSet(charactersIn: "|•–—:"))
             .flatMap { $0.components(separatedBy: " - ") }
             .map(clean)

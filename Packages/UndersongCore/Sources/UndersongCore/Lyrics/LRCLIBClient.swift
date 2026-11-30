@@ -286,6 +286,8 @@ public struct LRCLIBClient: Sendable {
             }
             if r.instrumental == true { s -= 5 }
             if isTranslatedCopy(r) { return -10 }
+            // With no length to go by, a snippet (a 90 s cover of the hook) loses to the whole song.
+            if song.duration == nil, let d = r.duration, d < 120 { s -= 1.5 }
             // Prefer lyrics in the song's own script (Devanagari, Urdu, Arabic…) over a
             // version in English letters: they translate far better.
             if let text = r.syncedLyrics ?? r.plainLyrics, Script.detect(in: String(text.prefix(400))) != .latin { s += 1.5 }

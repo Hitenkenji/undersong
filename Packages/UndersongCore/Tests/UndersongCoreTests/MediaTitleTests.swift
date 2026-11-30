@@ -69,4 +69,8 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertFalse(MediaTitleParser.changesSpeed("Tum Hi Ho (Lyrics)"))
         XCTAssertFalse(MediaTitleParser.changesSpeed("Slow Motion Angreza"))
     }
+
+    func testSeparatorMisreadAfterAQuote() {
+        XCTAssertEqual(MediaTitleParser.parse("Haare Haare\" I Juh Beats Remix").candidates.first?.title, "Haare Haare")
+    }
 }

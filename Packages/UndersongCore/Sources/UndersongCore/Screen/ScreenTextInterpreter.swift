@@ -80,7 +80,7 @@ public struct ScreenTextInterpreter: Sendable {
     /// "Remix", "Mix", "Live", "Clip" or "You", which are also YouTube's buttons and chips.
     /// A name ending in a position ("Bollywood farooq 1/19") is the playlist panel's header.
     static let notTitleWords = try! NSRegularExpression(
-        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|comments?|shorts|live chat|up next|autoplay|sponsored|most replayed|price drop|in this video|hearing devices|free trial|try (it )?free)\b|\bfor \d+ (days?|weeks?|months?)\b|^\d+(\.\d+)?\s?[KMB]\b|•|@\w+|\s\d{1,3}\s*/\s*\d{1,4}\s*$"#,
+        pattern: #"\b(views?|ago|subscribe[sd]?|subscribers|comments?|shorts|live chat|up next|autoplay|sponsored|most replayed|price drop|in this video|hearing devices|free trial|try (it )?free)\b|\bfor \d+ (days?|weeks?|months?)\b|^\d+(\.\d+)?\s?[KMB]\b|•|@\w+|\s\d{1,3}\s*/\s*\d{1,4}\s*$|^\s*\d{1,2}(:\d{2}){1,2}\s*/\s*\d{1,2}(:\d{2}){1,2}"#,
         options: [.caseInsensitive])
 
     static let adMarkers = try! NSRegularExpression(
