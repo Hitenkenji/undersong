@@ -1270,6 +1270,16 @@ final class LyricsSession {
         // Shazam sometimes knows the mashup video itself ("90s Love Mashup"). That has no
         // lyrics of its own: switch to mashup mode and keep naming each part instead.
         if MediaTitleParser.mashupWords.contains(where: identity.title.lowercased().contains) {
+            // The video on screen is one song (a remix of it shares a mashup's parts): a
+            // recognised mashup track doesn't make it a mashup. Only its own title can.
+            if !mashupMode, isScreenReading, let onScreen = lastScreenTitle, Self.looksLikeSongTitle(onScreen),
+               !MediaTitleParser.mashupWords.contains(where: onScreen.lowercased().contains), !MediaTitleParser.parse(onScreen).isMashup {
+                if now - lastTitleFirstLog > 15 {
+                    lastTitleFirstLog = now
+                    print("[Undersong] match \(identity.title): a mashup track, but the video on screen is one song: ignored")
+                }
+                return
+            }
             if !mashupMode { print("[Undersong] mashup mode: \(identity.title)") }
             mashupMode = true
             recognizer.shortWindows = true
