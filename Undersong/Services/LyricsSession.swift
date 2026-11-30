@@ -1262,6 +1262,9 @@ final class LyricsSession {
         return !(a.contains(b) || b.contains(a)) && TextNormalizer.similarity(a, b) < 0.6
     }
 
+    /// Songs whose timed copy was already looked for after recognition placed untimed lyrics.
+    private var timedCopyTried = Set<String>()
+
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
         if viaMic, adShowing || SessionClock.now - adSeenAt < 6 {
             print("[Undersong] ignoring \(identity.title): an ad is (or just was) playing")
@@ -1326,6 +1329,18 @@ final class LyricsSession {
         if let song, song.stableKey == key || Self.songGroup(song) == group {
             lastCurrentMatchAt = now
             tentativeSong = nil
+            // The lyrics showing have no timing, but recognition knows the recording and where
+            // in it we are: find its timed copy and start right there.
+            if let shown = lyrics, !shown.isSynced, !shown.lines.isEmpty, settings.useCommunityLyrics,
+               timedCopyTried.insert(group).inserted {
+                let shownKey = song.stableKey
+                Task { [weak self] in
+                    guard let self, let timed = await self.fetchCommunityLyrics(identity), timed.isSynced,
+                          self.song?.stableKey == shownKey, self.lyrics?.isSynced == false else { return }
+                    print("[Undersong] \(identity.title): recognition found a timed copy for the untimed lyrics, following it")
+                    await self.present(timed, for: song, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
+                }
+            }
             let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
             // Recognition puts the song far from where the video's clock did: this video's
@@ -3539,6 +3554,7 @@ final class LyricsSession {
     private func reset() {
         // A restart (the floating window's ▶) should pick the title on screen up again at once.
         triedScreenTitles = []
+        timedCopyTried = []
         mashupMode = false
         micPreferred = false
         micTrialUntil = 0

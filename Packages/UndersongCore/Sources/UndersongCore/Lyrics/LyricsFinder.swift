@@ -185,7 +185,10 @@ public struct LyricsFinder: Sendable {
                 // A label with nothing but "Remix" in it: only the length can tell which one.
                 if distinctive.isEmpty, length == nil || record.duration == nil { continue }
                 if let length, let d = record.duration, abs(d - length) > 4 { continue }
-                guard let lyrics = try? LRCLIBClient.lyrics(from: record), lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else { continue }
+                // Only a timed copy: an untimed one of the remix has nothing over the original's
+                // timed lyrics, which the remix's singing can be followed on.
+                guard let lyrics = try? LRCLIBClient.lyrics(from: record), lyrics.isSynced,
+                      lyrics.lines.filter({ !$0.text.isEmpty }).count >= 4 else { continue }
                 let identity = SongIdentity(title: record.trackName ?? song, artist: record.artistName ?? "", duration: record.duration)
                 return (identity, Found(lyrics: lyrics, sourceName: "LRCLIB (this version)"))
             }

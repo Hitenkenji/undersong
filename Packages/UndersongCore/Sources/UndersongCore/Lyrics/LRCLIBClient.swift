@@ -359,7 +359,12 @@ public struct LRCLIBClient: Sendable {
             // A search can return any song that shares a word: never show the wrong one.
             if t < 0.6 { return -10 }
             s += t * 3
-            if r.syncedLyrics?.isEmpty == false { s += 2 }
+            if r.syncedLyrics?.isEmpty == false {
+                s += 2
+                // With no length to go by (a remix), timing is what lets the lyrics follow
+                // the video at all: an untimed copy only reads along.
+                if song.duration == nil { s += 1.5 }
+            }
             if let a = r.artistName, TextNormalizer.similarity(TextNormalizer.normalize(a), artist) > 0.7 { s += 2 }
             if let d = song.duration, let rd = r.duration {
                 let diff = abs(d - rd)

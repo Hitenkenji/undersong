@@ -3,7 +3,7 @@ import XCTest
 
 final class DescriptionLyricsTests: XCTestCase {
     // Made-up verses in the shape of a lyrical upload's description.
-    let description = """
+    let sample = """
     Presenting the lyrical video of a song from the film.
     Singer: Some Singer
     Music Director - Some Composer
@@ -25,7 +25,7 @@ final class DescriptionLyricsTests: XCTestCase {
     """
 
     func testFindsTheVersesUnderTheCredits() throws {
-        let lyrics = try XCTUnwrap(DescriptionLyrics.extract(description))
+        let lyrics = try XCTUnwrap(DescriptionLyrics.extract(sample))
         let sung = lyrics.lines.filter { !$0.text.isEmpty }.map(\.text)
         XCTAssertEqual(sung.count, 8)
         XCTAssertEqual(sung.first, "Chanda ki raat hai, dil mera saath hai")
@@ -41,7 +41,7 @@ final class DescriptionLyricsTests: XCTestCase {
     }
 
     func testDescriptionWithoutLyricsKeepsTheRest() {
-        let kept = DescriptionLyrics.withoutLyrics(description)
+        let kept = DescriptionLyrics.withoutLyrics(sample)
         XCTAssertTrue(kept.removed)
         XCTAssertTrue(kept.text.contains("Singer: Some Singer"))
         XCTAssertFalse(kept.text.contains("Chanda ki raat"))

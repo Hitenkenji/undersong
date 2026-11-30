@@ -146,4 +146,14 @@ final class LRCLIBCopyChoiceTests: XCTestCase {
         XCTAssertNil(LRCLIBClient.bestMatch([rec(1, 418, lines: 2)], for: song))
         XCTAssertEqual(LRCLIBClient.bestMatch([rec(1, 418, lines: 2), rec(2, 300)], for: song)?.id, 2)
     }
+
+    func testARemixGetsATimedCopyOverAnUntimedOne() {
+        // No length to go by: the timed copy, even in English letters, beats an untimed one
+        // in Hindi letters, so the lyrics can follow the video.
+        let remix = SongIdentity(title: "Baadshah O Baadshah", artist: "")
+        var untimed = rec(2, 300)
+        untimed.syncedLyrics = nil
+        untimed.plainLyrics = (0..<8).map { "बादशाह ओ बादशाह \($0)" }.joined(separator: "\n")
+        XCTAssertEqual(LRCLIBClient.bestMatch([untimed, rec(1, 400)], for: remix)?.id, 1)
+    }
 }
