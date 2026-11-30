@@ -1133,8 +1133,10 @@ final class LyricsSession {
     }
 
     /// "scorecard: …", once a song ends or gives way to another.
+    private var scoredKeys: Set<String> = []
+
     private func logScorecard() {
-        guard let song else { return }
+        guard let song, score.lyricsAfter != nil, scoredKeys.insert(song.stableKey + "|" + (lastScreenTitle ?? "")).inserted else { return }
         let covered = score.singing > 5 ? "\(Int(score.singingWithLine / score.singing * 100))%" : "-"
         let key = song.stableKey
         let target = settings.targetLanguage
@@ -1150,10 +1152,10 @@ final class LyricsSession {
     /// Asks how the lyrics were once a song has been shown a while and then ends (it
     /// played out, the next video came on, or listening stopped).
     private func offerRating() {
+        logScorecard()
         guard let song, let started = songStartedAt, SessionClock.now - started > 30, lyrics?.lines.isEmpty == false else { return }
         let key = mashupMode ? "mashup:" + (mashupName ?? lastScreenTitle ?? song.stableKey) : song.stableKey
         guard offeredRatings.insert(key).inserted else { return }
-        logScorecard()
         songToRate = SongToRate(identity: song, videoTitle: mashupMode ? (mashupName ?? lastScreenTitle) : lastScreenTitle,
                                 source: lyricsCredit, recordID: lyrics?.recordID, mashup: mashupMode, timing: timingToShare())
         if songToRate?.timing != nil { print("[Undersong] share timing: this remix's timing can be shared") }
@@ -3837,6 +3839,7 @@ final class LyricsSession {
         verifiedGroups = []
         unbackedGroups = []
         songStartedKeyForScore = nil
+        scoredKeys = []
         timingKey = nil
         stickers = []
         captionSpans = [:]
