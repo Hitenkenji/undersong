@@ -159,7 +159,11 @@ final class LyricsSession {
             check = .unconfirmed
         }
         if check != lyricsCheck { lyricsCheck = check }
-        if check == .matched, now - lastMemorySave > 20 { rememberWhatWorks(at: now) }
+        if check == .matched, now - lastMemorySave > 20 {
+            // Confirmed as this song: make sure the copy is this video's cut before it's remembered.
+            Task { [weak self] in await self?.recheckCopyLength() }
+            rememberWhatWorks(at: now)
+        }
 
         var time: String?
         let playAt = heldAt ?? now
@@ -3123,7 +3127,41 @@ final class LyricsSession {
     private var playerOffsetSettled = false
 
     /// The video's length from its time label, and the title it was read under.
-    private var playerDuration: (length: TimeInterval, title: String?)?
+    private var playerDuration: (length: TimeInterval, title: String?)? {
+        didSet {
+            guard let now = playerDuration, now.length != oldValue?.length || now.title != oldValue?.title else { return }
+            Task { [weak self] in await self?.recheckCopyLength() }
+        }
+    }
+    /// Song and video already checked for a copy timed like the video.
+    private var lengthCheckedFor: String?
+
+    /// The lyrics were chosen before the video's length was known (or by a path that
+    /// doesn't weigh it): when the copy showing is clearly another cut's length (a 246 s
+    /// cover for a 344 s video), look for one timed like this video and switch to it.
+    private func recheckCopyLength() async {
+        guard let song, let shown = lyrics, shown.isSynced, let have = shown.duration,
+              let title = lastScreenTitle, let video = playerDuration, video.title == title,
+              (60...600).contains(video.length), abs(have - video.length) > 8,
+              MediaTitleParser.versionLabel(title).map(MediaTitleParser.isRearranged) != true,
+              !MediaTitleParser.changesSpeed(title), !mashupMode, !medley.isMashup, versionLyricsFor != title else { return }
+        let key = song.stableKey + "|" + title
+        guard lengthCheckedFor != key else { return }
+        lengthCheckedFor = key
+        var wanted = song
+        wanted.duration = video.length
+        guard let found = await lyricsFinder.find(wanted), found.lyrics.isSynced, let length = found.lyrics.duration,
+              abs(length - video.length) <= 5, found.lyrics.recordID != shown.recordID,
+              self.song?.stableKey == song.stableKey, lastScreenTitle == title else {
+            print("[Undersong] \(song.title): the lyrics are \(Int(have)) s for a \(Int(video.length)) s video, and no copy is closer")
+            return
+        }
+        print("[Undersong] \(song.title): a copy timed like this video (\(Int(length)) s, LRCLIB \(found.lyrics.recordID.map(String.init) ?? "-")) replaces the \(Int(have)) s one")
+        // Another cut has other times: placed again from the next reading.
+        medley = MedleyTracker()
+        songLyrics = [:]
+        await present(found.lyrics, for: song, sourceName: found.sourceName)
+    }
     private var videoLengthLookups: Set<String> = []
     private var lastBar: (time: TimeInterval, y: Double, clock: TimeInterval)?
 
