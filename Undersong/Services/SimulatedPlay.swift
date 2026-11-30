@@ -1,0 +1,95 @@
+import Foundation
+
+/// Test builds on the Mac's iPhone Simulator: plays a test video's sound and title into
+/// the app exactly where screen reading would (the phone-sound pipe and the screen text in
+/// the App Group, see `AppAudioPipe` and the broadcast extension), so the real app can be
+/// run on a list of videos and scored from its log, with no phone.
+///
+/// Turned on by environment variables when the app is launched:
+///   UNDERSONG_SIM_AUDIO   a file of 16-bit little-endian mono PCM (ffmpeg -f s16le -ac 1 -ar 16000)
+///   UNDERSONG_SIM_RATE    its sample rate (default 16000)
+///   UNDERSONG_SIM_TITLE   the video's title, as YouTube shows it under the player
+///   UNDERSONG_SIM_CHANNEL the channel's handle, e.g. @farooqgotaudio (optional)
+///   UNDERSONG_SIM_START   seconds of the file to skip (optional)
+/// It prints "[Undersong] simulated play: done" a few seconds after the sound ends.
+enum SimulatedPlay {
+    #if DEBUG
+    static let environment = ProcessInfo.processInfo.environment
+    static var isOn: Bool { environment["UNDERSONG_SIM_AUDIO"] != nil }
+    #else
+    static let isOn = false
+    #endif
+
+    #if DEBUG
+    /// Called on the main thread once the sound has ended (the app stops listening, which
+    /// logs the play's scorecard).
+    nonisolated(unsafe) static var onDone: (() -> Void)?
+
+    static func start() {
+        guard let path = environment["UNDERSONG_SIM_AUDIO"], let title = environment["UNDERSONG_SIM_TITLE"],
+              let audio = FileManager.default.contents(atPath: path), let pipe = AppAudioPipe.fileURL else {
+            print("[Undersong] simulated play: missing UNDERSONG_SIM_AUDIO / UNDERSONG_SIM_TITLE, or the file")
+            return
+        }
+        let rate = Double(environment["UNDERSONG_SIM_RATE"] ?? "") ?? 16000
+        let skip = Int((Double(environment["UNDERSONG_SIM_START"] ?? "") ?? 0) * rate) * 2
+        let samples = audio.dropFirst(min(audio.count, skip))
+        let length = Double(samples.count / 2) / rate
+        let channel = environment["UNDERSONG_SIM_CHANNEL"]
+        print("[Undersong] simulated play: \"\(title)\", \(Int(length)) s of sound at \(Int(rate)) Hz")
+
+        let d = SharedStore.defaults
+        FileManager.default.createFile(atPath: pipe.path, contents: nil)
+        d.set(rate, forKey: AppAudioPipe.Key.sampleRate)
+        d.set(Date().timeIntervalSince1970, forKey: AppAudioPipe.Key.generation)
+        d.set(true, forKey: SharedStore.Key.screenReading)
+
+        Thread.detachNewThread {
+            guard let handle = try? FileHandle(forWritingTo: pipe) else { return }
+            let started = Date()
+            let bytesPerSecond = Int(rate) * 2
+            var written = 0
+            var lastScreen = -1.0
+            while written < samples.count {
+                let elapsed = Date().timeIntervalSince(started)
+                // The sound, in real time, a tenth of a second at a time (as ReplayKit hands it over).
+                let due = min(samples.count, Int(elapsed * Double(bytesPerSecond)) / 2 * 2)
+                if due > written {
+                    let start = samples.startIndex + written
+                    try? handle.write(contentsOf: samples[start..<(samples.startIndex + due)])
+                    written = due
+                }
+                let now = Date().timeIntervalSince1970
+                d.set(now, forKey: SharedStore.Key.screenReadingBeat)
+                // The bar several times a second, the screen's text about once a second.
+                let bar = min(1, elapsed / max(length, 1))
+                let step = 1.0 / 1179
+                if let data = try? JSONSerialization.data(withJSONObject: ["at": now, "bar": bar, "barStep": step, "barY": 0.262]) {
+                    d.set(data, forKey: SharedStore.Key.screenBar)
+                }
+                if elapsed - lastScreen >= 1 {
+                    lastScreen = elapsed
+                    var items: [[String: Any]] = [
+                        ["t": title, "x": 0.04, "y": 0.40, "w": 0.9, "h": 0.026],
+                        ["t": "1.2M views  3y ago  ...more", "x": 0.04, "y": 0.45, "w": 0.6, "h": 0.016],
+                    ]
+                    if let channel { items.append(["t": channel, "x": 0.16, "y": 0.49, "w": 0.4, "h": 0.016]) }
+                    let body: [String: Any] = ["at": now, "items": items, "landscape": false, "langs": ["hi-IN", "en-US"],
+                                               "bar": bar, "barStep": step, "barY": 0.262]
+                    if let data = try? JSONSerialization.data(withJSONObject: body) { d.set(data, forKey: SharedStore.Key.screenText) }
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            try? handle.close()
+            print("[Undersong] simulated play: the sound ended")
+            // A few seconds of silence, as when a video ends, then stop.
+            Thread.sleep(forTimeInterval: 8)
+            d.set(false, forKey: SharedStore.Key.screenReading)
+            DispatchQueue.main.async {
+                onDone?()
+                print("[Undersong] simulated play: done")
+            }
+        }
+    }
+    #endif
+}

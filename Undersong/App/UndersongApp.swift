@@ -48,10 +48,21 @@ struct UndersongApp: App {
                 // Test builds send their decision log back for each run (see TestLog).
                 TestLog.shared.start()
                 #endif
+                #if DEBUG
+                if SimulatedPlay.isOn { settings.hasOnboarded = true }
+                #endif
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)
                 }
+                #if DEBUG
+                // On the Mac's Simulator: play a test video into the app (see SimulatedPlay).
+                if SimulatedPlay.isOn, let session {
+                    SimulatedPlay.onDone = { session.stop() }
+                    SimulatedPlay.start()
+                    await session.start()
+                }
+                #endif
                 await subscriptions.start()
             }
         }

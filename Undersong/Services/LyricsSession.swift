@@ -2045,7 +2045,7 @@ final class LyricsSession {
         }
         // Our own floating window shows up in the recording: don't read it back.
         // Undersong itself on screen (its own app, not a video): nothing to read.
-        guard UIApplication.shared.applicationState != .active else { return }
+        guard UIApplication.shared.applicationState != .active || SimulatedPlay.isOn else { return }
         let own = [currentLine, nextLine].compactMap { $0 }.flatMap { [$0.text, $0.translation, $0.transliteration].compactMap { $0 } }
             + [song?.title, song?.artist, syncNote, waitingTitle, shownTime, statusLine, lyricsCredit].compactMap { $0 } + Self.ownPhrases
         let reading = screenReader.read(items, ignoring: own, landscape: body["landscape"] as? Bool ?? false)
@@ -3098,7 +3098,7 @@ final class LyricsSession {
               let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double else { return }
         lastQuickBarStamp = at
         let age = Date().timeIntervalSince1970 - at
-        guard age < 2, UIApplication.shared.applicationState != .active, !adShowing else { return }
+        guard age < 2, UIApplication.shared.applicationState != .active || SimulatedPlay.isOn, !adShowing else { return }
         lastQuickBarAt = SessionClock.now
         useBar(bar, step: step, y: barY, seenAt: SessionClock.now - age)
     }
