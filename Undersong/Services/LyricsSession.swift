@@ -1634,8 +1634,15 @@ final class LyricsSession {
 
         // The song's own lyrics are looked up straight away, alongside the version's below,
         // so whichever is needed is ready as soon as it can be.
-        let finder = lyricsFinder, guesses = parsed.candidates
-        let general = Task { await finder.find(candidates: guesses) }
+        // The video's length, when the player showed it: the copy timed for this cut of the
+        // song (film or album) is the one LRCLIB ranks first. Not for remixes, which differ.
+        var guesses = parsed.candidates
+        if let length = playerDuration.flatMap({ $0.title == raw ? $0.length : nil }),
+           MediaTitleParser.versionLabel(raw).map(MediaTitleParser.isRearranged) != true, !MediaTitleParser.changesSpeed(raw) {
+            guesses = guesses.map { var g = $0; if g.duration == nil { g.duration = length }; return g }
+        }
+        let finder = lyricsFinder
+        let general = Task { [guesses] in await finder.find(candidates: guesses) }
         // A remix or other rearranged version: its own lyrics first, when LRCLIB has them.
         // Screen titles are often cut short ("(Farooq Got Audic…"): the video's full title
         // names the version.
