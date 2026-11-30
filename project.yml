@@ -13,6 +13,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
     UNDERSONG_API_TOKEN: ""         # must match the Worker's APP_TOKEN secret
+    UNDERSONG_TESTER: ""            # "1" on builds installed for testers: Pro features unlocked
 packages:
   UndersongCore:
     path: Packages/UndersongCore
@@ -52,6 +53,7 @@ targets:
             CFBundleURLSchemes: [undersong]
         UndersongAPIBase: $(UNDERSONG_API_BASE)
         UndersongAPIToken: $(UNDERSONG_API_TOKEN)
+        UndersongTester: $(UNDERSONG_TESTER)
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
