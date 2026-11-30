@@ -9,9 +9,12 @@ public struct MashupTimeline: Equatable, Sendable {
     public struct Entry: Equatable, Sendable {
         /// Seconds into the video.
         public var start: TimeInterval
+        /// Where this part ends, when the list says ("Song: (0:22 - 1:05)").
+        public var end: TimeInterval?
         public var title: String
-        public init(start: TimeInterval, title: String) {
+        public init(start: TimeInterval, end: TimeInterval? = nil, title: String) {
             self.start = start
+            self.end = end
             self.title = title
         }
         /// Songs to look up for this entry, likeliest first.
@@ -47,9 +50,21 @@ public struct MashupTimeline: Equatable, Sendable {
     public static func parse(_ text: String) -> MashupTimeline? {
         var entries: [Entry] = []
         for rawLine in text.components(separatedBy: .newlines) {
+            // Times written as links ("[00:22](https://www.youtube.com/watch?t=22s)") are just times.
             let line = rawLine.trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: #"\[(\d{1,2}(?::\d{2}){1,2})\]\([^)\s]*\)"#, with: "$1", options: .regularExpression)
             let stamps = timestamps(in: line)
             guard !stamps.isEmpty else { continue }
+
+            // "Pehli Baar Dil Yun Beqarar Hua Hai: (00:22 - 01:05), (06:44 - 07:06)": the song
+            // first, then every part of the video it's sung in.
+            if let parts = ranges(in: line, stamps: stamps) {
+                let title = cleanTitle(String(line[..<stamps[0].range.lowerBound]))
+                if !title.isEmpty, !isNoise(title) {
+                    for part in parts { entries.append(Entry(start: part.start, end: part.end, title: title)) }
+                    continue
+                }
+            }
 
             // "Includes "Aaja Maiya" (3:21) and "Are Re Are" (6:44)": each quoted title
             // takes the time written right after it.
@@ -121,6 +136,26 @@ public struct MashupTimeline: Equatable, Sendable {
             let hours = group(1) ?? 0
             return Stamp(range: range, seconds: hours * 3600 + minutes * 60 + seconds)
         }
+    }
+
+    /// The line's times as "start - end" pairs, when that's all they are and nothing but
+    /// brackets and commas follow the last one. Nil otherwise.
+    static func ranges(in line: String, stamps: [Stamp]) -> [(start: TimeInterval, end: TimeInterval)]? {
+        guard stamps.count >= 2, stamps.count % 2 == 0 else { return nil }
+        func between(_ a: Stamp, _ b: Stamp) -> String { String(line[a.range.upperBound..<b.range.lowerBound]) }
+        var parts: [(start: TimeInterval, end: TimeInterval)] = []
+        for i in stride(from: 0, to: stamps.count, by: 2) {
+            let dash = between(stamps[i], stamps[i + 1]).trimmingCharacters(in: CharacterSet(charactersIn: " ()[]"))
+            guard ["-", "–", "—", "~", "to"].contains(dash.lowercased()), stamps[i + 1].seconds > stamps[i].seconds else { return nil }
+            if i + 2 < stamps.count {
+                let gap = between(stamps[i + 1], stamps[i + 2]).trimmingCharacters(in: CharacterSet(charactersIn: " ()[],;&|"))
+                guard gap.isEmpty || gap.lowercased() == "and" else { return nil }
+            }
+            parts.append((stamps[i].seconds, stamps[i + 1].seconds))
+        }
+        let rest = line[stamps[stamps.count - 1].range.upperBound...]
+        guard rest.allSatisfy({ " ()[],;.".contains($0) }) else { return nil }
+        return parts
     }
 
     static func quotedTitles(in line: String) -> [(text: String, range: Range<String.Index>)] {

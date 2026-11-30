@@ -136,6 +136,12 @@ public enum MediaTitleParser {
 
     /// A version whose timeline differs from the original's (a remix rearranges the song),
     /// as opposed to one that keeps it (vocals only, a lyric video, slowed).
+    /// A title for an upload played at another speed: "Slowed + Reverb", "Sped Up", "Nightcore".
+    public static func changesSpeed(_ title: String) -> Bool {
+        title.range(of: #"\b(slowed|slow(ed)?\s*\+?\s*reverb|sped\s*up|speed\s*up|nightcore|daycore|0\.\d{1,2}x)\b"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     public static func isRearranged(_ label: String) -> Bool {
         label.range(of: #"\b(remix|re-?mix|mix|edit|bootleg|rework|flip|trap|refix|club|dj|mashup|medley)\b"#,
                     options: [.regularExpression, .caseInsensitive]) != nil

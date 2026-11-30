@@ -95,4 +95,29 @@ final class MashupTimelineTests: XCTestCase {
         let t = try XCTUnwrap(MashupTimeline.fromChapters([("Intro", 0), ("Tujhe Dekha To", 12), ("Pyar Aaya", 95)]))
         XCTAssertEqual(t.entries.map(\.title), ["Tujhe Dekha To", "Pyar Aaya"])
     }
+
+    func testSongsWithTheirPartsOfTheVideo() {
+        let plain = """
+        * Pehli Baar Dil Yun Beqarar Hua Hai: (00:22 - 01:05), (06:44 - 07:06), (14:28 - 14:51)
+        * Humko Humise Chura Lo: (01:26 - 01:56), (14:51 - 15:13)
+        * Koi Ladki Hai: (18:15 - 18:35)
+        """
+        let timeline = MashupTimeline.parse(plain)
+        XCTAssertEqual(timeline?.entries.count, 6)
+        XCTAssertEqual(timeline?.entries.first, MashupTimeline.Entry(start: 22, end: 65, title: "Pehli Baar Dil Yun Beqarar Hua Hai"))
+        XCTAssertEqual(timeline?.entry(at: 90)?.entry.title, "Humko Humise Chura Lo")
+        XCTAssertEqual(timeline?.entry(at: 410)?.entry.title, "Pehli Baar Dil Yun Beqarar Hua Hai")
+        XCTAssertEqual(timeline?.entry(at: 880)?.entry.title, "Pehli Baar Dil Yun Beqarar Hua Hai")
+        XCTAssertEqual(timeline?.entry(at: 895)?.entry.title, "Humko Humise Chura Lo")
+        XCTAssertEqual(timeline?.entry(at: 1100)?.entry.title, "Koi Ladki Hai")
+
+        let linked = """
+        * Main Yahan Hoon: ([02:09](https://www.youtube.com/watch?t=129s) - [02:30](https://www.youtube.com/watch?t=150s)), ([16:45](https://www.youtube.com/watch?t=1005s) - [17:09](https://www.youtube.com/watch?t=1029s))
+        * Har Dil Jo Pyar Karega: ([31:07](https://www.youtube.com/watch?t=1867s) - [31:25](https://www.youtube.com/watch?t=1885s))
+        """
+        let fromLinks = MashupTimeline.parse(linked)
+        XCTAssertEqual(fromLinks?.entries.map(\.title), ["Main Yahan Hoon", "Main Yahan Hoon", "Har Dil Jo Pyar Karega"])
+        XCTAssertEqual(fromLinks?.entries.map(\.start), [129, 1005, 1867])
+        XCTAssertEqual(fromLinks?.entries.last?.end, 1885)
+    }
 }

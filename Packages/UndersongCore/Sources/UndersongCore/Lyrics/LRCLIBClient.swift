@@ -37,9 +37,6 @@ public struct LRCLIBClient: Sendable {
     /// Best match for a song: exact signature lookup first, then a search ranked by
     /// how close the duration is (so the radio edit and the album version don't mix).
     public func lyrics(for song: SongIdentity) async throws -> Lyrics {
-        if let duration = song.duration, let record = try? await get(song, duration: duration) {
-            return try Self.lyrics(from: record)
-        }
         // Recognition titles carry extras LRCLIB doesn't ("Teri Meri (From "Bodyguard")"),
         // and duets list several artists, so retry with a cleaned title, then a free search.
         let title = Self.cleanTitle(song.title)
@@ -55,23 +52,33 @@ public struct LRCLIBClient: Sendable {
             attempts.append([.init(name: "q", value: "\(title) \(film)")])
         }
         // Romanised Hindi/Urdu has no fixed spelling: try common variants (Naa/Na, Hai/He…).
-        for variant in Self.spellingVariants(title) where variant != title {
+        for variant in Self.spellingVariants(title).prefix(6) where variant != title {
             attempts.append([.init(name: "track_name", value: variant)])
         }
-        for query in attempts {
-            guard let results = try? await search(query), let best = Self.bestMatch(results, for: song),
-                  let lyrics = try? Self.lyrics(from: best) else { continue }
-            return lyrics
+        // All at once, so the lyrics show in one round trip, not one per attempt: the exact
+        // signature lookup wins, then the searches in the order above.
+        var jobs: [@Sendable () async -> Lyrics?] = []
+        if let duration = song.duration {
+            jobs.append { (try? await self.get(song, duration: duration)).flatMap { try? Self.lyrics(from: $0) } }
         }
+        for query in attempts {
+            jobs.append {
+                guard let results = try? await self.search(query), let best = Self.bestMatch(results, for: song) else { return nil }
+                return try? Self.lyrics(from: best)
+            }
+        }
+        if let found = await Concurrent.firstInOrder(jobs) { return found }
         // LRCLIB's search needs every word to match, so one odd spelling ("Dilka" for
         // "Dil Ka", a recognition typo like "Haj") finds nothing. Search on part of the
         // title instead, and accept only a record whose whole title is spelt nearly the same.
-        for query in Self.partialQueries(title: title, artist: artist) {
-            guard let results = try? await search([.init(name: "q", value: query)]),
-                  let best = Self.bestMatch(results, for: song, strict: true),
-                  let lyrics = try? Self.lyrics(from: best) else { continue }
-            return lyrics
+        let partial: [@Sendable () async -> Lyrics?] = Self.partialQueries(title: title, artist: artist).map { query in
+            {
+                guard let results = try? await self.search([.init(name: "q", value: query)]),
+                      let best = Self.bestMatch(results, for: song, strict: true) else { return nil }
+                return try? Self.lyrics(from: best)
+            }
         }
+        if let found = await Concurrent.firstInOrder(partial) { return found }
         throw Failure.notFound
     }
 

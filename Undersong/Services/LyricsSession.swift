@@ -1240,9 +1240,15 @@ final class LyricsSession {
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
             // Recognition puts the song far from where the video's clock did: this video's
             // timeline isn't the lyrics' (a remix, a longer intro). Stop following its clock.
+            // Twice, about the same amount: once could be a skip the bar hadn't shown yet.
             if abs(error) > 5, now - lastPlayerSeed < 30, let title = lastScreenTitle, videoClockUnreliable != title {
-                videoClockUnreliable = title
-                print("[Undersong] the video's clock is \(Int(abs(error))) s off the song's: following the singing instead")
+                if let before = clockDisagreement, now - before.at < 45, abs(before.error - error) < 2.5, now - lastPlayerJumpAt > 8 {
+                    videoClockUnreliable = title
+                    print("[Undersong] the video's clock is \(Int(abs(error))) s off the song's: following the singing instead")
+                } else {
+                    print("[Undersong] the video's clock is \(Int(abs(error))) s off the song's: checking again")
+                }
+                clockDisagreement = (error, now)
             }
             return
         }
@@ -1368,6 +1374,7 @@ final class LyricsSession {
         songIdentities[key] = identity
         artworkURL = artwork
         if abs(speed - 1) > 0.05 { syncNote = speed > 1 ? "Sped-up version detected" : "Slowed version detected" }
+        heardSpeed = abs(speed - 1) > 0.03 ? (speed, key) : nil
 
         let load: () async -> Void = { [weak self] in
             guard let self else { return }
@@ -1415,6 +1422,9 @@ final class LyricsSession {
 
     private var lastTitleHintAt: Double = SharedStore.defaults.double(forKey: SharedStore.Key.titleHintAt)
     private var lastTitleHintCheck: TimeInterval = 0
+    private var lastScreenCheck: TimeInterval = 0
+    /// When a skip in the video was last followed (see `followPlayerTime`).
+    private var lastPlayerJumpAt: TimeInterval = 0
     private(set) var isResolvingTitle = false
 
     /// Picks up a title another part of Undersong handed over through the App Group.
@@ -1466,29 +1476,46 @@ final class LyricsSession {
             if mashupName == nil { mashupName = raw }
             lookUpTimeline(title: raw, artist: "", url: url)
             var first = true
-            for candidate in parsed.candidates.prefix(12) {
-                guard let found = await lyricsFinder.find(candidate) else { continue }
-                let key = candidate.stableKey
-                if first, song == nil || phase != .following {
-                    first = false
-                    medley = MedleyTracker()
-                    songLyrics = [:]
-                    songIdentities = [:]
-                    song = candidate
-                    songStartedAt = SessionClock.now
-                    await gate(candidate) { [weak self] in await self?.present(found.lyrics, for: candidate, sourceName: found.sourceName) }
-                } else {
-                    first = false
-                    songLyrics[key] = found.lyrics
-                    songIdentities[key] = candidate
-                    medley.add(songKey: key, lyrics: found.lyrics)
-                    songSources[key] = (found.lyrics.isSynced ? .synced : .plain, found.sourceName)
+            // Four songs at a time, so a mashup's songs are all ready quickly.
+            let finder = lyricsFinder
+            var ready: [(SongIdentity, LyricsFinder.Found)] = []
+            let named = Array(parsed.candidates.prefix(12))
+            for start in stride(from: 0, to: named.count, by: 4) {
+                let batch = Array(named[start..<min(named.count, start + 4)])
+                let found = await withTaskGroup(of: (Int, LyricsFinder.Found?).self) { group in
+                    for (i, candidate) in batch.enumerated() { group.addTask { (i, await finder.find(candidate)) } }
+                    var out: [Int: LyricsFinder.Found] = [:]
+                    for await (i, f) in group { if let f { out[i] = f } }
+                    return out
+                }
+                ready = batch.indices.compactMap { i in found[i].map { (batch[i], $0) } }
+                for (candidate, found) in ready {
+                    let key = candidate.stableKey
+                    if first, song == nil || phase != .following {
+                        first = false
+                        medley = MedleyTracker()
+                        songLyrics = [:]
+                        songIdentities = [:]
+                        song = candidate
+                        songStartedAt = SessionClock.now
+                        await gate(candidate) { [weak self] in await self?.present(found.lyrics, for: candidate, sourceName: found.sourceName) }
+                    } else {
+                        first = false
+                        songLyrics[key] = found.lyrics
+                        songIdentities[key] = candidate
+                        medley.add(songKey: key, lyrics: found.lyrics)
+                        songSources[key] = (found.lyrics.isSynced ? .synced : .plain, found.sourceName)
+                    }
                 }
             }
             syncNote = songLyrics.isEmpty ? "Mashup: looking for its list of songs…" : "Mashup: \(songLyrics.count) songs ready from the title"
             return
         }
 
+        // The song's own lyrics are looked up straight away, alongside the version's below,
+        // so whichever is needed is ready as soon as it can be.
+        let finder = lyricsFinder, guesses = parsed.candidates
+        let general = Task { await finder.find(candidates: guesses) }
         // A remix or other rearranged version: its own lyrics first, when LRCLIB has them.
         // Screen titles are often cut short ("(Farooq Got Audic…"): the video's full title
         // names the version.
@@ -1503,6 +1530,7 @@ final class LyricsSession {
            let base = MediaTitleParser.parse(full).candidates.first?.title,
            let (identity, found) = await lyricsFinder.findVersion(of: base, label: label,
                                                                   length: playerDuration.flatMap { $0.title == raw ? $0.length : nil }) {
+            general.cancel()
             print("[Undersong] title → this version's own lyrics: \(identity.title) / \(identity.artist)")
             titleSong = (identity, SessionClock.now)
             versionLyricsFor = raw
@@ -1515,7 +1543,7 @@ final class LyricsSession {
             await gate(identity) { [weak self] in await self?.present(found.lyrics, for: identity, sourceName: found.sourceName) }
             return
         }
-        var hit = await lyricsFinder.find(candidates: parsed.candidates)
+        var hit = await general.value
         if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true {
             // A remix or cover title often doesn't name the song well ("Baazigar (Farooq Got
             // Audio Remix)"). The video's own page usually does: its full title, and the
@@ -1807,47 +1835,33 @@ final class LyricsSession {
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
         // hasn't, and keeps it in time while recognition can't (see `followPlayerTime`).
         if let total = reading.playerDuration, total > 20 { playerDuration = (total, lastScreenTitle) }
-        if phase == .following, isTitleSongShown, let title = lastScreenTitle, playerDuration?.title != title {
+        let followsMashupVideo = mashupMode && lastScreenTitle.map { timelines[Self.timelineKey($0)] != nil } == true
+        if phase == .following && isTitleSongShown || followsMashupVideo, let title = lastScreenTitle, playerDuration?.title != title {
             lookUpVideoLength(title)
         }
-        if let song, phase == .following, isTitleSongShown {
-            if let t = reading.playerTime {
-                // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
-                lastPlayerTimeReading = (t + 0.5, clock)
-                followPlayerTime(t...(t + 1), seenAt: clock, song: song, from: "the player's time")
-                // The bar and the time together give the video's real length: correct one
-                // looked up for another upload of it.
-                if let bar = body["bar"] as? Double, bar > 0.05, t > 15, let total = playerDuration, total.title == lastScreenTitle {
-                    let implied = (t + 0.5) / bar
-                    // The bar is read to about 1.5% of its width: early in the video that's a
-                    // big share of where it is, so only a clear difference counts.
-                    if abs(implied - total.length) / total.length > max(0.04, 0.015 / bar) {
-                        print("[Undersong] video length: \(Int(total.length)) s doesn't fit the bar (\(String(format: "%.3f", bar)) at \(Int(t)) s → \(Int(implied)) s): using \(Int(implied)) s")
-                        playerDuration = (implied, total.title)
-                        lastBar = nil
-                    }
+        if let t = reading.playerTime {
+            // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
+            if followsMashupVideo { followMashupVideo(t...(t + 1), seenAt: clock, exact: true) }
+        }
+        if let song, phase == .following, isTitleSongShown, let t = reading.playerTime {
+            lastPlayerTimeReading = (t + 0.5, clock)
+            followPlayerTime(t...(t + 1), seenAt: clock, song: song, from: "the player's time")
+            // The bar and the time together give the video's real length: correct one
+            // looked up for another upload of it.
+            if let bar = body["bar"] as? Double, bar > 0.05, t > 15, let total = playerDuration, total.title == lastScreenTitle {
+                let implied = (t + 0.5) / bar
+                // The bar is read to about 1.5% of its width: early in the video that's a
+                // big share of where it is, so only a clear difference counts.
+                if abs(implied - total.length) / total.length > max(0.04, 0.015 / bar) {
+                    print("[Undersong] video length: \(Int(total.length)) s doesn't fit the bar (\(String(format: "%.3f", bar)) at \(Int(t)) s → \(Int(implied)) s): using \(Int(implied)) s")
+                    playerDuration = (implied, total.title)
+                    lastBar = nil
                 }
-            } else if let exact = lastPlayerTimeReading, clock - exact.clock < 5 {
-                // The exact time was just read: the bar adds nothing, and can only disagree.
-            } else if let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double,
-                      let total = playerDuration, total.title == lastScreenTitle {
-                // The red progress bar, measured to a few pixels. YouTube may only move it
-                // once a second, so the reading can be up to a second old. Only trust it when
-                // it was in the same place last time and moved on with the clock.
-                let t = bar * total.length, slack = step * total.length
-                // The exact time read in the last minute, carried on by the clock, is better
-                // than the bar: the bar only counts when it shows a real jump (a seek).
-                let exactNow = lastPlayerTimeReading.flatMap { clock - $0.clock < 60 ? $0.time + (clock - $0.clock) : nil }
-                if let exactNow, abs(t - exactNow) < max(3, slack + 1.5) {
-                    // Agrees with the exact time: nothing new.
-                } else if let last = lastBar, abs(last.y - barY) < 0.004, t >= last.time - slack - 0.5,
-                   t <= last.time + (clock - last.clock) + slack + 1.5 {
-                    followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
-                } else if let last = lastBar {
-                    print("[Undersong] progress bar: \(String(format: "%.1f", t)) s at \(String(format: "%.3f", barY)), last \(String(format: "%.1f", last.time)) s at \(String(format: "%.3f", last.y)): waiting for a steady reading")
-                }
-                lastBar = (t, barY, clock)
             }
+        } else if reading.playerTime == nil, SessionClock.now - lastQuickBarAt > 3,
+                  let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double {
+            // The quick bar-only readings (several a second) do this when they're coming in.
+            useBar(bar, step: step, y: barY, seenAt: clock)
         }
         // Anything new can help line lyrics up (unrelated text just doesn't match), but
         // only real captions, in the caption spot of the video, are ever shown.
@@ -2453,9 +2467,17 @@ final class LyricsSession {
     /// Looks up lyrics for a list's songs: the one playing and those after it first.
     private func prefetch(_ timeline: MashupTimeline, around here: Int) async {
         func rank(_ i: Int) -> Int { i >= here ? i - here : 1000 + here - i }
-        for i in timeline.entries.indices.sorted(by: { rank($0) < rank($1) }) {
+        // Each song once (a mashup comes back to its songs), four at a time.
+        var seen = Set<String>()
+        let entries = timeline.entries.indices.sorted(by: { rank($0) < rank($1) }).map { timeline.entries[$0] }
+            .filter { seen.insert(Self.timelineKey($0.title)).inserted }
+        for start in stride(from: 0, to: entries.count, by: 4) {
             guard isActive else { return }
-            await lyrics(for: timeline.entries[i])
+            await withTaskGroup(of: Void.self) { group in
+                for entry in entries[start..<min(entries.count, start + 4)] {
+                    group.addTask { [weak self] in _ = await self?.lyrics(for: entry) }
+                }
+            }
         }
     }
 
@@ -2560,6 +2582,8 @@ final class LyricsSession {
     private var lastPlayerTimeReading: (time: TimeInterval, clock: TimeInterval)?
     /// The video (by screen title) whose clock turned out not to be the lyrics' timeline.
     private var videoClockUnreliable: String?
+    /// Recognition's last disagreement with the video's clock, to confirm it before giving up on the clock.
+    private var clockDisagreement: (error: TimeInterval, at: TimeInterval)?
     private var playerOffsetSettled = false
 
     /// The video's length from its time label, and the title it was read under.
@@ -2663,6 +2687,79 @@ final class LyricsSession {
         print("[Undersong] captions tip: turned off")
     }
 
+    /// When the last quick bar-only reading came in (see `readQuickBar`).
+    private var lastQuickBarAt: TimeInterval = 0
+    private var lastQuickBarStamp: Double = 0
+
+    /// The screen recording looks at YouTube's progress bar several times a second, apart
+    /// from the slower full text reading: a skip ±10 s shows within half a second.
+    private func readQuickBar() {
+        guard isScreenReading, let data = SharedStore.defaults.data(forKey: SharedStore.Key.screenBar),
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let at = body["at"] as? Double, at > lastQuickBarStamp,
+              let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double else { return }
+        lastQuickBarStamp = at
+        let age = Date().timeIntervalSince1970 - at
+        guard age < 2, UIApplication.shared.applicationState != .active, !adShowing else { return }
+        lastQuickBarAt = SessionClock.now
+        useBar(bar, step: step, y: barY, seenAt: SessionClock.now - age)
+    }
+
+    /// YouTube's red progress bar, measured to a few pixels. YouTube may only move it once a
+    /// second, so a reading can be up to a second old. Only trusted when it was in the same
+    /// place last time and moved on with the clock; a jump (a skip) counts once it holds.
+    private func useBar(_ bar: Double, step: Double, y barY: Double, seenAt clock: TimeInterval) {
+        guard let title = lastScreenTitle, let total = playerDuration, total.title == title else { return }
+        let t = bar * total.length, slack = step * total.length
+        let steady = lastBar.map { last in
+            abs(last.y - barY) < 0.004 && t >= last.time - slack - 0.5 && t <= last.time + (clock - last.clock) + slack + 1.5
+        } ?? false
+        defer { lastBar = (t, barY, clock) }
+        guard steady else {
+            if let last = lastBar, abs(t - last.time) > slack + 2 {
+                print("[Undersong] progress bar: \(String(format: "%.1f", t)) s, last \(String(format: "%.1f", last.time)) s: a skip? checking the next reading")
+            }
+            return
+        }
+        if mashupMode, timelines[Self.timelineKey(title)] != nil {
+            followMashupVideo(max(0, t - slack)...(t + slack + 1), seenAt: clock, exact: false)
+            return
+        }
+        guard let song, phase == .following, isTitleSongShown else { return }
+        // The exact time was just read: the bar adds nothing, and can only disagree.
+        if let exact = lastPlayerTimeReading, clock - exact.clock < 5 { return }
+        // The exact time read in the last minute, carried on by the clock, is better than
+        // the bar: the bar only counts when it shows a real jump (a skip).
+        let exactNow = lastPlayerTimeReading.flatMap { clock - $0.clock < 60 ? $0.time + (clock - $0.clock) : nil }
+        if let exactNow, abs(t - exactNow) < max(3, slack + 1.5) { return }
+        followPlayerTime(max(0, t - slack)...(t + slack + 1), seenAt: clock, song: song, from: "the progress bar")
+    }
+
+    /// A mashup with a song list, on screen: the video's own time names the song playing,
+    /// so the lyrics switch the moment its part starts (and follow a skip at once).
+    private func followMashupVideo(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, exact: Bool) {
+        guard let title = lastScreenTitle, playbackStop == nil else { return }
+        let key = Self.timelineKey(title)
+        guard timelines[key] != nil else { return }
+        let now = SessionClock.now
+        let offset = (shown.lowerBound + shown.upperBound) / 2 - (clock - 0.15)
+        if let known = mashupOffsets[key], now - known.at < 120,
+           abs(known.offset - offset) < (exact ? 0.6 : max(3, (shown.upperBound - shown.lowerBound) / 2 + 1.5)) {
+            // Agrees with what's known: keep the more precise one.
+            if exact { mashupOffsets[key] = (offset, now) }
+            return
+        }
+        print("[Undersong] mashup: the video is at \(Int(offset + clock)) s (\(exact ? "the player's time" : "progress bar"))")
+        mashupOffsets[key] = (offset, now)
+        if activeTimelineKey == key {
+            // A skip within the list: pick the song for the new place straight away.
+            timelineIndex = timelineIndex.flatMap { i in timelines[key]?.entry(at: now + offset)?.index == i ? i : nil }
+            followTimeline(at: now)
+        } else {
+            activate(timelineKey: key)
+        }
+    }
+
     private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
         let now = SessionClock.now
         // A paused video shows its time standing still: the pause already holds the lyrics
@@ -2676,12 +2773,13 @@ final class LyricsSession {
         // Screen frames reach the extension a little after they're shown.
         let shownAt = clock - 0.15
         let reading = (shown.lowerBound - shownAt)...(shown.upperBound - shownAt)
+        var jumped = false
         if playerOffsetSong != song.stableKey { playerOffset = nil; playerOffsetSettled = false; playerOffsetSong = song.stableKey }
         if let known = playerOffset, known.overlaps(reading) {
             playerOffset = max(known.lowerBound, reading.lowerBound)...min(known.upperBound, reading.upperBound)
         } else {
             // First reading, or the video was moved (a seek): start again.
-            if playerOffset != nil { print("[Undersong] the player's time jumped: following it") }
+            if playerOffset != nil { print("[Undersong] the player's time jumped: following it"); jumped = true }
             playerOffset = reading
             playerOffsetSettled = false
         }
@@ -2691,22 +2789,62 @@ final class LyricsSession {
         // first placing, only follow it when it moves a lot (a seek) or has narrowed down,
         // and let the sung words fine-tune in between.
         let searching = songUnplaced
-        guard searching || now - lastCurrentMatchAt > 30 else { return }
+        // A skip (±10 s) is followed at once, whatever recognition said before it.
+        guard searching || jumped || now - lastCurrentMatchAt > 30 else { return }
         let offset = (range.lowerBound + range.upperBound) / 2
+        // A slowed or sped-up upload: the video's time runs at its own speed against the song's.
+        let speed = videoRate(for: song)
         if !searching {
-            guard now - lastPlayerSeed > 3, let current = medley.activeTracker?.lyricTime(atClock: now) else { return }
-            let gap = abs(current - (offset + now + medley.versionOffset(songKey: song.stableKey)))
+            guard jumped || now - lastPlayerSeed > 3, let current = medley.activeTracker?.lyricTime(atClock: now) else { return }
+            let gap = abs(current - ((offset + now) * speed + medley.versionOffset(songKey: song.stableKey)))
             let narrowed = range.upperBound - range.lowerBound < 0.3 && !playerOffsetSettled
             guard gap > 2.5 || (narrowed && gap > 0.15) else { return }
             if narrowed { playerOffsetSettled = true }
         }
         lastPlayerSeed = now
+        if jumped { lastPlayerJumpAt = now }
         if searching {
             print("[Undersong] placing \(song.title) from \(source): \(Int(shown.lowerBound)) s")
         } else {
             print("[Undersong] \(source): offset known to \(String(format: "%.2f", range.upperBound - range.lowerBound)) s")
         }
-        medley.seed(songKey: song.stableKey, songTime: offset + now, atClock: now)
+        medley.setBaseRate(speed, songKey: song.stableKey, atClock: now)
+        medley.seed(songKey: song.stableKey, songTime: (offset + now) * speed, atClock: now)
+    }
+
+    /// Shazam's measure of a version's speed (from how far its pitch is shifted), per song.
+    private var heardSpeed: (speed: Double, songKey: String)?
+    private var loggedVideoRate: (rate: Double, song: String)?
+
+    /// How fast this upload plays the song: a slowed one (0.85×) or a sped-up one (1.2×),
+    /// from the song's length against the video's ("Slowed + Reverb" in the title), else
+    /// from Shazam's pitch measure. 1 for everything else.
+    private func videoRate(for song: SongIdentity) -> Double {
+        guard let title = lastScreenTitle, MediaTitleParser.changesSpeed(title) else {
+            if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
+            return 1
+        }
+        if let video = playerDuration, video.title == title, video.length > 30,
+           let length = lyrics?.duration ?? song.duration, length > 30 {
+            let rate = length / video.length
+            if (0.6...1.5).contains(rate), abs(rate - 1) > 0.03 { return rate }
+            if abs(rate - 1) <= 0.03 { return 1 }
+        }
+        if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
+        return 1
+    }
+
+    /// Keeps the lyrics moving at the version's speed (see `videoRate`).
+    private func applyVideoRate(at now: TimeInterval) {
+        guard let song, phase == .following, medley.activeKey == song.stableKey, let tracker = medley.activeTracker else { return }
+        let rate = videoRate(for: song)
+        guard abs(tracker.baseRate - rate) > 0.001 else { return }
+        if loggedVideoRate?.rate != rate || loggedVideoRate?.song != song.stableKey {
+            loggedVideoRate = (rate, song.stableKey)
+            print("[Undersong] \(song.title) plays at \(String(format: "%.2f", rate))× in this upload: the lyrics follow that speed")
+        }
+        medley.setBaseRate(rate, songKey: song.stableKey, atClock: now)
+        if rate < 0.97 { syncNote = "Slowed version: lyrics slowed to match" } else if rate > 1.03 { syncNote = "Sped-up version: lyrics sped up to match" }
     }
 
     /// Whether the words heard online in the last 20 s line up with the song on screen.
@@ -3027,12 +3165,19 @@ final class LyricsSession {
             Task { await identifyByWords() }
         }
 
+        // The screen: text readings come about once a second, quick bar readings several
+        // times a second. Picked up as they arrive.
+        if now - lastScreenCheck > 0.25 {
+            lastScreenCheck = now
+            readScreen()
+            readQuickBar()
+        }
         if now - lastTitleHintCheck > 1 {
             lastTitleHintCheck = now
             checkTitleHint()
-            readScreen()
             flushCaption(ifStableAt: now)
             followTimeline(at: now)
+            applyVideoRate(at: now)
             updateSinging(at: now)
             updateReadout(at: now)
         }
@@ -3210,6 +3355,9 @@ final class LyricsSession {
         loggedRemixClock = false
         lastPlayerTimeReading = nil
         videoClockUnreliable = nil
+        clockDisagreement = nil
+        heardSpeed = nil
+        lastQuickBarAt = 0
         playerDuration = nil
         videoLengthLookups = []
         captionedVideo = nil

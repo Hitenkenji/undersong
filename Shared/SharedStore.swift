@@ -22,6 +22,8 @@ enum SharedStore {
         /// Screen reading (broadcast extension): whether it's on, and the latest text seen.
         static let screenReading = "screenReading"
         static let screenText = "screenText"
+        /// Quick progress-bar readings, several a second (see the broadcast extension).
+        static let screenBar = "screenBar"
         /// Set by "Start Undersong" (Control Center, Shortcuts, Back Tap).
         static let startListeningAt = "startListeningAt"
     }

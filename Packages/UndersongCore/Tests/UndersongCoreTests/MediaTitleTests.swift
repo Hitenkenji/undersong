@@ -61,4 +61,12 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertFalse(parsed.candidates.contains { $0.title == "Hip Hop" || $0.title == "Banger" || $0.title == "Trap" })
         XCTAssertFalse(MediaTitleParser.namesASong("Banger || Hip Hop || Trap"))
     }
+
+    func testSpeedChangingUploads() {
+        XCTAssertTrue(MediaTitleParser.changesSpeed("Tum Hi Ho (Slowed + Reverb)"))
+        XCTAssertTrue(MediaTitleParser.changesSpeed("Kesariya - Sped Up"))
+        XCTAssertTrue(MediaTitleParser.changesSpeed("Pasoori [Nightcore]"))
+        XCTAssertFalse(MediaTitleParser.changesSpeed("Tum Hi Ho (Lyrics)"))
+        XCTAssertFalse(MediaTitleParser.changesSpeed("Slow Motion Angreza"))
+    }
 }

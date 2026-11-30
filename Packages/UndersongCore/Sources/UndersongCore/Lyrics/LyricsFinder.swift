@@ -31,6 +31,32 @@ public struct LyricsOvhClient: Sendable {
     }
 }
 
+/// Running several lookups at once.
+public enum Concurrent {
+    /// Runs every job at once and returns the result of the first job, in the given order,
+    /// that has one, as soon as every job before it has finished without one. The rest are
+    /// cancelled.
+    public static func firstInOrder<T: Sendable>(_ jobs: [@Sendable () async -> T?]) async -> T? {
+        guard !jobs.isEmpty else { return nil }
+        return await withTaskGroup(of: (Int, T?).self) { group in
+            for (i, job) in jobs.enumerated() { group.addTask { (i, await job()) } }
+            var results: [Int: T?] = [:]
+            var next = 0
+            for await (i, value) in group {
+                results[i] = .some(value)
+                while next < jobs.count, let done = results[next] {
+                    if let value = done {
+                        group.cancelAll()
+                        return value
+                    }
+                    next += 1
+                }
+            }
+            return nil
+        }
+    }
+}
+
 /// Tries free, open lyrics sources in order until one has the song:
 /// LRCLIB (synced, with title and spelling variants), then lyrics.ovh (plain text).
 /// Sites whose terms forbid copying lyrics (Genius, AZLyrics…) are deliberately not used.
@@ -160,9 +186,15 @@ public struct LyricsFinder: Sendable {
     }
 
     /// Tries each guess from a title (see `MediaTitleParser`) until one has lyrics.
+    /// Three at a time, so a title's likeliest guesses are looked up together; the first in
+    /// order with lyrics wins.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
-        for candidate in candidates.prefix(6) {
-            if let found = await find(candidate) { return (candidate, found) }
+        let all = Array(candidates.prefix(6))
+        for start in stride(from: 0, to: all.count, by: 3) {
+            let jobs: [@Sendable () async -> (SongIdentity, Found)?] = all[start..<min(all.count, start + 3)].map { candidate in
+                { await self.find(candidate).map { (candidate, $0) } }
+            }
+            if let hit = await Concurrent.firstInOrder(jobs) { return hit }
         }
         return nil
     }

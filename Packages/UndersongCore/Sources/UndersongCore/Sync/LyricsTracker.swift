@@ -49,6 +49,9 @@ public struct LyricsTracker: Sendable {
     private var anchorLyricTime: TimeInterval?
     private var anchorClock: TimeInterval = 0
     public private(set) var rate: Double = 1
+    /// The version's known speed against the lyrics' recording: a slowed upload plays the
+    /// song at about 0.85×, so the lyrics move on that much slower (see `setBaseRate`).
+    public private(set) var baseRate: Double = 1
     private var tempoSamples: [Double] = []
     private var lastAlignment: AlignmentResult?
     private var lowConfidenceStreak = 0
@@ -120,10 +123,23 @@ public struct LyricsTracker: Sendable {
             anchorLyricTime = target
         }
         anchorClock = clock
-        rate = 1
+        rate = baseRate
         lastPreciseSeed = clock
         if status == .searching || status == .mismatch { status = .locked }
         return error
+    }
+
+    /// The version plays the song at `rate` (slowed ≈ 0.85×, sped up ≈ 1.2×), known from
+    /// its title and length. Keeps the current place.
+    public mutating func setBaseRate(_ newRate: Double, atClock clock: TimeInterval) {
+        guard abs(newRate - baseRate) > 0.001 else { return }
+        if let t = lyricTime(atClock: clock) {
+            anchorLyricTime = t
+            anchorClock = clock
+        }
+        baseRate = newRate
+        rate = newRate
+        tempoSamples.removeAll()
     }
 
     /// Uses a lyrics offset learned earlier for this copy (see `versionOffset`).
@@ -171,7 +187,7 @@ public struct LyricsTracker: Sendable {
             let drift = lyricTime - predicted
             if abs(drift) > jumpThreshold {
                 status = .jumped(by: drift)
-                rate = 1
+                rate = baseRate
                 offsetSamples.removeAll()
             } else if let seeded = lastPreciseSeed, result.heardAt - seeded < preciseHold {
                 // Recognition gave an exact position recently. Trust it, but if the heard
@@ -200,10 +216,10 @@ public struct LyricsTracker: Sendable {
                         if tempoSamples.count > 3 { tempoSamples.removeFirst() }
                     }
                     let sorted = tempoSamples.sorted()
-                    if sorted.count == 3, sorted.allSatisfy({ abs($0 - 1) > 0.06 }), (sorted[0] > 1) == (sorted[2] > 1) {
+                    if sorted.count == 3, sorted.allSatisfy({ abs($0 - baseRate) > 0.06 }), (sorted[0] > baseRate) == (sorted[2] > baseRate) {
                         rate = sorted[1]
                     } else if sorted.count == 3 {
-                        rate = 1
+                        rate = baseRate
                     }
                 }
                 status = .locked

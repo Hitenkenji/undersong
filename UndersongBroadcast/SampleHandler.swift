@@ -17,6 +17,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastFrame: CFTimeInterval = 0
     private var busy = false
     private let interval: CFTimeInterval = 1.2
+    /// The progress bar alone is cheap to find: looked at several times a second, so the
+    /// app follows a skip at once (the text reading above is the slow part).
+    private let barQueue = DispatchQueue(label: "com.undersong.broadcast.bar", qos: .userInitiated)
+    private var barBusy = false
+    private var lastBarFrame: CFTimeInterval = 0
+    private let barInterval: CFTimeInterval = 0.3
     /// The phone's own sound, for the app to recognise (see `AppAudioPipe`).
     private let audioOut = AppAudioPipe.Writer()
     private var counts = [0, 0, 0]   // video, app sound, mic
@@ -69,6 +75,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         guard sampleBufferType == .video else { return }
+        if !barBusy, now - lastBarFrame >= barInterval, Self.orientation(of: sampleBuffer) == .up,
+           let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            lastBarFrame = now
+            barBusy = true
+            let at = Date().timeIntervalSince1970
+            barQueue.async { [weak self] in
+                defer { self?.barBusy = false }
+                guard let bar = Self.progressBar(in: pixels),
+                      let data = try? JSONSerialization.data(withJSONObject: ["at": at, "bar": bar.fraction, "barStep": bar.step, "barY": bar.y])
+                else { return }
+                SharedStore.defaults.set(data, forKey: SharedStore.Key.screenBar)
+            }
+        }
         guard !busy, now - lastFrame >= interval, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
         busy = true

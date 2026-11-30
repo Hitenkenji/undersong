@@ -80,6 +80,10 @@ public struct MedleyTracker: Sendable {
     }
 
     /// Applies a lyrics offset remembered for this song's copy.
+    public mutating func setBaseRate(_ rate: Double, songKey: String, atClock clock: TimeInterval) {
+        trackers[songKey]?.setBaseRate(rate, atClock: clock)
+    }
+
     public mutating func useVersionOffset(_ offset: TimeInterval, songKey: String) {
         trackers[songKey]?.useVersionOffset(offset)
     }

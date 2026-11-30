@@ -85,4 +85,17 @@ final class SyncTests: XCTestCase {
         tracker.hold(for: 60)
         XCTAssertEqual(tracker.position(atClock: 160.5)?.lineIndex, 0)
     }
+
+    func testSlowedVersionMovesAtItsSpeed() {
+        let lyrics = Lyrics(lines: [LyricLine(id: 0, start: 10, text: "one", source: .community),
+                                    LyricLine(id: 1, start: 20, text: "two", source: .community)], source: .community)
+        var tracker = LyricsTracker(lyrics: lyrics)
+        tracker.seed(songTime: 10, atClock: 0)
+        tracker.setBaseRate(0.85, atClock: 0)
+        XCTAssertEqual(tracker.lyricTime(atClock: 10) ?? 0, 18.5, accuracy: 0.001)
+        // A new exact position keeps the version's speed.
+        tracker.seed(songTime: 20, atClock: 20)
+        XCTAssertEqual(tracker.rate, 0.85, accuracy: 0.001)
+        XCTAssertEqual(tracker.lyricTime(atClock: 30) ?? 0, 28.5, accuracy: 0.001)
+    }
 }

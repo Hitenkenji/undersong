@@ -108,4 +108,17 @@ final class LyricsVariantTests: XCTestCase {
         XCTAssertEqual(kept?.lines.filter { !$0.text.isEmpty }.count, 6)
         XCTAssertEqual(kept?.lines.first?.text, "Chori chori sapno mein koi aata hai")
     }
+
+    func testFirstInOrderWaitsForEarlierJobs() async {
+        let jobs: [@Sendable () async -> String?] = [
+            { try? await Task.sleep(nanoseconds: 80_000_000); return nil },
+            { try? await Task.sleep(nanoseconds: 40_000_000); return "second" },
+            { "third" },
+        ]
+        let first = await Concurrent.firstInOrder(jobs)
+        XCTAssertEqual(first, "second")
+        let none: [@Sendable () async -> String?] = [{ nil }, { nil }]
+        let empty = await Concurrent.firstInOrder(none)
+        XCTAssertNil(empty)
+    }
 }
