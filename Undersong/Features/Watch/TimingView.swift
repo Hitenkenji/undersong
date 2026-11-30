@@ -6,6 +6,8 @@ import UndersongCore
 /// singing" marks the remix's own beat. The taps become this video's timing map.
 struct TimingView: View {
     @Environment(LyricsSession.self) private var session
+    /// Called with where the timed part starts, to play it back from there.
+    var onFinished: (TimeInterval?) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -55,7 +57,7 @@ struct TimingView: View {
                 Spacer()
                 Text("\(session.timingTaps?.count ?? 0) taps").font(.caption).foregroundStyle(Theme.softInk)
                 Spacer()
-                Button("Done") { Task { await session.finishTiming() } }
+                Button("Done") { Task { onFinished(await session.finishTiming()) } }
                     .fontWeight(.semibold)
                     .disabled((session.timingTaps?.filter { !$0.isBeat }.count ?? 0) < 3)
             }

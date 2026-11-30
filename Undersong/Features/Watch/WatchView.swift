@@ -188,7 +188,10 @@ struct WatchView: View {
                 Text(problem).font(.footnote).foregroundStyle(Theme.softInk).padding()
             }
             if session.timingTaps != nil {
-                TimingView()
+                // Done plays the timed part back, a few seconds before its first line.
+                TimingView { start in
+                    if let start { player.seek(to: max(0, start - 3)) }
+                }
             } else if session.lyrics != nil {
                 KaraokeFullView(embedded: true)
                 if session.canTimeVideo {

@@ -974,19 +974,22 @@ final class LyricsSession {
 
     /// Makes the taps this video's map: used here at once, and offered to everyone (the
     /// server publishes a map once two listeners' timings agree).
-    func finishTiming() async {
-        guard let taps = timingTaps, let video = embeddedVideo, let lyrics, let record = lyrics.recordID, let song else { cancelTiming(); return }
+    /// Returns where the timed part starts in the video, to play it back from there.
+    @discardableResult
+    func finishTiming() async -> TimeInterval? {
+        guard let taps = timingTaps, let video = embeddedVideo, let lyrics, let record = lyrics.recordID, let song else { cancelTiming(); return nil }
         cancelTiming()
         guard taps.filter({ !$0.isBeat }).count >= 3 else {
             print("[Undersong] timing by hand: only \(taps.count) taps, not saved")
-            return
+            return nil
         }
         let rate = embeddedMap?.rate ?? videoRate(for: song)
         let map = VideoMap(recordID: record, title: song.title, artist: song.artist, rate: rate, cues: taps)
         if let data = try? JSONEncoder().encode(map) { SharedStore.defaults.set(data, forKey: Self.localMapKey(video.id)) }
         embeddedMap = map
         print("[Undersong] timing by hand: \(taps.count) taps saved for \(video.id) (LRCLIB \(record), \(String(format: "%.2f", rate))x)")
-        await shareVideoMap(map, id: video.id)
+        Task { await shareVideoMap(map, id: video.id) }
+        return map.cues.first?.video
     }
 
     private func shareVideoMap(_ map: VideoMap, id: String) async {
