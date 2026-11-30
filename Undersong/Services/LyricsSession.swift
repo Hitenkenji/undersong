@@ -619,7 +619,19 @@ final class LyricsSession {
     private let calls = CallMonitor()
 
     /// One lyrics tracker per song heard; a normal song is a medley of one.
-    private var medley = MedleyTracker()
+    private var medley = MedleyTracker() {
+        didSet {
+            #if DEBUG
+            // Test builds: what replaced the song's clock (a new tracker, another song).
+            let before = oldValue.activeTracker?.songClock.readings.count ?? 0
+            let after = medley.activeTracker?.songClock.readings.count ?? 0
+            if oldValue.activeKey != medley.activeKey || (before > 0 && after == 0) {
+                let callers = Thread.callStackSymbols.dropFirst(2).prefix(3).map { String($0.split(separator: " ").dropFirst(3).prefix(1).joined().prefix(90)) }
+                print("[Undersong] medley: active \(oldValue.activeKey?.prefix(30) ?? "-") → \(medley.activeKey?.prefix(30) ?? "-"), readings \(before) → \(after), from \(callers.joined(separator: " < "))")
+            }
+            #endif
+        }
+    }
     private var songLyrics: [String: Lyrics] = [:]
     private var songIdentities: [String: SongIdentity] = [:]
     private var songStartedAt: TimeInterval?

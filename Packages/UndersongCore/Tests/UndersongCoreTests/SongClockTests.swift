@@ -62,6 +62,17 @@ final class SongClockTests: XCTestCase {
         XCTAssertEqual(c.lyricTime(atClock: 260) ?? 0, 260 * 0.85, accuracy: 1.5)
     }
 
+    func testALongQuietStretchKeepsThePlace() {
+        // Placed and slowed, then nothing heard for two minutes, then a stray far match.
+        var c = words(SongClock(), from: 100, to: 170, every: 3, speed: 0.85, offset: 0)
+        c.add(.init(clock: 300, lyricTime: 200, source: .words))
+        XCTAssertTrue(c.isPlaced)
+        // Then the singing again, where the slowed clock says.
+        c.add(.init(clock: 303, lyricTime: 303 * 0.85, source: .words))
+        XCTAssertEqual(c.rate, 0.85, accuracy: 0.04)
+        XCTAssertEqual(c.lyricTime(atClock: 300) ?? 0, 300 * 0.85, accuracy: 2)
+    }
+
     func testAKnownSpeedIsUsedFromTheStart() {
         var c = SongClock()
         c.setBaseRate(0.85)

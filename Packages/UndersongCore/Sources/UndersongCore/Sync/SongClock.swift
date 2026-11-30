@@ -151,7 +151,10 @@ public struct SongClock: Sendable {
 
     @discardableResult
     public mutating func add(_ reading: Reading) -> Event {
-        readings.removeAll { $0.clock < reading.clock - memory }
+        // Old readings stop shaping the line, but the newest few always stay: after a long
+        // stretch with no readings (an instrumental, a quiet verse) the song is still placed.
+        let fresh = readings.filter { $0.clock >= reading.clock - memory }
+        readings = fresh.count >= 3 ? fresh : Array(readings.sorted { $0.clock < $1.clock }.suffix(3))
         waiting.removeAll { $0.clock < reading.clock - 25 }
         // The same reading again (heard-word windows overlap): it counts once, newest kept.
         readings.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
@@ -277,7 +280,8 @@ public struct SongClock: Sendable {
     /// The weighted straight line through the readings. Its slope is the version's speed
     /// once they span `rateSpan`, pulled toward `baseRate` and kept to 0.7–1.4×.
     private mutating func refit() {
-        guard let base = Self.fitLine(readings, slope: baseRate) else { line = nil; rate = baseRate; return }
+        // No readings left (none yet, or all forgotten): keep the place, at the known speed.
+        guard let base = Self.fitLine(readings, slope: baseRate) else { rate = baseRate; return }
         var slope = baseRate
         let span = (readings.map(\.clock).max() ?? 0) - (readings.map(\.clock).min() ?? 0)
         if span >= rateSpan, readings.count >= 4, let free = Self.fitLine(readings, slope: nil) {
