@@ -12,6 +12,11 @@ struct KaraokeFullView: View {
     @State private var scrolledAt: Date = .distantPast
     @State private var now = Date()
     @State private var copied = false
+    /// Shown under the app's own video player, not as a page of its own: no close button,
+    /// and the header sits close to the video.
+    var embedded = false
+
+    init(embedded: Bool = false) { self.embedded = embedded }
 
     /// Every line with its transliteration and translation, for the clipboard.
     private var wholeSong: String {
@@ -34,7 +39,7 @@ struct KaraokeFullView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 26) {
-                        header.padding(.top, 70)
+                        header.padding(.top, embedded ? 12 : 70)
                         ForEach(session.lyrics?.lines ?? []) { line in
                             row(session.display(line)).id(line.id)
                                 .contentShape(Rectangle())
@@ -85,6 +90,21 @@ struct KaraokeFullView: View {
                     }
                 }
             }
+            if !embedded { closeBar }
+        }
+        // Reading along: keep the screen on while this is open.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        // Re-check "following" now and then, so it picks the song up again by itself.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                now = Date()
+            }
+        }
+    }
+
+    private var closeBar: some View {
             HStack {
                 Button {
                     UIPasteboard.general.string = wholeSong
@@ -100,17 +120,6 @@ struct KaraokeFullView: View {
                 .accessibilityLabel("Close")
             }
             .padding()
-        }
-        // Reading along: keep the screen on while this is open.
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        // Re-check "following" now and then, so it picks the song up again by itself.
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                now = Date()
-            }
-        }
     }
 
     private var header: some View {

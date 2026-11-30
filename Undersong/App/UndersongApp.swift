@@ -111,6 +111,7 @@ struct MainTabs: View {
         @Bindable var session = session
         TabView {
             Tab("Listen", systemImage: "waveform") { ListenView() }
+            Tab("Watch", systemImage: "play.rectangle") { WatchView() }
             Tab("Library", systemImage: "music.note.list") { LibraryView() }
             Tab("Settings", systemImage: "slider.horizontal.3") { SettingsView() }
         }

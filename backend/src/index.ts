@@ -168,7 +168,8 @@ export default {
     const isModels = url.pathname === "/v1/models" && request.method === "GET";
     const isFeedback = url.pathname === "/v1/feedback" && request.method === "POST";
     const isTestLog = url.pathname === "/v1/testlog" && (request.method === "GET" || request.method === "POST");
-    if (!isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
+    const isSearch = url.pathname === "/v1/search" && request.method === "GET";
+    if (!isSearch && !isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
     // per device (fair-use cap ~50 new songs a day), so the endpoint can't be abused.
@@ -177,6 +178,7 @@ export default {
       return json({ error: "Unauthorized" }, 401);
     }
     if (isVideo) return videoInfo(url, env);
+    if (isSearch) return searchVideos(url, env);
     if (isTranscribe) return transcribe(request, url, env);
     if (isIdentify) return identifySong(request, env);
     if (isMemory) return memory(request, url, env);
@@ -588,6 +590,59 @@ function extractJSON(text: string): string {
 // MARK: - Mashup song lists (YouTube Data API v3)
 
 const VIDEO_CACHE_TTL = 60 * 60 * 24 * 30;
+
+/**
+ * GET /v1/search?q=<words>  or  ?id=<videoId>
+ * Videos to play in the app's own YouTube player: id, title, channel, length and a
+ * thumbnail, from the official YouTube Data API. A search costs 100 of the day's 10,000
+ * quota units, so answers are cached for a day; a pasted link (?id=) costs 1.
+ */
+async function searchVideos(url: URL, env: Env): Promise<Response> {
+  if (!env.YOUTUBE_API_KEY) return json({ error: "YouTube lookups aren't configured" }, 503);
+  const q = (url.searchParams.get("q") || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  const byId = (url.searchParams.get("id") || "").trim();
+  if (byId && !/^[A-Za-z0-9_-]{11}$/.test(byId)) return json({ error: "Bad video id" }, 400);
+  if (!byId && q.length < 2) return json({ error: "Give q or id" }, 400);
+  const cacheKey = byId ? "ys1:id:" + byId : "ys1:q:" + q.toLowerCase();
+  if (env.TRANSLATIONS) {
+    const hit = await env.TRANSLATIONS.get(cacheKey);
+    if (hit) return new Response(hit, { headers: { "content-type": "application/json; charset=utf-8", "x-undersong-cache": "hit" } });
+  }
+  const api = async (path: string, params: Record<string, string>) => {
+    const u = new URL("https://www.googleapis.com/youtube/v3/" + path);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    u.searchParams.set("key", env.YOUTUBE_API_KEY!);
+    const r = await fetch(u.toString());
+    if (!r.ok) throw new HttpError(r.status === 403 ? 429 : 502, `YouTube API ${r.status}`);
+    return (await r.json()) as any;
+  };
+  try {
+    let ids = byId ? [byId] : [];
+    if (!byId) {
+      const found = await api("search", { part: "id", type: "video", videoEmbeddable: "true", maxResults: "10", q });
+      ids = (found.items || []).map((i: any) => i.id?.videoId).filter(Boolean);
+    }
+    if (ids.length === 0) return json({ videos: [] });
+    const details = await api("videos", { part: "snippet,contentDetails,status", id: ids.join(",") });
+    const videos = (details.items || [])
+      // Only videos the uploader lets other apps play, and not ones made for kids
+      // (YouTube's rules for embedded players).
+      .filter((v: any) => v.status?.embeddable !== false && v.status?.madeForKids !== true)
+      .map((v: any) => ({
+        id: v.id as string,
+        title: (v.snippet?.title || "") as string,
+        channel: (v.snippet?.channelTitle || "") as string,
+        duration: isoSeconds(v.contentDetails?.duration || ""),
+        thumbnail: (v.snippet?.thumbnails?.medium?.url || v.snippet?.thumbnails?.default?.url || "") as string,
+      }));
+    const body = JSON.stringify({ videos });
+    if (env.TRANSLATIONS) await env.TRANSLATIONS.put(cacheKey, body, { expirationTtl: 60 * 60 * 24 });
+    return new Response(body, { headers: { "content-type": "application/json; charset=utf-8" } });
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 502;
+    return json({ error: e instanceof Error ? e.message : "YouTube search failed" }, status);
+  }
+}
 
 /**
  * GET /v1/video?q=<title>  or  ?id=<videoId>

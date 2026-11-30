@@ -307,6 +307,8 @@ final class LyricsSession {
     /// When the sound went quiet, if it's quiet now. The phone's own sound goes silent
     /// the moment a video is paused; the mic only hears it as a clear drop in level.
     private func silenceStart(at now: TimeInterval) -> TimeInterval? {
+        // The app's own player says when it's paused; nothing else is heard.
+        if embeddedVideo != nil { return embeddedPausedAt }
         // A mid-roll ad pauses the video: the song carries on after it.
         if adShowing { return adStartedAt }
         let lastSound = appAudio.lastSoundAt
@@ -664,14 +666,14 @@ final class LyricsSession {
         screenReadingStopped = SharedStore.defaults.bool(forKey: SharedStore.Key.screenReading) && !isScreenReading
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
-        let micAllowed = SimulatedPlay.isOn ? true : await AudioListener.requestPermission()
+        let micAllowed = SimulatedPlay.isOn || embeddedVideo != nil ? true : await AudioListener.requestPermission()
         guard micAllowed else {
             phase = .failed("Undersong needs the microphone to hear the music. You can turn it on in Settings › Undersong.")
             return
         }
         // A simulated play on the Mac can't answer iOS's question: hear the words online only.
-        if SimulatedPlay.isOn {
-            print("[Undersong] simulated play: speech recognition on the phone skipped")
+        if SimulatedPlay.isOn || embeddedVideo != nil {
+            print("[Undersong] \(embeddedVideo != nil ? "the app's own player" : "simulated play"): speech recognition on the phone skipped")
         } else if !(await LiveTranscriber.requestPermission()) {
             // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
             print("[Undersong] speech recognition permission denied")
@@ -717,6 +719,11 @@ final class LyricsSession {
     }
 
     private func startMic() throws {
+        // The app's own player gives the video's exact time: nothing to hear.
+        if embeddedVideo != nil {
+            micPause = nil
+            return
+        }
         // A simulated play hears only the test video's sound (the Simulator's mic input
         // aborts the app), as screen reading's phone sound.
         if SimulatedPlay.isOn {
@@ -733,7 +740,7 @@ final class LyricsSession {
     /// Follows Apple Music directly: no mic needed.
     private func syncWithAppleMusic() async {
         // A simulated play has no Apple Music, and asking raises iOS's media question.
-        if SimulatedPlay.isOn { return }
+        if SimulatedPlay.isOn || embeddedVideo != nil { return }
         lastAppleMusicSync = SessionClock.now
         guard let now = NowPlayingService.appleMusic(), now.isPlaying else { return }
         await identified(now.identity, songTime: now.position, speed: 1, artwork: nil, at: SessionClock.now, viaMic: false)
@@ -823,6 +830,59 @@ final class LyricsSession {
         let identity = SongIdentity(title: saved.title, artist: saved.artist)
         song = identity
         await present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: settings.targetLanguage))
+    }
+
+    // MARK: - The app's own YouTube player
+
+    /// The video playing in Undersong's own YouTube player (YouTube's official embedded
+    /// player), when that's what is playing.
+    private(set) var embeddedVideo: EmbeddedVideo?
+    private var embeddedPausedAt: TimeInterval?
+    private var lastEmbeddedLog: TimeInterval = 0
+
+    /// Follows a video in the app's own player: its title names the song, as a title read
+    /// off the screen would, and the player's clock places the lyrics. No mic needed.
+    func watch(_ video: EmbeddedVideo) async {
+        if isActive { stop() }
+        embeddedVideo = video
+        embeddedPausedAt = SessionClock.now
+        await start()
+        guard isActive else { return }
+        print("[Undersong] the app's own player: \"\(video.title)\" by \(video.channel), \(Int(video.duration)) s")
+        screenChannel = (video.channel, video.title)
+        if video.duration > 20 { playerDuration = (video.duration, video.title) }
+        noteScreenTitle(video.title)
+    }
+
+    /// Leaves the app's own player.
+    func stopWatching() {
+        guard embeddedVideo != nil else { return }
+        stop()
+        embeddedVideo = nil
+        embeddedPausedAt = nil
+    }
+
+    /// The player is at `time` (playing or not). Called several times a second.
+    func embeddedPlayer(time: TimeInterval, playing: Bool) {
+        guard let video = embeddedVideo, isActive else { return }
+        let now = SessionClock.now
+        if !playing {
+            if embeddedPausedAt == nil { embeddedPausedAt = now; print("[Undersong] the app's own player paused at \(String(format: "%.1f", time)) s") }
+            return
+        }
+        if embeddedPausedAt != nil { embeddedPausedAt = nil; print("[Undersong] the app's own player playing from \(String(format: "%.1f", time)) s") }
+        lastPlayerTimeReading = (time, now)
+        if isRecordingTiming { timing.noteVideoClock(time, at: now) }
+        // The player's time is exact to a few hundredths; its messages arrive within a few.
+        let shown = (time - 0.1)...(time + 0.1)
+        if mashupMode, timelines[Self.timelineKey(video.title)] != nil { followMashupVideo(shown, seenAt: now, exact: true) }
+        if let song, phase == .following, isTitleSongShown {
+            followPlayerTime(shown, seenAt: now, song: song, from: "the player", frameDelay: 0)
+        }
+        if now - lastEmbeddedLog > 30 {
+            lastEmbeddedLog = now
+            print("[Undersong] the app's own player at \(String(format: "%.1f", time)) s")
+        }
     }
 
     // MARK: - Pipeline
@@ -2073,6 +2133,29 @@ final class LyricsSession {
     /// Reads what the broadcast extension last saw: the title finds the song, captions
     /// and transcript lines line the lyrics up like words the mic heard, and English
     /// captions (YouTube's auto-translate) become the translation of the current line.
+    /// The playing video's title, read off the screen or given by the app's own player.
+    private func noteScreenTitle(_ title: String) {
+        // A new title on screen means a new video: expect a new song right away.
+        let previous = lastScreenTitle
+        let changed = previous != nil && previous != title
+        lastScreenTitle = title
+        if titleSeen?.title != title { titleSeen = (title, SessionClock.now) }
+        if changed { songBoundaryAt = SessionClock.now; stickers = []; captionSpans = [:]; timingKey = nil; print("[Undersong] new video on screen") }
+        // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
+        if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
+        if !Self.looksLikeSongTitle(title) {
+            if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
+        } else if (phase != .following || changed || !titleNamesCurrentSong(title)), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
+            Task {
+                if await recallVideo(title) { return }
+                await useTitle(title)
+            }
+        }
+        if Self.looksLikeSongTitle(title), captionedVideo?.title != title, captionChecks.insert(title).inserted {
+            checkForCaptions(title)
+        }
+    }
+
     private func readScreen() {
         #if DEBUG
         copyDebugFrame()
@@ -2092,6 +2175,8 @@ final class LyricsSession {
         }
         isScreenReading = on
         screenReadingStopped = flagged && !on
+        // The app's own player says what's playing: the screen adds nothing.
+        guard embeddedVideo == nil else { return }
         guard isScreenReading, let data = d.data(forKey: SharedStore.Key.screenText),
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let at = body["at"] as? Double, at > lastScreenAt else { return }
@@ -2145,27 +2230,7 @@ final class LyricsSession {
             if channel != screenChannel?.name { print("[Undersong] channel on screen: \(channel)") }
             screenChannel = (channel, reading.title ?? lastScreenTitle)
         }
-        if let title = reading.title {
-            // A new title on screen means a new video: expect a new song right away.
-            let previous = lastScreenTitle
-            let changed = previous != nil && previous != title
-            lastScreenTitle = title
-            if titleSeen?.title != title { titleSeen = (title, SessionClock.now) }
-            if changed { songBoundaryAt = SessionClock.now; stickers = []; captionSpans = [:]; timingKey = nil; print("[Undersong] new video on screen") }
-            // Autoplay or a playlist moved on: drop the last song's lyrics and start on this one.
-            if changed, let previous, isNextVideo(title, after: previous) { moveToNextVideo(title) }
-            if !Self.looksLikeSongTitle(title) {
-                if triedScreenTitles.insert(title).inserted { print("[Undersong] screen title \"\(title)\" doesn't look like a song: ignored") }
-            } else if (phase != .following || changed || !titleNamesCurrentSong(title)), !isResolvingTitle, triedScreenTitles.insert(title).inserted {
-                Task {
-                    if await recallVideo(title) { return }
-                    await useTitle(title)
-                }
-            }
-            if Self.looksLikeSongTitle(title), captionedVideo?.title != title, captionChecks.insert(title).inserted {
-                checkForCaptions(title)
-            }
-        }
+        if let title = reading.title { noteScreenTitle(title) }
         let clock = SessionClock.now - age
         // The player's clock ("1:23 / 4:56") places a title-found song that recognition
         // hasn't, and keeps it in time while recognition can't (see `followPlayerTime`).
@@ -3171,7 +3236,7 @@ final class LyricsSession {
     /// The screen recording looks at YouTube's progress bar several times a second, apart
     /// from the slower full text reading: a skip ±10 s shows within half a second.
     private func readQuickBar() {
-        guard isScreenReading, let data = SharedStore.defaults.data(forKey: SharedStore.Key.screenBar),
+        guard isScreenReading, embeddedVideo == nil, let data = SharedStore.defaults.data(forKey: SharedStore.Key.screenBar),
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let at = body["at"] as? Double, at > lastQuickBarStamp,
               let bar = body["bar"] as? Double, let step = body["barStep"] as? Double, let barY = body["barY"] as? Double else { return }
@@ -3239,7 +3304,8 @@ final class LyricsSession {
         }
     }
 
-    private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String) {
+    private func followPlayerTime(_ shown: ClosedRange<TimeInterval>, seenAt clock: TimeInterval, song: SongIdentity, from source: String,
+                                  frameDelay: TimeInterval = 0.15) {
         let now = SessionClock.now
         // A paused video shows its time standing still: the pause already holds the lyrics
         // there, and they carry on from it.
@@ -3250,7 +3316,7 @@ final class LyricsSession {
             return
         }
         // Screen frames reach the extension a little after they're shown.
-        let shownAt = clock - 0.15
+        let shownAt = clock - frameDelay
         let reading = (shown.lowerBound - shownAt)...(shown.upperBound - shownAt)
         var jumped = false
         if playerOffsetSong != song.stableKey { playerOffset = nil; playerOffsetSettled = false; playerOffsetSong = song.stableKey }

@@ -34,24 +34,7 @@ private let accent = LinearGradient(colors: [saffron, rose], startPoint: .leadin
 struct LyricsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsActivityAttributes.self) { context in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "waveform").foregroundStyle(accent)
-                    Text(context.attributes.songTitle).font(.caption.weight(.semibold)).lineLimit(1)
-                    Text(context.attributes.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Text(context.state.line).font(.headline).lineLimit(2)
-                    .environment(\.layoutDirection, context.state.isRightToLeft ? .rightToLeft : .leftToRight)
-                if let t = context.state.transliteration, t != context.state.line {
-                    Text(t).font(.subheadline).foregroundStyle(saffron).lineLimit(1)
-                }
-                if let tr = context.state.translation {
-                    Text(tr).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
-                }
-            }
-            .padding(16)
-            .activityBackgroundTint(midnight.opacity(0.85))
-            .activitySystemActionForegroundColor(.white)
+            LyricsActivityView(context: context)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -76,6 +59,50 @@ struct LyricsLiveActivity: Widget {
                 Image(systemName: "waveform").foregroundStyle(accent)
             }
             .keylineTint(rose)
+        }
+        // The small layout is the one CarPlay's dashboard (iOS 26 and later) and Apple
+        // Watch show: the line being sung and its meaning, large enough to glance at.
+        .supplementalActivityFamilies([.small])
+    }
+}
+
+private struct LyricsActivityView: View {
+    let context: ActivityViewContext<LyricsActivityAttributes>
+    @Environment(\.activityFamily) private var family
+
+    var body: some View {
+        switch family {
+        case .small:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(context.state.line).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+                    .environment(\.layoutDirection, context.state.isRightToLeft ? .rightToLeft : .leftToRight)
+                if let tr = context.state.translation {
+                    Text(tr).font(.subheadline).foregroundStyle(saffron).lineLimit(2).minimumScaleFactor(0.8)
+                } else if let t = context.state.transliteration, t != context.state.line {
+                    Text(t).font(.subheadline).foregroundStyle(saffron).lineLimit(1)
+                }
+            }
+            .padding(10)
+            .activityBackgroundTint(midnight.opacity(0.85))
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: "waveform").foregroundStyle(accent)
+                    Text(context.attributes.songTitle).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(context.attributes.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(context.state.line).font(.headline).lineLimit(2)
+                    .environment(\.layoutDirection, context.state.isRightToLeft ? .rightToLeft : .leftToRight)
+                if let t = context.state.transliteration, t != context.state.line {
+                    Text(t).font(.subheadline).foregroundStyle(saffron).lineLimit(1)
+                }
+                if let tr = context.state.translation {
+                    Text(tr).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+                }
+            }
+            .padding(16)
+            .activityBackgroundTint(midnight.opacity(0.85))
+            .activitySystemActionForegroundColor(.white)
         }
     }
 }
