@@ -124,4 +124,10 @@ final class MediaTitleTests: XCTestCase {
     func testGluedKaIsSplitAsAVariant() {
         XCTAssertTrue(LRCLIBClient.spellingVariants("Tumse Milke Dilka Jo Haal").contains("Tumse Milke Dil Ka Jo Haal"))
     }
+
+    func testVersionNumberIsNotTheSongName() {
+        let parsed = MediaTitleParser.parse("Hai Mera Dil 2.0 (FarooqGotAudio Remix) | Josh | Hip Hop/Trap Mix")
+        XCTAssertEqual(parsed.candidates.first?.title, "Hai Mera Dil")
+        XCTAssertEqual(MediaTitleParser.versionLabel("Hai Mera Dil 2.0 (FarooqGotAudio Remix) | Josh | Hip Hop/Trap Mix"), "FarooqGotAudio Remix")
+    }
 }

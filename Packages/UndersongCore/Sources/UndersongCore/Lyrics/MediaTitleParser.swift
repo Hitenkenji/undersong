@@ -43,6 +43,8 @@ public enum MediaTitleParser {
         text = text.replacingOccurrences(of: #"\s*(\.{2,}|…)\s*$"#, with: "", options: .regularExpression)
         // A title cut short on screen: "Peli Waar ft. Imran Khan (Slowed & Rev(e" ends in a bracket never closed.
         if let open = text.range(of: #"[\(\[][^\)\]]*$"#, options: .regularExpression) { text.removeSubrange(open) }
+        // "Hai Mera Dil 2.0", "Kesariya v2": an uploader's version number, not the song's name.
+        text = text.replacingOccurrences(of: #"\s+(\d\.0|v\d{1,2})(?=\s|$|[|(\[\-–—:])"#, with: " ", options: [.regularExpression, .caseInsensitive])
         // "Peli Waar ft. Imran Khan": the featured singer isn't part of the song's name.
         text = text.replacingOccurrences(of: #"\s+(ft\.?|feat\.?|featuring)\s+[^|•–—:\-]+"#, with: " ", options: [.regularExpression, .caseInsensitive])
 

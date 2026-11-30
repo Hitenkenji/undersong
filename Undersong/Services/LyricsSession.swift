@@ -205,6 +205,14 @@ final class LyricsSession {
         guard let key = SongMemoryStore.videoKey(title),
               let m = await memory.recall(key, shared: settings.shareWhatWorks),
               lastScreenTitle == title, song?.stableKey != m.identity.stableKey else { return false }
+        // The title on screen comes first: a remembered song it doesn't name (a wrong pick
+        // confirmed by someone before) is forgotten, not shown.
+        let named = MediaTitleParser.parse(title).candidates.prefix(3)
+        if !named.isEmpty, !MediaTitleParser.parse(title).isMashup, named.allSatisfy({ conflictsWithTitle(m.identity, title: $0) }) {
+            print("[Undersong] memory: \(title) was remembered as \(m.identity.title), which the title doesn't name: forgetting it")
+            memory.forget(key)
+            return false
+        }
         let saved = savedSong(for: m.identity)
         var lyrics = saved?.lyrics
         if lyrics?.recordID != m.recordID || lyrics?.lines.isEmpty != false, let id = m.recordID {
