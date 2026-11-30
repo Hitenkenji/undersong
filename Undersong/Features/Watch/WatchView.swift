@@ -187,8 +187,22 @@ struct WatchView: View {
             if let problem = player.problem {
                 Text(problem).font(.footnote).foregroundStyle(Theme.softInk).padding()
             }
-            if session.lyrics != nil {
+            if session.timingTaps != nil {
+                TimingView()
+            } else if session.lyrics != nil {
                 KaraokeFullView(embedded: true)
+                if session.canTimeVideo {
+                    // Lyrics off for this video (a remix, a trimmed upload): time it by tapping along.
+                    Button {
+                        session.startTiming()
+                    } label: {
+                        Label("Lyrics off? Time this video", systemImage: "hand.tap")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(Theme.softInk)
+                    .padding(.bottom, 6)
+                }
             } else {
                 VStack(spacing: 8) {
                     if let status = session.statusLine { Text(status).font(.subheadline).foregroundStyle(Theme.softInk) }

@@ -902,6 +902,10 @@ final class LyricsSession {
     private var lastWatchUnplacedLog: TimeInterval = 0
 
     private func fetchVideoMap(_ id: String) async -> VideoMap? {
+        // Timed on this phone (see `finishTiming`): the listener's own taps come first.
+        if let data = SharedStore.defaults.data(forKey: Self.localMapKey(id)), let mine = try? JSONDecoder().decode(VideoMap.self, from: data) {
+            return mine
+        }
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/videomap"), resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = [URLQueryItem(name: "id", value: id)]
@@ -911,6 +915,92 @@ final class LyricsSession {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(VideoMap.self, from: data)
+    }
+
+    // MARK: Timing a video by hand
+
+    /// Tapping along: each tap says "this line starts now" in the video playing here. The
+    /// taps make the video's timing map (see `VideoMap`), used at once on this phone and
+    /// shared, so a remix no one could time automatically gets timed by its listeners.
+    /// Only times and the copy's id leave the phone, never lyric text.
+    private(set) var timingTaps: [VideoMap.Cue]?
+    /// The line the next tap marks.
+    private(set) var timingNextLine: Int?
+    /// Taps come a moment after the line starts (seeing it, then tapping).
+    static let tapReaction: TimeInterval = 0.25
+
+    static func localMapKey(_ id: String) -> String { "videoMap.mine." + id }
+
+    var canTimeVideo: Bool { embeddedVideo != nil && lyrics?.isSynced == true && lyrics?.recordID != nil }
+
+    func startTiming() {
+        guard canTimeVideo, let lyrics else { return }
+        timingTaps = []
+        // From the line showing now, else the first sung line.
+        let showing = currentLine.flatMap { line in lyrics.lines.firstIndex { $0.id == line.id } }
+        timingNextLine = showing ?? lyrics.lines.firstIndex { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        print("[Undersong] timing by hand: started")
+    }
+
+    /// The next tap marks this line instead (a remix jumping back to the chorus).
+    func setNextTimingLine(_ index: Int) {
+        guard timingTaps != nil, lyrics?.lines.indices.contains(index) == true else { return }
+        timingNextLine = index
+    }
+
+    func tapLine() {
+        guard timingTaps != nil, let lyrics, let next = timingNextLine, lyrics.lines.indices.contains(next),
+              let start = lyrics.lines[next].start, let t = embeddedVideoTime else { return }
+        timingTaps?.append(.init(video: max(0, t - Self.tapReaction), lyricTime: start))
+        timingNextLine = lyrics.lines.indices.dropFirst(next + 1).first { !lyrics.lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty } ?? next
+    }
+
+    /// No singing from here (the remix's own beat).
+    func tapBeat() {
+        guard timingTaps != nil, let t = embeddedVideoTime else { return }
+        if timingTaps?.last?.isBeat == true { return }
+        timingTaps?.append(.init(video: max(0, t - Self.tapReaction), lyricTime: -1))
+    }
+
+    func undoTap() {
+        guard let last = timingTaps?.popLast(), !last.isBeat, let lyrics else { return }
+        timingNextLine = lyrics.lines.firstIndex { $0.start == last.lyricTime } ?? timingNextLine
+    }
+
+    func cancelTiming() {
+        timingTaps = nil
+        timingNextLine = nil
+    }
+
+    /// Makes the taps this video's map: used here at once, and offered to everyone (the
+    /// server publishes a map once two listeners' timings agree).
+    func finishTiming() async {
+        guard let taps = timingTaps, let video = embeddedVideo, let lyrics, let record = lyrics.recordID, let song else { cancelTiming(); return }
+        cancelTiming()
+        guard taps.filter({ !$0.isBeat }).count >= 3 else {
+            print("[Undersong] timing by hand: only \(taps.count) taps, not saved")
+            return
+        }
+        let rate = embeddedMap?.rate ?? videoRate(for: song)
+        let map = VideoMap(recordID: record, title: song.title, artist: song.artist, rate: rate, cues: taps)
+        if let data = try? JSONEncoder().encode(map) { SharedStore.defaults.set(data, forKey: Self.localMapKey(video.id)) }
+        embeddedMap = map
+        print("[Undersong] timing by hand: \(taps.count) taps saved for \(video.id) (LRCLIB \(record), \(String(format: "%.2f", rate))x)")
+        await shareVideoMap(map, id: video.id)
+    }
+
+    private func shareVideoMap(_ map: VideoMap, id: String) async {
+        guard settings.shareWhatWorks, let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/videomap"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = try? JSONEncoder().encode(map)
+        let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+        print("[Undersong] timing by hand: shared (HTTP \(status))")
     }
 
     /// The video's time now in the app's own player (its last reading, carried on while it plays).
@@ -926,6 +1016,7 @@ final class LyricsSession {
         embeddedVideo = nil
         embeddedPausedAt = nil
         embeddedMap = nil
+        cancelTiming()
     }
 
     /// The player is at `time` (playing or not). Called several times a second.

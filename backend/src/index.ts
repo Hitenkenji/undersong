@@ -169,7 +169,7 @@ export default {
     const isFeedback = url.pathname === "/v1/feedback" && request.method === "POST";
     const isTestLog = url.pathname === "/v1/testlog" && (request.method === "GET" || request.method === "POST");
     const isSearch = url.pathname === "/v1/search" && request.method === "GET";
-    const isVideoMap = url.pathname === "/v1/videomap" && request.method === "GET";
+    const isVideoMap = url.pathname === "/v1/videomap" && (request.method === "GET" || request.method === "POST");
     if (!isVideoMap && !isSearch && !isTranslate && !isVideo && !isTranscribe && !isIdentify && !isMemory && !isOCR && !isModels && !isFeedback && !isTestLog) return json({ error: "Not found" }, 404);
 
     // TODO before launch: verify the caller with App Attest / DeviceCheck and rate-limit
@@ -180,7 +180,7 @@ export default {
     }
     if (isVideo) return videoInfo(url, env);
     if (isSearch) return searchVideos(url, env);
-    if (isVideoMap) return videoMap(url, env);
+    if (isVideoMap) return request.method === "POST" ? submitVideoMap(request, url, env) : videoMap(url, env);
     if (isTranscribe) return transcribe(request, url, env);
     if (isIdentify) return identifySong(request, env);
     if (isMemory) return memory(request, url, env);
@@ -1146,6 +1146,68 @@ async function videoMap(url: URL, env: Env): Promise<Response> {
   const map = await env.TRANSLATIONS.get("vm1:" + id, "json");
   if (!map) return json({ error: "No map for this video." }, 404);
   return json(map);
+}
+
+interface VideoMapBody { recordID: number; title: string; artist: string; rate: number; cues: [number, number][] }
+
+function validVideoMap(b: any): VideoMapBody | string {
+  if (!b || typeof b !== "object") return "Expected a JSON object.";
+  const num = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  if (!(Number.isInteger(b.recordID) && b.recordID > 0)) return "Bad recordID.";
+  if (typeof b.title !== "string" || !b.title.trim() || b.title.length > 300) return "Bad title.";
+  if (typeof b.artist !== "string" || b.artist.length > 300) return "Bad artist.";
+  if (!num(b.rate, 0.6, 1.5)) return "Bad rate.";
+  if (!Array.isArray(b.cues) || b.cues.length < 3 || b.cues.length > 400) return "Expected 3 to 400 cues.";
+  for (const c of b.cues) {
+    if (!Array.isArray(c) || c.length !== 2 || !num(c[0], 0, 36000) || !(c[1] === -1 || num(c[1], 0, 7200))) return "Bad cue.";
+  }
+  const cues = [...b.cues].sort((x: number[], y: number[]) => x[0] - y[0]) as [number, number][];
+  return { recordID: b.recordID, title: b.title.trim(), artist: b.artist.trim(), rate: b.rate, cues };
+}
+
+/** Where `map` puts the lyrics at `video` seconds (null in a beat or before the first cue). */
+function mapLyricTime(map: VideoMapBody, video: number): number | null {
+  let cue: [number, number] | undefined;
+  for (const c of map.cues) { if (c[0] <= video) cue = c; else break; }
+  if (!cue || cue[1] < 0) return null;
+  return cue[1] + (video - cue[0]) * map.rate;
+}
+
+/** Share of the seconds two maps both place where they agree within 1 s. */
+function mapsAgree(a: VideoMapBody, b: VideoMapBody): number {
+  if (a.recordID !== b.recordID) return 0;
+  const end = Math.max(a.cues[a.cues.length - 1][0], b.cues[b.cues.length - 1][0]);
+  let both = 0, same = 0;
+  for (let t = 0; t <= end; t += 1) {
+    const x = mapLyricTime(a, t), y = mapLyricTime(b, t);
+    if (x === null && y === null) continue;
+    both++;
+    if (x !== null && y !== null && Math.abs(x - y) <= 1) same++;
+  }
+  return both ? same / both : 0;
+}
+
+/**
+ * POST /v1/videomap?id=<YouTube id>  { recordID, title, artist, rate, cues: [[videoSec, lyricSec], …] }
+ *
+ * A listener timed this video by hand (tapping each line as it starts). Kept as one of the
+ * video's last few submissions; once two of them agree on at least 80% of the song, the
+ * newer one becomes the map everyone gets. Only times, the copy's id and its title and
+ * artist: never lyric text, audio, or anything about who sent it.
+ */
+async function submitVideoMap(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!env.TRANSLATIONS) return json({ error: "Map store not set up." }, 503);
+  const id = url.searchParams.get("id") ?? "";
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return json({ error: "id must be a YouTube video id." }, 400);
+  const parsed = validVideoMap(await request.json().catch(() => null));
+  if (typeof parsed === "string") return json({ error: parsed }, 400);
+  const key = "vmc1:" + id;
+  const stored: { map: VideoMapBody; at: number }[] = (await env.TRANSLATIONS.get(key, "json")) ?? [];
+  const agreeing = stored.filter((s) => mapsAgree(s.map, parsed) >= 0.8).length;
+  stored.push({ map: parsed, at: Date.now() });
+  await env.TRANSLATIONS.put(key, JSON.stringify(stored.slice(-8)), { expirationTtl: 60 * 60 * 24 * 365 });
+  if (agreeing >= 1) await env.TRANSLATIONS.put("vm1:" + id, JSON.stringify(parsed));
+  return json({ ok: true, published: agreeing >= 1 });
 }
 
 // MARK: Shared memory
