@@ -54,6 +54,14 @@ final class SongClockTests: XCTestCase {
         XCTAssertEqual(c.lyricTime(atClock: 170) ?? 0, 170 * 0.85, accuracy: 1)
     }
 
+    func testASlowedUploadHeardRarelyIsStillLearned() {
+        // Words only every 20 s: each one is already too far from 1× to agree, so it waits
+        // or jumps; the whole run still shows the speed.
+        let c = words(SongClock(), from: 100, to: 261, every: 20, speed: 0.85, offset: 0)
+        XCTAssertEqual(c.rate, 0.85, accuracy: 0.04)
+        XCTAssertEqual(c.lyricTime(atClock: 260) ?? 0, 260 * 0.85, accuracy: 1.5)
+    }
+
     func testAKnownSpeedIsUsedFromTheStart() {
         var c = SongClock()
         c.setBaseRate(0.85)

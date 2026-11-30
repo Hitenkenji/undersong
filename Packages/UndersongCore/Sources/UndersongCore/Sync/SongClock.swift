@@ -77,6 +77,10 @@ public struct SongClock: Sendable {
     public private(set) var rate: Double = 1
     public private(set) var readings: [Reading] = []
     private var waiting: [Reading] = []
+    /// Every reading since the last exact jump, kept across heard-word jumps: a slowed
+    /// upload followed at 1× jumps again and again the same way, and only the whole run
+    /// shows that the speed is wrong, not the place.
+    private var history: [Reading] = []
     private var line: (clock: TimeInterval, lyricTime: TimeInterval)?
 
     /// Readings older than this (on the clock) no longer shape the line.
@@ -110,6 +114,7 @@ public struct SongClock: Sendable {
         guard seconds > 0 else { return }
         for i in readings.indices where readings[i].clock <= clock { readings[i].clock += seconds }
         for i in waiting.indices where waiting[i].clock <= clock { waiting[i].clock += seconds }
+        for i in history.indices where history[i].clock <= clock { history[i].clock += seconds }
         if let l = line, l.clock <= clock { line = (l.clock + seconds, l.lyricTime) }
         refit()
     }
@@ -125,6 +130,7 @@ public struct SongClock: Sendable {
         guard delta != 0 else { return }
         for i in readings.indices { readings[i].lyricTime += delta }
         for i in waiting.indices { waiting[i].lyricTime += delta }
+        for i in history.indices { history[i].lyricTime += delta }
         refit()
     }
 
@@ -132,6 +138,7 @@ public struct SongClock: Sendable {
     public mutating func reset() {
         readings = []
         waiting = []
+        history = []
         line = nil
         rate = baseRate
     }
@@ -143,21 +150,36 @@ public struct SongClock: Sendable {
         // The same reading again (heard-word windows overlap): it counts once, newest kept.
         readings.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
         waiting.removeAll { $0.source == reading.source && abs($0.clock - reading.clock) < 0.3 }
+        history.removeAll { $0.clock < reading.clock - memory || ($0.source == reading.source && abs($0.clock - reading.clock) < 0.3) }
         guard let predicted = lyricTime(atClock: reading.clock) else {
             readings = [reading]
+            history = [reading]
             refit()
             return .placed
         }
         let error = reading.lyricTime - predicted
         if abs(error) <= max(minJump, sigmas * reading.sigma) {
             readings.append(reading)
+            history.append(reading)
             refit()
             return .agreed(error)
         }
         // Far off, but the readings so far and this one lie on one line of another speed
         // (a slowed upload drifting away from 1×): the speed is wrong, not the place.
-        if Self.isDrift(readings + [reading], baseRate: rate, tolerance: { max(self.minJump, self.sigmas * $0.sigma) / 2 }) {
+        let tolerance: (Reading) -> TimeInterval = { max(self.minJump, self.sigmas * $0.sigma) / 2 }
+        if Self.isDrift(readings + [reading], baseRate: rate, tolerance: tolerance) {
             readings.append(reading)
+            history.append(reading)
+            refit()
+            return .agreed(error)
+        }
+        // The same over the longer run: readings from before earlier heard-word jumps, and
+        // those still waiting, all on one line of another speed.
+        let run = (history + waiting + [reading]).sorted { $0.clock < $1.clock }
+        if run.count > readings.count + 1, Self.isDrift(run, baseRate: rate, tolerance: tolerance) {
+            readings = run
+            history = run
+            waiting = []
             refit()
             return .agreed(error)
         }
@@ -168,6 +190,7 @@ public struct SongClock: Sendable {
         }
         if reading.source.jumpsAlone || !confirming.isEmpty {
             readings = confirming + [reading]
+            history = reading.source.jumpsAlone ? readings : history + readings
             waiting = []
             refit()
             return .jumped(error)

@@ -3489,7 +3489,9 @@ final class LyricsSession {
             let sped = title.range(of: #"\b(sped|speed|nightcore)"#, options: [.regularExpression, .caseInsensitive]) != nil
             let plausible = slowed && !sped ? (0.6...0.97).contains(rate) : sped && !slowed ? (1.03...1.5).contains(rate) : (0.6...1.5).contains(rate)
             if plausible, abs(rate - 1) > 0.03 { return rate }
-            if abs(rate - 1) <= 0.03 { return 1 }
+            // The same length under a title that says slowed or sped up: the length is
+            // another upload's (remembered from the original's video), so it says nothing.
+            if abs(rate - 1) <= 0.03, !slowed, !sped { return 1 }
         }
         if let heard = heardSpeed, heard.songKey == song.stableKey, (0.7...1.4).contains(heard.speed) { return heard.speed }
         return learnedRate(for: song)
