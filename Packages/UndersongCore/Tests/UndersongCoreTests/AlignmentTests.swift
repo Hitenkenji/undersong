@@ -110,7 +110,7 @@ final class AlignmentTests: XCTestCase {
 
     func chorusSong() -> Lyrics {
         let lines = [(10.0, "verse one goes here"), (20.0, "the chorus line"), (25.0, "second chorus line"),
-                     (40.0, "verse two goes here"), (50.0, "the chorus line"), (55.0, "second chorus line")]
+                     (40.0, "another verse comes now"), (50.0, "the chorus line"), (55.0, "second chorus line")]
         return Lyrics(lines: lines.enumerated().map { LyricLine(id: $0.offset, start: $0.element.0, text: $0.element.1, source: .community) }, source: .community)
     }
 
@@ -126,8 +126,12 @@ final class AlignmentTests: XCTestCase {
         let withExtra = Lyrics(lines: alike, source: .community)
         XCTAssertEqual(LyricAligner.occurrences(of: hook, in: withExtra), [26, 56])
         // From the aligner: a verse then the chorus is one place only.
-        let r = LyricAligner(lyrics: lyrics).align(heard("verse two goes here the chorus line", from: 0))
+        let r = LyricAligner(lyrics: lyrics).align(heard("another verse comes now the chorus line", from: 0))
         XCTAssertEqual(r?.firstLineIndex, 3)
+        XCTAssertLessThan(r?.rivalShare ?? 1, 0.7, "the verse makes it this place only")
+        // The chorus alone fits both of its places equally.
+        let chorus = LyricAligner(lyrics: lyrics).align(heard("the chorus line second chorus line", from: 0))
+        XCTAssertEqual(chorus?.rivalShare ?? 0, 1, accuracy: 0.001)
         XCTAssertEqual(r.map { LyricAligner.occurrences(of: $0, in: lyrics).count }, 1)
     }
 

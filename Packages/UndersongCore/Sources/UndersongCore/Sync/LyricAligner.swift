@@ -31,6 +31,10 @@ public struct AlignmentResult: Equatable, Sendable {
     /// `lineIndex`. A repeated part is only another place of this one when all of those
     /// lines are repeated there too.
     public var firstLineIndex: Int? = nil
+    /// How well the same words fit anywhere else in the lyrics (8 s or more away), as a
+    /// share of this fit: near 1 when the words could as well be another place, whatever
+    /// the lines look like (a hook split into lines differently there).
+    public var rivalShare: Double = 0
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -120,6 +124,16 @@ public struct LyricAligner: Sendable {
             }
         }
         guard best >= match * 2 else { return nil } // need at least ~2 solid words
+        // The best fit ending anywhere else: tokens more than 8 s (or, untimed, 3 lines) away.
+        let bestToken = tokens[bestJ - 1]
+        func farAway(_ t: Token) -> Bool {
+            if let a = t.time, let b = bestToken.time { return abs(a - b) > 8 }
+            return abs(t.line - bestToken.line) >= 3
+        }
+        var rival = 0
+        for j in 1...cols where farAway(tokens[j - 1]) {
+            for i in 1...rows where score[idx(i, j)] > rival { rival = score[idx(i, j)] }
+        }
 
         // Walk back to count matched heard words and find the last matched pair.
         var i = bestI, j = bestJ, matched = 0
@@ -166,7 +180,8 @@ public struct LyricAligner: Sendable {
                                heardAt: h[hi].1,
                                matchedWords: matched,
                                exactTime: exactTime,
-                               firstLineIndex: firstLine)
+                               firstLineIndex: firstLine,
+                               rivalShare: Double(rival) / Double(best))
     }
 }
 
