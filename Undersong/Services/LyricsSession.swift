@@ -367,6 +367,7 @@ final class LyricsSession {
               let song, medley.activeKey == song.stableKey, !songUnplaced, placedListenMap == nil, embeddedMap == nil else {
             if remixVoiceBreakAt != nil {
                 remixVoiceBreakAt = nil
+                remixHeldFrom = nil
                 if playbackStop == nil { heldAt = nil }
             }
             return
@@ -374,8 +375,10 @@ final class LyricsSession {
         if let since = remixVoiceBreakAt {
             guard lastVoiceWordAt > since else { return }
             let back = cloudWords.first { $0.time > since }?.time ?? lastVoiceWordAt
-            medley.hold(for: max(0, back - since))
+            // Held from where the card was, not from the last word: only that time is made up.
+            medley.hold(for: max(0, back - (remixHeldFrom ?? since)))
             remixVoiceBreakAt = nil
+            remixHeldFrom = nil
             heldAt = nil
             // The remix may have cut ahead during its beat: the next clear words decide.
             placementUnsure = true
@@ -389,9 +392,12 @@ final class LyricsSession {
         guard now - micTrialUntil > 10,
               lastVoiceWordAt > 0, now - lastVoiceWordAt > 8, now - lastVoiceWordAt < 60,
               let line = currentLine, !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        // Held where the card is now: going back to the last word heard would flip the card
+        // back a line or two, and the words online come in clips, so a gap is often late words.
         let since = lastVoiceWordAt + 1.5
         remixVoiceBreakAt = since
-        heldAt = since
+        remixHeldFrom = now
+        heldAt = now
         print("[Undersong] remix: no singing for \(Int(now - lastVoiceWordAt)) s where the lyrics sing: holding them (the remix's own beat)")
     }
 
@@ -1831,6 +1837,18 @@ final class LyricsSession {
             driftCheckSkipped("the words didn't line up with the lyrics")
             return
         }
+        // Held for a remix's beat: words from before it say nothing new; words after it
+        // mean the singing is back, and they place it (no made-up hold on top).
+        if let since = remixVoiceBreakAt {
+            guard best.heardAt > since else {
+                driftCheckSkipped("held for the remix's beat")
+                return
+            }
+            remixVoiceBreakAt = nil
+            remixHeldFrom = nil
+            heldAt = nil
+            placementUnsure = true
+        }
         // A hook sung again and again matches each of its places: take the one nearest
         // where the clock (at its speed) puts the song. A remix cuts verses out, so it only
         // ever skips ahead: of a remix's places, the nearest not behind the clock.
@@ -1857,7 +1875,9 @@ final class LyricsSession {
         let impliedNow = sungAt + (now - best.heardAt) * tracker.rate
         // Unless they fit one place only and the place showing is unsure, or a remix has
         // cut ahead (it never cuts back: back is a chorus matched at an earlier place).
-        let takeAtOnce = unique && (placementUnsure || (remix && drift > 0))
+        // Singing heard where the lyrics have a break: the remix cut ahead past it.
+        let singingInBreak = remix && isMusicBreak && voiceHeardRecently(at: now)
+        let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2)
         if abs(drift) > 15, !takeAtOnce {
             if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at) * tracker.rate) - impliedNow) < 3 {
                 pendingJump = nil
@@ -1871,7 +1891,7 @@ final class LyricsSession {
         lastDriftFix = now
         pendingJump = nil
         if unique { placementUnsure = false } else if places.count > 1 { placementUnsure = true }
-        print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(takeAtOnce && abs(drift) > 15 ? ", taken at once" : "")): moving the lyrics to the singing")
+        print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(takeAtOnce && abs(drift) > 15 ? (singingInBreak ? ", taken at once: singing in a break" : ", taken at once") : "")): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
         noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
@@ -3092,6 +3112,8 @@ final class LyricsSession {
     private var lastVoiceWordAt: TimeInterval = -1000
     /// A remix's own beat (no singing where the lyrics sing): the lyrics are held from here.
     private var remixVoiceBreakAt: TimeInterval?
+    /// Where (on the clock) the lyrics were held for it.
+    private var remixHeldFrom: TimeInterval?
 
     private func heardPhrase(_ text: String, at time: TimeInterval) {
         switch phase {
@@ -4583,6 +4605,7 @@ final class LyricsSession {
         timedCopyTried = []
         lastVoiceWordAt = -1000
         remixVoiceBreakAt = nil
+        remixHeldFrom = nil
         mashupMode = false
         micPreferred = false
         micTrialUntil = 0

@@ -143,8 +143,11 @@ final class VideoMapAlignerTests: XCTestCase {
         aligner.add(lyricTimes: [12, 62], atClock: start + 7)
         XCTAssertNil(aligner.offset)
         // Then words that fit one place, 4 s on (song 16 at video 11): the first reading
-        // backs it too, so the video is found.
+        // backs it too, but only in part: not yet.
         aligner.add(lyricTime: 16, atClock: start + 11)
+        XCTAssertNil(aligner.offset)
+        // A second clear one finds it.
+        aligner.add(lyricTime: 20, atClock: start + 15)
         XCTAssertEqual(aligner.offset ?? 0, -start, accuracy: 0.01)
     }
 

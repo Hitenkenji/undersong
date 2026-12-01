@@ -180,13 +180,18 @@ public extension LyricAligner {
               let start = lyrics.lines[result.lineIndex].start else { return result.lyricTime.map { [$0] } ?? [] }
         func key(_ i: Int) -> String { TextNormalizer.normalize(lyrics.lines[i].text) }
         guard !key(result.lineIndex).isEmpty else { return [time] }
+        // Lines sung alike (the hook with an extra "ho") fit the same heard words.
+        func alike(_ i: Int, _ j: Int) -> Bool {
+            let a = key(i), b = key(j)
+            return a == b || (!a.isEmpty && !b.isEmpty && TextNormalizer.similarity(a, b) >= 0.75)
+        }
         let into = time - start
         // The run of lines the words spanned, blank lines left out.
         let first = min(result.firstLineIndex ?? result.lineIndex, result.lineIndex)
         let span = result.lineIndex - first
         let places = lyrics.lines.indices.filter { i in
             guard i - span >= 0 else { return false }
-            return (0...span).allSatisfy { k in key(i - k) == key(result.lineIndex - k) }
+            return (0...span).allSatisfy { k in alike(i - k, result.lineIndex - k) }
         }.compactMap { lyrics.lines[$0].start.map { $0 + into } }
         return places.isEmpty ? [time] : places.sorted()
     }

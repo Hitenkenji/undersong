@@ -111,8 +111,9 @@ public struct VideoMapAligner: Sendable {
             if recent.readings >= 2 { offset = current + (recent.median - current) * 0.3 }
             return
         }
-        // A first place needs two readings, and clearly more than any other place.
-        guard top.1.readings >= 2 else { return }
+        // A first place needs two readings worth more than one clear one (a reading that
+        // fit several places counts in part), and clearly more than any other place.
+        guard top.1.readings >= 2, top.1.weight >= 1.5 else { return }
         let rival = ranked.first { abs($0.0 - top.0) > tolerance }?.1.weight ?? 0
         guard top.1.weight >= rival * 1.5 else { return }
         offset = top.1.median
