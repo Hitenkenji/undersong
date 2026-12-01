@@ -1896,6 +1896,12 @@ final class LyricsSession {
             print("[Undersong] sync: the words fit \(Int(matchedAt)) s and \(Int(sungAt)) s in the lyrics (a repeated part): taking \(Int(sungAt)) s, nearer the clock")
         }
         let drift = sungAt - clockSays
+        #if DEBUG
+        if SimulatedPlay.isOn {
+            // Every reading, in the test sound's time, to measure the words' own error.
+            print("[Undersong] sync reading: song \(String(format: "%.2f", sungAt)) heard \(String(format: "%.2f", SimulatedPlay.elapsed - (now - best.heardAt))) s drift \(String(format: "%+.2f", drift)) words \(best.matchedWords) rival \(String(format: "%.2f", best.rivalShare)) exact \(best.exactTime)")
+        }
+        #endif
         // Words that fit one place only, clearly heard: they say where the song is.
         let unique = places.count == 1 && best.rivalShare < 0.5 && best.matchedWords >= 8 && best.confidence >= 0.75
         guard abs(drift) > 0.6 else {
