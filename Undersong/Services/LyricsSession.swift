@@ -1007,7 +1007,9 @@ final class LyricsSession {
         // Another copy showing (the song was found after the map): switch, then listen on.
         guard lyrics?.recordID == listenAligner?.map.recordID else { Task { await useListenMapCopy() }; return }
         let before = listenAligner?.offset
-        listenAligner?.add(lyricTimes: places.count > 1 ? places : [lyricTime], atClock: clock, weight: weight)
+        // A repeated part votes for its chosen place at half weight; voting for all its
+        // places made chance agreements with stray readings.
+        listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: places.count > 1 ? min(weight, 0.5) : weight)
         logListenAligner(before: before, at: clock)
     }
 
@@ -1912,7 +1914,7 @@ final class LyricsSession {
         // cut ahead (it never cuts back: back is a chorus matched at an earlier place).
         // Singing heard where the lyrics have a break: the remix cut ahead past it.
         let singingInBreak = remix && isMusicBreak && voiceHeardRecently(at: now)
-        let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2 && best.rivalShare < 0.5)
+        let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2 && best.rivalShare < 0.5 && best.matchedWords >= 8)
         if abs(drift) > 15, !takeAtOnce {
             // A second check is new singing (4 s or more after the first's last word), not
             // the same clip's words read again.
@@ -1923,7 +1925,8 @@ final class LyricsSession {
                 if let pending = pendingJump, now - pending.at < 25, best.heardAt - pending.heardAt < 4 { return }
                 pendingJump = (impliedNow, now, best.heardAt)
                 print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
-                noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
+                // Not a reading for the video's map until confirmed: one stray match that
+                // happens to agree with any other vote would place the video there.
                 return
             }
         }
@@ -1933,7 +1936,9 @@ final class LyricsSession {
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(best.rivalShare >= 0.5 ? ", fits elsewhere \(Int(best.rivalShare * 100))%" : "")\(takeAtOnce && abs(drift) > 15 ? (singingInBreak ? ", taken at once: singing in a break" : ", taken at once") : "")): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-        noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
+        if abs(drift) <= 15 || unique || !takeAtOnce {
+            noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
+        }
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
