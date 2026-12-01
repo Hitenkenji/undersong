@@ -150,6 +150,19 @@ final class VideoMapAlignerTests: XCTestCase {
         XCTAssertEqual(aligner.videoTime(atClock: skipped + 14) ?? 0, 19, accuracy: 0.6)
     }
 
+    func testARepeatedChorusNeverMovesItAndLateReadingsDontStepItBack() {
+        var aligner = VideoMapAligner(map: map)
+        aligner.add(lyricTime: 12, atClock: start + 7)
+        aligner.add(lyricTime: 16, atClock: start + 11)
+        // The second hook (video 58, song 63) fits the first hook too (video 33): it stays.
+        aligner.add(lyricTime: 63, atClock: start + 58)
+        aligner.add(lyricTime: 66, atClock: start + 61)
+        XCTAssertEqual(aligner.offset ?? 0, -start, accuracy: 0.5)
+        // Readings 1.5 s late move it only a little at a time.
+        aligner.add(lyricTime: 60.5, atClock: start + 57)
+        XCTAssertEqual(aligner.offset ?? 0, -start, accuracy: 0.6)
+    }
+
     func testThePlayersOwnTimeSettlesItAtOnce() {
         var aligner = VideoMapAligner(map: map)
         aligner.add(videoTime: 42, atClock: start + 42)

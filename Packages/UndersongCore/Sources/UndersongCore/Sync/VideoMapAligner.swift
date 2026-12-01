@@ -23,7 +23,7 @@ public struct VideoMapAligner: Sendable {
     /// Readings older than this no longer vote (the video may have been moved since).
     public var memory: TimeInterval = 90
     /// Votes this close together are for the same moment.
-    public var tolerance: TimeInterval = 1.5
+    public var tolerance: TimeInterval = 2.5
 
     public init(map: VideoMap) { self.map = map }
 
@@ -57,38 +57,47 @@ public struct VideoMapAligner: Sendable {
     public mutating func add(videoTime: TimeInterval, atClock clock: TimeInterval) {
         readings += 1
         votes.append(Vote(offset: videoTime - clock, weight: 3, reading: readings, at: clock))
-        offset = videoTime - clock
         settle(at: clock)
+        offset = videoTime - clock
     }
 
     private mutating func settle(at clock: TimeInterval) {
         votes.removeAll { clock - $0.at > memory }
         // Each candidate moment's support: the weight of the votes near it, one per reading.
-        func support(_ o: TimeInterval) -> (weight: Double, readings: Int, mean: TimeInterval) {
+        func support(_ o: TimeInterval, since: TimeInterval = -.infinity) -> (weight: Double, readings: Int, median: TimeInterval) {
             var best: [Int: Vote] = [:]
-            for v in votes where abs(v.offset - o) <= tolerance {
+            for v in votes where v.at >= since && abs(v.offset - o) <= tolerance {
                 if let b = best[v.reading], b.weight >= v.weight { continue }
                 best[v.reading] = v
             }
-            let total = best.values.reduce(0) { $0 + $1.weight }
-            let mean = total > 0 ? best.values.reduce(0) { $0 + $1.offset * $1.weight } / total : o
-            return (total, best.count, mean)
+            let offsets = best.values.map(\.offset).sorted()
+            let median = offsets.isEmpty ? o : offsets[offsets.count / 2]
+            return (best.values.reduce(0) { $0 + $1.weight }, best.count, median)
         }
         let ranked = votes.map { ($0.offset, support($0.offset)) }.sorted { $0.1.weight > $1.1.weight }
         guard let top = ranked.first else { return }
-        // The current place stays while recent readings still back it; a new one takes
-        // over when it has more readings behind it than the current one (the video moved).
         if let current = offset {
-            let held = support(current)
-            if held.readings >= 1, !(top.1.readings >= held.readings + 2 && abs(top.1.mean - current) > tolerance) {
-                offset = held.mean
+            // Placed: small corrections only, from readings that agree, so one late or
+            // early reading can't make the lines step back and forth.
+            let recent = support(current, since: clock - 30)
+            let rival = ranked.first { abs($0.1.median - current) > tolerance * 2 }
+            // Moved (a skip, a seek): a new place needs three readings in the last 30 s,
+            // while the last two readings didn't back the current one. A repeated line
+            // alone (it fits both places) never moves it.
+            let lastTwo = Set(votes.map(\.reading)).sorted().suffix(2)
+            let lastBacked = votes.contains { lastTwo.contains($0.reading) && abs($0.offset - current) <= tolerance }
+            if let rival, !lastBacked, support(rival.1.median, since: clock - 30).readings >= 3,
+               rival.1.weight > recent.weight {
+                offset = rival.1.median
                 return
             }
+            if recent.readings >= 2 { offset = current + (recent.median - current) * 0.3 }
+            return
         }
-        // A new place needs two readings, and clearly more than any other place.
+        // A first place needs two readings, and clearly more than any other place.
         guard top.1.readings >= 2 else { return }
         let rival = ranked.first { abs($0.0 - top.0) > tolerance }?.1.weight ?? 0
         guard top.1.weight >= rival * 1.5 else { return }
-        offset = top.1.mean
+        offset = top.1.median
     }
 }
