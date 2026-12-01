@@ -23,6 +23,7 @@ final class CaptionPunctuationTests: XCTestCase {
         XCTAssertEqual(CaptionPunctuation.native("یہ 3.5 فیصد ہے اور 1,000 لوگ تھے"), "یہ 3.5 فیصد ہے اور 1,000 لوگ تھے")
         XCTAssertEqual(CaptionPunctuation.native("ویب سائٹ youtube.com پر ہے"), "ویب سائٹ youtube.com پر ہے")
         XCTAssertEqual(CaptionPunctuation.native("پھر وہ..."), "پھر وہ…")
+        XCTAssertEqual(CaptionPunctuation.native("یہ سن 2020."), "یہ سن 2020۔")
     }
 
     func testNoSpaceBeforeAMark() {
