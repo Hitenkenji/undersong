@@ -504,6 +504,9 @@ final class LyricsSession {
     func placeAt(line index: Int) {
         guard phase == .following, let song, let lyrics, lyrics.lines.indices.contains(index) else { return }
         let now = SessionClock.now
+        // The listener said where it is: show that at once, not after the steadiness wait.
+        steadyShown = nil
+        steadyPending = nil
         guard let start = lyrics.lines[index].start else {
             // Untimed lyrics: follow on from this line at singing pace.
             medley.placeUntimed(songKey: song.stableKey, line: index, atClock: now)
@@ -915,6 +918,57 @@ final class LyricsSession {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(VideoMap.self, from: data)
+    }
+
+    // MARK: Keeping the shown line steady
+
+    /// The line (or break) on the card, and a different one waiting to be shown.
+    private var steadyShown: LyricsTracker.Position?
+    private var steadyPending: (index: Int, isBreak: Bool, since: TimeInterval)?
+    private var lastSteadyLog: TimeInterval = 0
+    /// How long a change that isn't the song simply moving on must last before it's shown.
+    static let steadyDwell: TimeInterval = 1.5
+
+    /// Moving on to the next line (or from a break to the line it announced) shows at once.
+    /// Anything else (going back, skipping ahead, a line turning into a break and back) shows
+    /// only once it has lasted `steadyDwell`: a remix's loud beat can make the voice
+    /// detector, the words or the clock flip back and forth on every kick, and the card and
+    /// Full lyrics would bounce up and down with it. A real jump still shows, a moment later.
+    private func steady(_ proposed: LyricsTracker.Position?, at now: TimeInterval) -> LyricsTracker.Position? {
+        guard let proposed, let shown = steadyShown, lyrics?.lines.indices.contains(shown.lineIndex) == true else {
+            steadyShown = proposed
+            steadyPending = nil
+            return proposed
+        }
+        let same = proposed.lineIndex == shown.lineIndex && proposed.isBreak == shown.isBreak
+        // The next line, or the one after a blank line or two.
+        let lines = lyrics?.lines ?? []
+        let blanksBetween = proposed.lineIndex > shown.lineIndex + 1 && proposed.lineIndex - shown.lineIndex <= 3
+            && (shown.lineIndex + 1..<proposed.lineIndex).allSatisfy { lines[safe: $0]?.text.trimmingCharacters(in: .whitespaces).isEmpty ?? false }
+        let movesOn = !proposed.isBreak && (shown.isBreak ? proposed.lineIndex == shown.upcomingLineIndex
+                                                          : proposed.lineIndex == shown.lineIndex + 1 || blanksBetween)
+        if same || movesOn {
+            steadyShown = proposed
+            steadyPending = nil
+            return proposed
+        }
+        if let pending = steadyPending, pending.index == proposed.lineIndex, pending.isBreak == proposed.isBreak {
+            if now - pending.since >= Self.steadyDwell {
+                steadyShown = proposed
+                steadyPending = nil
+                return proposed
+            }
+        } else {
+            if let pending = steadyPending, now - lastSteadyLog > 10 {
+                lastSteadyLog = now
+                print("[Undersong] steady: held line \(shown.lineIndex)\(shown.isBreak ? " (break)" : "") against a flip to \(pending.index)\(pending.isBreak ? " (break)" : "") then \(proposed.lineIndex)\(proposed.isBreak ? " (break)" : "")")
+            }
+            steadyPending = (proposed.lineIndex, proposed.isBreak, now)
+        }
+        // Held: the shown line stays, finished (karaoke fully lit) rather than rewinding.
+        if shown.isBreak { return shown }
+        return .init(lineIndex: shown.lineIndex, lineProgress: max(shown.lineProgress, proposed.lineIndex == shown.lineIndex ? proposed.lineProgress : 1),
+                     wordIndex: shown.wordIndex)
     }
 
     // MARK: Timing a video by hand
@@ -4252,6 +4306,9 @@ final class LyricsSession {
                     print("[Undersong] a voice is heard where the lyrics have a break: showing line \(position?.lineIndex ?? -1) instead")
                 }
             }
+            // Exact map in the app's own player: shown as it is. Otherwise held steady, so a
+            // beat can't flip the card between lines (or a line and a break) many times a second.
+            if embeddedMap == nil || embeddedVideo == nil { position = steady(position, at: now) } else { steadyShown = position; steadyPending = nil }
             if let p = position, p.isBreak {
                 if currentBreak == nil || currentBreak?.next != p.upcomingLineIndex {
                     currentBreak = (p.upcomingLineIndex, max(1, p.upcomingIn ?? 6))
@@ -4397,6 +4454,8 @@ final class LyricsSession {
         artworkURL = nil
         lyrics = nil
         position = nil
+        steadyShown = nil
+        steadyPending = nil
         medley = MedleyTracker()
         songLyrics = [:]
         songIdentities = [:]
