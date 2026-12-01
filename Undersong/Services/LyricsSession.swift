@@ -787,50 +787,8 @@ final class LyricsSession {
 
     // MARK: - Quran
 
-    /// A recitation being followed: the surah, the ayah last heard and the word in it.
-    private struct QuranFollow {
-        var surah: Int
-        var ayah: Int
-        var word: Int
-        var heardAt: TimeInterval
-        /// Words in each ayah of the plain text (what `word` counts).
-        let wordCounts: [Int]
-        /// The reciter's pace, pauses included: learnt from one heard place to the next.
-        var secondsPerWord: Double = 1.4
-        var paceSamples = 0
-
-        /// The word's place in the whole surah.
-        func absolute(ayah: Int, word: Int) -> Int { wordCounts.prefix(max(0, ayah - 1)).reduce(0, +) + word }
-
-        /// Where the reciter has likely got to by `now`: the words reach the app several
-        /// seconds after they're recited, so from the last place heard, at the reciter's
-        /// pace, no further than the end of the next ayah.
-        func predicted(at now: TimeInterval) -> (ayah: Int, word: Int) {
-            let lead = min(max(0, now - heardAt), paceSamples > 0 ? 10 : 6)
-            let next = min(ayah + 1, wordCounts.count)
-            var target = min(absolute(ayah: ayah, word: word) + Int(lead / secondsPerWord),
-                             absolute(ayah: next, word: (wordCounts[safe: next - 1] ?? 1) - 1))
-            var a = 1
-            while a < wordCounts.count, target >= wordCounts[a - 1] {
-                target -= wordCounts[a - 1]
-                a += 1
-            }
-            return (a, min(target, max(0, (wordCounts[safe: a - 1] ?? 1) - 1)))
-        }
-
-        /// A newer heard place: learn the pace from how far it is from the last one.
-        mutating func heard(ayah newAyah: Int, word newWord: Int, at time: TimeInterval) {
-            let from = absolute(ayah: ayah, word: word), to = absolute(ayah: newAyah, word: newWord)
-            if to > from, time - heardAt >= 2 {
-                let sample = min(2.5, max(0.35, (time - heardAt) / Double(to - from)))
-                secondsPerWord = paceSamples == 0 ? sample : secondsPerWord * 0.7 + sample * 0.3
-                paceSamples += 1
-            }
-            ayah = newAyah
-            word = newWord
-            heardAt = time
-        }
-    }
+    /// A recitation being followed (see `RecitationFollow`).
+    private typealias QuranFollow = RecitationFollow
 
     private let quranLibrary = QuranLibrary()
     private var quranIndex: QuranIndex?
@@ -4937,7 +4895,7 @@ final class LyricsSession {
         if phase == .following, let follow = quranFollow {
             // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
             let place = follow.predicted(at: now)
-            let progress = min(1, Double(place.word + 1) / Double(max(1, follow.wordCounts[safe: place.ayah - 1] ?? 1)))
+            let progress = min(1, Double(place.word + 1) / Double(follow.wordCounts[safe: place.ayah - 1] ?? 1))
             let words = max(1, lyrics?.lines[safe: place.ayah - 1]?.words.count ?? 1)
             position = .init(lineIndex: place.ayah - 1, lineProgress: progress,
                              wordIndex: max(0, min(words - 1, Int(progress * Double(words) - 0.5))))
