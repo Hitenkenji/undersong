@@ -4608,6 +4608,29 @@ final class LyricsSession {
     private var lastCaptionLine: (id: Int, at: TimeInterval)?
     /// Captions of a talk on the deen: its vocabulary goes to the recogniser.
     private var religiousTalk = false
+    /// Captions: what the phone's own recogniser hears right now, ahead of the clearer line
+    /// written online (which takes a few seconds): shown faintly until that line arrives.
+    private(set) var livePreview: String?
+    private var lastPreviewAt: TimeInterval = 0
+
+    private func updateLivePreview(at now: TimeInterval) {
+        var preview: String?
+        if phase == .transcribing, quranFollow == nil, hearing, settings.recogniseSingingOnline,
+           now - lastScreenCaptionAt > 10 {
+            // The words since the last one written online.
+            let shownUntil = cloudWords.last?.time ?? -.infinity
+            let words = transcriber.window(seconds: 10).filter { $0.time > shownUntil + 0.2 }
+            var text = words.suffix(14).map(\.text).joined(separator: " ")
+            // The Hindi model hears Urdu and Punjabi: in Latin letters rather than Devanagari.
+            if spokenLanguage ?? settings.listeningLanguages.first != .hindi,
+               text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
+                text = Transliterator.romanize(text, language: .hindi, style: .casual).text
+            }
+            if words.count >= 2, Self.isMeaningful(text) { preview = text }
+        }
+        if preview != livePreview { livePreview = preview }
+    }
+
     /// Captions: the language the video is spoken in, as Whisper hears it (nil: the
     /// listener's first language), and the last few languages it heard.
     private var spokenLanguage: SongLanguage?
@@ -4825,6 +4848,10 @@ final class LyricsSession {
         if isCaptions, hearing, now - lastQuranCheck > 2 {
             lastQuranCheck = now
             followQuran(at: now)
+        }
+        if isCaptions, now - lastPreviewAt > 0.4 {
+            lastPreviewAt = now
+            updateLivePreview(at: now)
         }
 
         // Every 3 s, check the lyrics against what is actually being sung. With a mashup
@@ -5069,6 +5096,7 @@ final class LyricsSession {
         religiousTalk = false
         spokenLanguage = nil
         heardLanguages = []
+        livePreview = nil
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil

@@ -148,6 +148,7 @@ final class LyricsPiPController: NSObject {
         parts.append(session.statusLine ?? "")
         parts.append(session.shownTime ?? "")
         parts.append(session.lyricsCheck?.rawValue ?? "")
+        parts.append(session.livePreview ?? "")
         // The break dots and the "finding your place" wave move: redraw them ~6 times a second.
         parts.append(moving ? "\(Int(now * 6))" : "")
         let key = parts.joined(separator: "|")
@@ -174,6 +175,7 @@ final class LyricsPiPController: NSObject {
                                time: session.shownTime,
                                check: session.lyricsCheck,
                                credit: session.lyricsCredit,
+                               preview: session.livePreview,
                                settings: settings)
             .frame(width: size.width, height: size.height)
 

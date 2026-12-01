@@ -92,6 +92,16 @@ struct LyricsCardView: View {
             } else {
                 placeholder
             }
+            // Captions: the words just said, faint, until the clearer line arrives.
+            if let preview = session.livePreview {
+                Text(preview)
+                    .font(.system(size: 16 * settings.textScale, weight: .regular, design: .rounded))
+                    .foregroundStyle(Theme.softInk.opacity(0.65))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+                    .animation(.easeOut(duration: 0.2), value: preview)
+            }
             if session.phase == .following, !session.isCaptions { syncNudger }
             if let source = session.lyricsSource {
                 Button { showSources = true } label: {
