@@ -1904,7 +1904,9 @@ final class LyricsSession {
             if unique { placementUnsure = false }
             lastDriftFix = now
             medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-            noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
+            // Words that fit elsewhere too, but carry on just where the clock has the song:
+            // the song's own flow says which place it is, so it's a full reading.
+            noteHeard(lyricTime: sungAt, at: best.heardAt, weight: 1)
             return
         }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
