@@ -70,8 +70,10 @@ struct LyricsCardView: View {
                 .frame(maxWidth: .infinity)
                 .contentTransition(.opacity)
                 .id(line.id)
-                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                        removal: .move(edge: .top).combined(with: .opacity)))
+                // Captions and ayahs run long: a line sliding up would pass over the header.
+                .transition(session.isCaptions ? .opacity
+                            : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                          removal: .move(edge: .top).combined(with: .opacity)))
                 .contextMenu {
                     Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = line }
                     Button("Copy", systemImage: "doc.on.doc") {

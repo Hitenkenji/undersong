@@ -30,6 +30,8 @@ final class CloudSinging: @unchecked Sendable {
     /// The language Whisper heard (its code, "ur"), and how sure it was when it says.
     var onLanguage: (@Sendable (String, Double?) -> Void)?
     private var lastProbe: TimeInterval = -1000
+    /// Whether a clip that reads like the prompt's word list is dropped (see `repeatsPrompt`).
+    var checksPromptEcho = true
     static let probeEvery: TimeInterval = 15
 
     static let sampleRate = 16_000.0
@@ -141,7 +143,9 @@ final class CloudSinging: @unchecked Sendable {
             }
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
-            if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) || Self.loopsOverQuiet(text, level: rms) {
+            let echo = self?.checksPromptEcho ?? true
+            if Self.isMadeUp(text) || Self.isOnlyMusicTag(text) || (echo && Self.repeatsPrompt(text, prompt: prompt))
+                || Self.loopsOverQuiet(text, level: rms) {
                 print("[Undersong] singing online: ignored a made-up phrase")
                 return
             }
@@ -197,6 +201,13 @@ final class CloudSinging: @unchecked Sendable {
         guard positions.count >= 5 else { return false }
         let rising = zip(positions, positions.dropFirst()).filter { $0 < $1 }.count
         return Double(rising) >= Double(positions.count - 1) * 0.8
+    }
+
+    /// Whisper's tag for sound without words, written as the whole clip: "موسیقی", "[Music]",
+    /// "(موسيقى)". As a word in a sentence it's real and stays.
+    static func isOnlyMusicTag(_ text: String) -> Bool {
+        let words = TextNormalizer.tokens(text)
+        return !words.isEmpty && words.count <= 2 && words.allSatisfy { ["موسیقی", "music", "musique", "musica", "संगीत"].contains($0) }
     }
 
     static func isMadeUp(_ text: String) -> Bool {

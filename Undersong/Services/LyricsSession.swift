@@ -879,8 +879,9 @@ final class LyricsSession {
         let recent = heard.filter { $0.time >= now - 12 }
         // Around the ayah being recited: a few before (a repeat), more after.
         let lo = max(1, follow.ayah - 3)
-        if let near = index.lyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
-           var r = LyricAligner(lyrics: near).align(recent, near: follow.ayah - lo), r.matchedWords >= 3, r.confidence >= 0.45 {
+        if let near = index.matchLyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
+           var r = LyricAligner(lyrics: near).align(QuranIndex.folded(recent), near: follow.ayah - lo),
+           r.matchedWords >= 3, r.confidence >= 0.45 {
             r.lineIndex += lo - 1
             r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
             quranMissSince = nil
@@ -3562,6 +3563,9 @@ final class LyricsSession {
         // Hindi and converted, which garbles its spelling), Arabic while the Quran is recited.
         if isCaptions { language = quranFollow != nil ? .arabic : spokenLanguage ?? settings.listeningLanguages.first }
         singing.probesLanguage = isCaptions && quranFollow == nil
+        // A recitation's words are the surah's own: a clip that reads like its word list is
+        // the recitation, not the prompt read back.
+        singing.checksPromptEcho = quranFollow == nil
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
@@ -4580,9 +4584,13 @@ final class LyricsSession {
             ScreenTextInterpreter.looksEnglish(text) ? text : Transliterator.romanize(text, language: language, style: settings.romanizationStyle).text
         }
         // Captions: a sentence the clips cut in two reads as one line. Its first half keeps
-        // the English it had until the whole sentence's comes.
-        if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last, now - joined.at < 7,
-           !Self.endsSentence(lyrics.lines[last].text), lyrics.lines[last].text.count + text.count < 110 {
+        // the English it had until the whole sentence's comes. Clips come every 5 to 8 s; a
+        // phrase of the deen cut in two ("…صلی" | "اللہ علیہ وسلم نے…") always joins, or its
+        // second half reads as a sentence about someone else.
+        if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
+           (now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110)
+            || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
+                                         || IslamicVocabulary.continuesHonorific(text))) {
             let before = lyrics.lines[last]
             var line = LyricLine(id: before.id, start: nil, text: before.text + " " + text, translation: before.translation, source: .audio)
             line.transliteration = romanized(line.text)

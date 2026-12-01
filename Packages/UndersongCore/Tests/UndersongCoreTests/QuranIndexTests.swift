@@ -74,6 +74,18 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertLessThan(index.quranicShare(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")), 0.3)
     }
 
+    func testWordEndingsAsSpeechRecognitionWritesThemStillMatch() {
+        // Al-A'la as Whisper wrote it: Persian letter shapes, final ى heard as ا or اه.
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        let m = alAla.match(heard("اللذی خلق فسواه والذی قدر فهدا الَّذی اخرج المرعاة"), minimumWords: 4)
+        XCTAssertEqual(m?.surah, 87)
+        XCTAssertEqual(m?.ayah, 4)
+        XCTAssertEqual(QuranIndex.fold("فسواه المرعاة تنسا"), QuranIndex.fold("فسوى المرعى تنسى"))
+    }
+
     func testSpeechThatIsntQuranMatchesNothing() {
         XCTAssertNil(index.match(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")))
     }

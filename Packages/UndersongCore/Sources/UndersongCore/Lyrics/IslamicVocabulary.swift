@@ -43,6 +43,14 @@ public enum IslamicVocabulary {
         ("استغفر اللہ", "Astaghfirullah"), ("جزاک اللہ", "JazakAllah"), ("اللہ اکبر", "Allahu Akbar"), ("الله أكبر", "Allahu Akbar"),
         ("بسم اللہ", "Bismillah"), ("بسم الله", "Bismillah"), ("رسول اللہ", "Rasoolullah"), ("رسول الله", "Rasoolullah"),
         ("الحمدللہ", "Alhamdulillah"), ("انشاءاللہ", "InshaAllah"), ("ماشاءاللہ", "MashaAllah"), ("استغفراللہ", "Astaghfirullah"),
+        ("بسم اللہ الرحمن الرحیم", "Bismillahir Rahmanir Raheem"), ("بسم الله الرحمن الرحيم", "Bismillahir Rahmanir Raheem"),
+        ("اعوذ باللہ من الشیطان الرجیم", "A'udhu billahi minash shaitanir rajeem"),
+        ("أعوذ بالله من الشيطان الرجيم", "A'udhu billahi minash shaitanir rajeem"),
+        ("السلام علیکم ورحمۃ اللہ وبرکاتہ", "assalamu alaikum wa rahmatullahi wa barakatuh"),
+        ("السلام علیکم", "assalamu alaikum"), ("السلام عليكم", "assalamu alaikum"), ("وعلیکم السلام", "wa alaikum assalam"),
+        ("لا حول ولا قوۃ الا باللہ", "la hawla wa la quwwata illa billah"), ("صدق اللہ العظیم", "sadaqallahul azeem"),
+        // What a clip cut off "sallallahu" leaves: still the honorific, not a sentence of its own.
+        ("اللہ علیہ وسلم", "sallallahu alaihi wasallam"), ("الله عليه وسلم", "sallallahu alaihi wasallam"),
         ("اللہ", "Allah"), ("الله", "Allah"), ("نبی", "Nabi"), ("قرآن", "Quran"), ("حدیث", "Hadith"), ("صحابہ", "Sahaba"),
         ("حضور", "Huzoor"), ("حضرت", "Hazrat"), ("جنت", "Jannat"), ("جہنم", "Jahannam"), ("آخرت", "Aakhirat"), ("قیامت", "Qayamat"),
     ]
@@ -62,6 +70,36 @@ public enum IslamicVocabulary {
             if Array(tokens.prefix(candidate.words.count)) == candidate.words { return (candidate.words.count, candidate.latin) }
         }
         return nil
+    }
+
+    /// Whether a clip boundary cut a phrase of the deen in two: `before` ends with its first
+    /// words and `after` starts with the rest ("…نبی صلی" | "اللہ علیہ وسلم نے…"). The two
+    /// halves then belong in one line, or the second reads as a sentence of its own.
+    public static func cutsPhrase(_ before: String, _ after: String) -> Bool {
+        let tail = Array(TextNormalizer.tokens(before).suffix(5)), head = Array(TextNormalizer.tokens(after).prefix(5))
+        guard !tail.isEmpty, !head.isEmpty else { return false }
+        for candidate in phraseKeys where candidate.words.count >= 2 {
+            for split in 1..<candidate.words.count {
+                let first = Array(candidate.words[..<split]), rest = Array(candidate.words[split...])
+                if tail.count >= first.count, head.count >= rest.count,
+                   Array(tail.suffix(first.count)) == first, Array(head.prefix(rest.count)) == rest { return true }
+            }
+        }
+        return false
+    }
+
+    /// The second half of an honorific, which follows a name: a clip starting with one
+    /// continues the sentence before it ("اللہ علیہ وسلم نے اقرار کیا" after "…نبی").
+    private static let continuations: [[String]] = [
+        "اللہ علیہ وسلم", "علیہ وسلم", "علیہ وآلہ وسلم", "وسلم", "علیہ السلام", "علیہم السلام", "علیہا السلام",
+        "اللہ عنہ", "اللہ عنہا", "اللہ عنہم", "عنہ", "عنہا", "عنہم", "تعالیٰ", "رحمۃ اللہ علیہ",
+        "الله عليه وسلم", "عليه السلام", "الله عنه", "تعالى",
+    ].map(TextNormalizer.tokens)
+
+    /// Whether `text` starts with the second half of an honorific.
+    public static func continuesHonorific(_ text: String) -> Bool {
+        let head = TextNormalizer.tokens(text).prefix(4)
+        return continuations.contains { !$0.isEmpty && head.starts(with: $0) }
     }
 
     /// Whether these words sound like a talk on the deen.

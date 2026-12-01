@@ -48,7 +48,7 @@ public struct QuranIndex: Sendable {
         var words: [String: Set<Int>] = [:]
         for a in ayahs {
             bySurah[a.surah, default: []].append(a)
-            for w in TextNormalizer.tokens(a.text) where w.count >= 2 { words[w, default: []].insert(a.surah) }
+            for w in Self.foldedTokens(a.text) where w.count >= 2 { words[w, default: []].insert(a.surah) }
         }
         for k in bySurah.keys { bySurah[k]?.sort { $0.ayah < $1.ayah } }
         surahs = bySurah
@@ -56,12 +56,40 @@ public struct QuranIndex: Sendable {
         var perAyah: [Int: [Set<String>]] = [:]
         var lengths: [Int: Int] = [:]
         for (surah, list) in bySurah {
-            let tokens = list.map { TextNormalizer.tokens($0.text) }
+            let tokens = list.map { Self.foldedTokens($0.text) }
             perAyah[surah] = tokens.map(Set.init)
             lengths[surah] = tokens.reduce(0) { $0 + $1.count }
         }
         ayahWords = perAyah
         surahLength = lengths
+    }
+
+    /// Speech recognition writes a Quranic word's ending as it sounds: "فسواه", "المرعاة",
+    /// "تنسا" for فسوى, المرعى, تنسى. Both the text and the heard words are folded alike
+    /// (a final ى or ي read as ا, a final اه or اة as ا) before they're compared, on top of
+    /// `TextNormalizer`'s folding of letter shapes.
+    public static func fold(_ text: String) -> String { foldedTokens(text).joined(separator: " ") }
+
+    static func foldedTokens(_ text: String) -> [String] {
+        TextNormalizer.tokens(text).map { word in
+            var w = word
+            if w.count > 3, w.hasSuffix("اه") { w.removeLast() }
+            if w.count > 2, w.hasSuffix("ی") { w.removeLast(); w.append("ا") }
+            return w
+        }
+    }
+
+    /// Heard words folded the same way, for comparing with `matchLyrics`.
+    public static func folded(_ heard: [HeardWord]) -> [HeardWord] {
+        heard.map { HeardWord(text: fold($0.text), time: $0.time) }
+    }
+
+    /// Some of a surah's ayahs, folded for comparing with heard words (see `fold`): line 0
+    /// is the range's first ayah. Not for showing.
+    public func matchLyrics(surah: Int, ayahs range: ClosedRange<Int>) -> Lyrics? {
+        guard var lyrics = lyrics(surah: surah, ayahs: range) else { return nil }
+        lyrics.lines = lyrics.lines.map { LyricLine(id: $0.id, start: nil, text: Self.fold($0.text), source: .user) }
+        return lyrics
     }
 
     /// One surah as lyrics: one line per ayah, untimed (recitations vary in pace, so the
@@ -86,7 +114,7 @@ public struct QuranIndex: Sendable {
         guard !ayahs.isEmpty else { return 1...1 }
         guard (surahLength[surah] ?? 0) > Self.longSurah, ayahs.count > span else { return 1...ayahs.count }
         let total = Double(max(surahs.count, 1))
-        let words = Set(heard.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 })
+        let words = Set(heard.flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 })
         var weights: [String: Double] = [:]
         for w in words { if let found = wordSurahs[w] { weights[w] = log(total / Double(found.count)) + 0.05 } }
         let score: [Double] = ayahs.map { ayah in
@@ -106,7 +134,7 @@ public struct QuranIndex: Sendable {
     /// How much of what was heard is words of the Quran (0…1): most of it for a
     /// recitation, much less for a talk in Urdu or English, even one on the deen.
     public func quranicShare(_ heard: [HeardWord]) -> Double {
-        let words = heard.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 }
+        let words = heard.flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 }
         guard !words.isEmpty else { return 0 }
         return Double(words.filter { wordSurahs[$0] != nil }.count) / Double(words.count)
     }
@@ -116,7 +144,7 @@ public struct QuranIndex: Sendable {
     public func candidateSurahs(for heard: [HeardWord], top: Int = 3) -> [Int] {
         var votes: [Int: Double] = [:]
         let total = Double(max(surahs.count, 1))
-        for word in Set(heard.flatMap { TextNormalizer.tokens($0.text) }) where word.count >= 2 {
+        for word in Set(heard.flatMap { Self.foldedTokens($0.text) }) where word.count >= 2 {
             guard let found = wordSurahs[word], found.count < surahs.count else { continue }
             let weight = log(total / Double(found.count))
             for s in found { votes[s, default: 0] += weight }
@@ -150,12 +178,12 @@ public struct QuranIndex: Sendable {
 
     /// Where the heard words are being recited, or nil when they aren't (clearly) Quran.
     public func match(_ heard: [HeardWord], minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
-        let heard = Self.withoutOpenings(heard)
+        let heard = Self.folded(Self.withoutOpenings(heard))
         guard !heard.isEmpty else { return nil }
         var best: Match?
         for surah in candidateSurahs(for: heard) {
             let range = region(of: surah, for: heard)
-            guard let lyrics = lyrics(surah: surah, ayahs: range),
+            guard let lyrics = matchLyrics(surah: surah, ayahs: range),
                   let r = LyricAligner(lyrics: lyrics).align(heard), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }
             let first = range.lowerBound

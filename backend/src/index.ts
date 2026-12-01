@@ -155,7 +155,9 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     "Never add people, relationships or events the words don't state (who married whom, whose child it was, who did " +
       "what to whom). A line that starts mid-sentence: translate only what it says, and let the context lines tell you " +
       "who is being spoken of. About the Prophet ﷺ, his family and the Companions, be especially careful: when in doubt, " +
-      "leave the meaning empty.",
+      "leave the meaning empty. Never make the Prophet ﷺ or a Companion the one who confesses, sins, is punished or is " +
+      "questioned unless the words plainly say so: in Urdu, \"X ke saamne iqrar kiya\" means someone else confessed before X, " +
+      "and a line that starts with the end of an honorific (\"...alaihi wasallam ne\") usually continues the previous line's sentence.",
     "Speech recognition mishears words (a similar-sounding word, a split or merged word, a half word at the clip's edges). " +
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
