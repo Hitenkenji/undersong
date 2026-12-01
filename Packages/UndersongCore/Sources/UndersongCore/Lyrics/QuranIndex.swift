@@ -68,8 +68,34 @@ public struct QuranIndex: Sendable {
         return votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(top).map(\.key)
     }
 
+    /// What reciters say before a surah, which isn't part of it: the ta'awwudh and the
+    /// basmala (Al-Fatiha's first ayah, and in An-Naml 30). Left out when finding the surah,
+    /// so a recitation's opening words don't pull every surah toward Al-Fatiha.
+    static let openings: [[String]] = ["أعوذ بالله من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map(TextNormalizer.tokens)
+
+    /// The heard words without the ta'awwudh and basmala (one word in them may be misheard).
+    public static func withoutOpenings(_ heard: [HeardWord]) -> [HeardWord] {
+        let keys = heard.map { TextNormalizer.tokens($0.text).joined(separator: " ") }
+        var drop = Set<Int>()
+        for pattern in openings where keys.count >= pattern.count {
+            var i = 0
+            while i + pattern.count <= keys.count {
+                let same = pattern.indices.filter { keys[i + $0] == pattern[$0] }.count
+                if keys[i] == pattern[0], same >= pattern.count - 1 {
+                    drop.formUnion(i..<(i + pattern.count))
+                    i += pattern.count
+                } else {
+                    i += 1
+                }
+            }
+        }
+        return drop.isEmpty ? heard : heard.indices.filter { !drop.contains($0) }.map { heard[$0] }
+    }
+
     /// Where the heard words are being recited, or nil when they aren't (clearly) Quran.
     public func match(_ heard: [HeardWord], minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
+        let heard = Self.withoutOpenings(heard)
+        guard !heard.isEmpty else { return nil }
         var best: Match?
         for surah in candidateSurahs(for: heard) {
             guard let lyrics = lyrics(surah: surah),

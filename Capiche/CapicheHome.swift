@@ -123,8 +123,6 @@ struct CapicheSettingsView: View {
     @Environment(UserSettings.self) private var settings
     @Environment(LyricsSession.self) private var session
     @Environment(\.dismiss) private var dismiss
-    /// Al-Fatiha's first ayah in the Uthmani script, to see each font.
-    static let sample = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
 
     var body: some View {
         @Bindable var settings = settings
@@ -158,10 +156,10 @@ struct CapicheSettingsView: View {
                         ForEach(QuranFont.allCases) { font in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(font.title)
-                                Text(font.display(Self.sample, ayah: 1))
-                                    .font(.custom(font.fontName, size: 24))
+                                Text(font.sample)
+                                    .font(.custom(font.fontName, size: 24 * font.sizeScale))
                                     .lineSpacing(10)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .environment(\.layoutDirection, .rightToLeft)
                             }
                             .tag(font)

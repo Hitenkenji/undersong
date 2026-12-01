@@ -76,6 +76,7 @@ final class LyricsSession {
     private var lastScreenCaptionAt: TimeInterval = 0
 
     var lyricsSource: (kind: LyricsSourceKind, name: String)? {
+        if quranFollow != nil { return nil }
         if phase == .transcribing {
             return SessionClock.now - lastScreenCaptionAt < 20 ? (.captions, "Screen") : (.heard, "Mic")
         }
@@ -86,6 +87,7 @@ final class LyricsSession {
     /// Credit for the words on screen: "Lyrics from LRCLIB", or "Transcribed by Undersong"
     /// when they were written down from the singing.
     var lyricsCredit: String? {
+        if quranFollow != nil { return settings.quranFont.isIndoPak ? "Quran · IndoPak mushaf" : "Quran · Madinah mushaf" }
         if phase == .transcribing {
             return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by \(AppBrand.name)"
         }
@@ -793,6 +795,43 @@ final class LyricsSession {
         var heardAt: TimeInterval
         /// Lines the heard words up with the surah's plain text.
         let aligner: LyricAligner
+        /// Words in each ayah of the plain text (what `word` counts).
+        let wordCounts: [Int]
+        /// The reciter's pace, pauses included: learnt from one heard place to the next.
+        var secondsPerWord: Double = 1.4
+        var paceSamples = 0
+
+        /// The word's place in the whole surah.
+        func absolute(ayah: Int, word: Int) -> Int { wordCounts.prefix(max(0, ayah - 1)).reduce(0, +) + word }
+
+        /// Where the reciter has likely got to by `now`: the words reach the app several
+        /// seconds after they're recited, so from the last place heard, at the reciter's
+        /// pace, no further than the end of the next ayah.
+        func predicted(at now: TimeInterval) -> (ayah: Int, word: Int) {
+            let lead = min(max(0, now - heardAt), paceSamples > 0 ? 10 : 6)
+            let next = min(ayah + 1, wordCounts.count)
+            var target = min(absolute(ayah: ayah, word: word) + Int(lead / secondsPerWord),
+                             absolute(ayah: next, word: (wordCounts[safe: next - 1] ?? 1) - 1))
+            var a = 1
+            while a < wordCounts.count, target >= wordCounts[a - 1] {
+                target -= wordCounts[a - 1]
+                a += 1
+            }
+            return (a, min(target, max(0, (wordCounts[safe: a - 1] ?? 1) - 1)))
+        }
+
+        /// A newer heard place: learn the pace from how far it is from the last one.
+        mutating func heard(ayah newAyah: Int, word newWord: Int, at time: TimeInterval) {
+            let from = absolute(ayah: ayah, word: word), to = absolute(ayah: newAyah, word: newWord)
+            if to > from, time - heardAt >= 2 {
+                let sample = min(2.5, max(0.35, (time - heardAt) / Double(to - from)))
+                secondsPerWord = paceSamples == 0 ? sample : secondsPerWord * 0.7 + sample * 0.3
+                paceSamples += 1
+            }
+            ayah = newAyah
+            word = newWord
+            heardAt = time
+        }
     }
 
     private let quranLibrary = QuranLibrary()
@@ -827,7 +866,12 @@ final class LyricsSession {
         let cloud = cloudWords.filter { $0.time >= now - 20 }
         let heard = cloud.isEmpty ? transcriber.window(seconds: 20) : cloud
         guard var follow = quranFollow else {
-            guard phase == .transcribing, Self.distinctWords(heard) >= 5, let m = index.match(heard) else { return }
+            guard phase == .transcribing else { return }
+            // The last 10 s first, when nearly all of it is one passage: the recitation shows
+            // as soon as a few words of it are in. Then the last 20 s, more loosely.
+            let last = heard.filter { $0.time >= now - 10 }
+            let quick = Self.distinctWords(last) >= 4 ? index.match(last, minimumWords: 4, minimumConfidence: 0.7) : nil
+            guard let m = quick ?? (Self.distinctWords(heard) >= 5 ? index.match(heard) : nil) else { return }
             showQuran(m, at: now)
             return
         }
@@ -838,9 +882,7 @@ final class LyricsSession {
             if r.lineIndex + 1 != follow.ayah {
                 print("[Undersong] quran: \(follow.surah):\(r.lineIndex + 1)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
             }
-            follow.ayah = r.lineIndex + 1
-            follow.word = r.wordIndex
-            follow.heardAt = r.heardAt
+            follow.heard(ayah: r.lineIndex + 1, word: r.wordIndex, at: r.heardAt)
             quranFollow = follow
             let first = min(r.firstLineIndex ?? r.lineIndex, r.lineIndex)
             for ayah in (first + 1)...(r.lineIndex + 1) where !quranHeard.contains(ayah) { quranHeard.append(ayah) }
@@ -862,14 +904,16 @@ final class LyricsSession {
         if quranFollow == nil, phase == .transcribing { captionsBeforeQuran = lyrics }
         print("[Undersong] quran: surah \(m.surah), ayah \(m.ayah) (\(m.matchedWords) words, \(Int(m.confidence * 100))%)"
               + (SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : ""))
-        quranFollow = QuranFollow(surah: m.surah, ayah: m.ayah, word: m.word, heardAt: now, aligner: LyricAligner(lyrics: plain))
+        let heardAt = cloudWords.last?.time ?? now
+        quranFollow = QuranFollow(surah: m.surah, ayah: m.ayah, word: m.word, heardAt: min(heardAt, now), aligner: LyricAligner(lyrics: plain),
+                                  wordCounts: plain.lines.map { max(1, TextNormalizer.tokens($0.text).count) })
         quranHeard = Array(min(m.firstAyah, m.ayah)...m.ayah)
         quranMissSince = nil
         song = SongIdentity(title: "Surah \(m.surah)", artist: "Quran")
         songLanguage = .arabic
         // Arabic for the phone's recogniser too.
         if transcriber.language != .arabic, micPause == nil { transcriber.start(language: .arabic) }
-        Theme.quranFontName = settings.quranFont.fontName
+        Theme.quranFont = settings.quranFont
         lyrics = plain
         phase = .following
         shownSince = now
@@ -892,7 +936,7 @@ final class LyricsSession {
                 LyricLine(id: $0.offset, start: nil, text: $0.element, translation: before[$0.offset].translation,
                           transliteration: before[$0.offset].transliteration, source: .user)
             }
-            Theme.quranFontName = font.fontName
+            Theme.quranFont = font
             lyrics = shown
         }
         async let meaning = quranLibrary.translation(surah: surah, into: target)
@@ -919,7 +963,13 @@ final class LyricsSession {
         print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions")
         let surahLines = lyrics?.lines ?? []
         var captions = captionsBeforeQuran ?? Lyrics(lines: [], language: settings.listeningLanguages.first, source: .audio)
-        for ayah in quranHeard where surahLines.indices.contains(ayah - 1) {
+        // The ayahs heard, with the few between them that were recited but not caught.
+        var recited: [Int] = []
+        for ayah in Set(quranHeard).sorted() {
+            if let previous = recited.last, ayah - previous > 1, ayah - previous <= 4 { recited += (previous + 1)..<ayah }
+            recited.append(ayah)
+        }
+        for ayah in recited where surahLines.indices.contains(ayah - 1) {
             let line = surahLines[ayah - 1]
             captions.lines.append(LyricLine(id: captions.lines.count, start: nil, text: line.text, translation: line.translation,
                                             transliteration: line.transliteration, source: .audio))
@@ -928,7 +978,7 @@ final class LyricsSession {
         quranHeard = []
         captionsBeforeQuran = nil
         quranMissSince = nil
-        Theme.quranFontName = nil
+        Theme.quranFont = nil
         song = captionsSong ?? SongIdentity(title: "Captions", artist: "Live captions")
         songLanguage = settings.listeningLanguages.first
         if let language = songLanguage, transcriber.language != language, micPause == nil { transcriber.start(language: language) }
@@ -4484,7 +4534,9 @@ final class LyricsSession {
         // Over a remix's beat the recogniser often returns scraps, or English it made up:
         // showing and translating those is worse than showing nothing.
         let remix = remixReturnKey != nil
-        guard HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix) else {
+        guard HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix, speech: isCaptions) else {
+            // Not shown, but it may hold what the next line is about: keep it for the translator.
+            if isCaptions { unshownHeard.append((text, SessionClock.now)) }
             print("[Undersong] heard line not clear enough to show: \"\(text.prefix(24))\"")
             score.unclear += 1
             if remix, let last = lyrics.lines.last {
@@ -4527,6 +4579,8 @@ final class LyricsSession {
         Task { await translate(lines: [line.id]) }
     }
 
+    /// Captions: heard text that wasn't clear enough to show, as context for the next lines.
+    private var unshownHeard: [(text: String, at: TimeInterval)] = []
     /// Captions: the line last written out, and when, so a sentence's second half joins it.
     private var lastCaptionLine: (id: Int, at: TimeInterval)?
     /// Captions of a talk on the deen: its vocabulary goes to the recogniser.
@@ -4581,6 +4635,13 @@ final class LyricsSession {
             // sense of a misheard word.
             request.context = lyrics.lines[max(0, first - 4)..<first].map(\.text).filter { !$0.isEmpty }
             request.heard = true
+            // Captions: what was said but not shown just before (a half-heard line) still
+            // tells the translator who's being spoken of.
+            if isCaptions {
+                let now = SessionClock.now
+                unshownHeard.removeAll { now - $0.at > 30 }
+                request.context = Array(((request.context ?? []) + unshownHeard.suffix(2).map(\.text)).suffix(6))
+            }
         }
         if isCaptions, source == .audio { request.speech = true }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
@@ -4789,10 +4850,12 @@ final class LyricsSession {
 
         if phase == .following { recordTiming(at: now) }
         if phase == .following, let follow = quranFollow {
-            // A recited surah: the ayah being recited, as far as its words have been heard.
-            let words = max(1, lyrics?.lines[safe: follow.ayah - 1]?.words.count ?? 1)
-            position = .init(lineIndex: follow.ayah - 1, lineProgress: min(1, Double(follow.word + 1) / Double(words)),
-                             wordIndex: min(follow.word, words - 1))
+            // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
+            let place = follow.predicted(at: now)
+            let progress = min(1, Double(place.word + 1) / Double(max(1, follow.wordCounts[safe: place.ayah - 1] ?? 1)))
+            let words = max(1, lyrics?.lines[safe: place.ayah - 1]?.words.count ?? 1)
+            position = .init(lineIndex: place.ayah - 1, lineProgress: progress,
+                             wordIndex: max(0, min(words - 1, Int(progress * Double(words) - 0.5))))
             currentBreak = nil
         } else if phase == .following {
             let lead = settings.slowMode ? 1.5 : 0
@@ -4952,12 +5015,13 @@ final class LyricsSession {
         appAudio.isYielding = false
         cloudWords = []
         lastCaptionLine = nil
+        unshownHeard = []
         religiousTalk = false
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil
         quranMissSince = nil
-        Theme.quranFontName = nil
+        Theme.quranFont = nil
         candidateLyrics = [:]
         pendingVerification = nil
         verifiedGroups = []

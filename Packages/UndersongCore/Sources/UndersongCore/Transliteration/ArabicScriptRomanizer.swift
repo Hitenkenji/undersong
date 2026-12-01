@@ -15,7 +15,17 @@ enum ArabicScriptRomanizer {
         guard !words.isEmpty else { return .init(text: text, certainty: 1) }
         var sure = 0
         var out: [String] = []
-        for raw in words {
+        var skip = 0
+        for (i, raw) in words.enumerated() {
+            if skip > 0 { skip -= 1; sure += 1; continue }
+            // Names and phrases of the deen, as they're usually written ("alaihis salaam").
+            if let phrase = IslamicVocabulary.phrase(at: i, in: words) {
+                let trail = splitPunctuation(words[i + phrase.words - 1]).2
+                out.append(splitPunctuation(raw).0 + phrase.latin + trail)
+                skip = phrase.words - 1
+                sure += 1
+                continue
+            }
             let (lead, core, trail) = splitPunctuation(raw)
             guard !core.isEmpty else { out.append(raw); sure += 1; continue }
             let (latin, certain) = romanizeWord(core, language: language, style: style)
@@ -119,6 +129,7 @@ enum ArabicScriptRomanizer {
         case 0x0629: return language == .arabic ? "a" : "e"                    // ة
         case 0x06C1 where isLast && !isFirst, 0x0647 where isLast && !isFirst: // final ہ / ه is a vowel
             return language == .urdu ? "a" : "e"
+        case 0x0624: return language == .arabic ? "u'" : "o"                    // ؤ (جاؤ = jao)
         case 0x0626: return "'"                                                // ئ
         case 0x0621: return "'"                                                // ء
         default: return nil

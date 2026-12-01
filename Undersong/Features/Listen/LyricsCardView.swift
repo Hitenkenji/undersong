@@ -92,7 +92,7 @@ struct LyricsCardView: View {
             } else {
                 placeholder
             }
-            if session.phase == .following { syncNudger }
+            if session.phase == .following, !session.isCaptions { syncNudger }
             if let source = session.lyricsSource {
                 Button { showSources = true } label: {
                     HStack(spacing: 4) {

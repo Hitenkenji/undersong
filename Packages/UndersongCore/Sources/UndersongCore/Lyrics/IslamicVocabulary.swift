@@ -28,6 +28,42 @@ public enum IslamicVocabulary {
         "allah", "prophet", "quran", "hadith", "nabi", "rasool", "rasul", "sahaba", "salah", "namaz", "jannah", "iman",
     ].flatMap { TextNormalizer.tokens($0) })
 
+    /// Phrases in Urdu or Arabic letters and how they're usually written in English letters.
+    private static let phrases: [(arabic: String, latin: String)] = [
+        ("صلی اللہ علیہ وآلہ وسلم", "sallallahu alaihi wa aalihi wasallam"),
+        ("صلی اللہ علیہ وسلم", "sallallahu alaihi wasallam"), ("صلی اللہ علیہ و سلم", "sallallahu alaihi wasallam"),
+        ("صلى الله عليه وسلم", "sallallahu alaihi wasallam"),
+        ("لا الہ الا اللہ", "la ilaha illallah"), ("لا إله إلا الله", "la ilaha illallah"),
+        ("رضی اللہ عنہا", "radiallahu anha"), ("رضی اللہ عنہم", "radiallahu anhum"), ("رضی اللہ عنہ", "radiallahu anhu"),
+        ("رضي الله عنه", "radiallahu anhu"), ("رحمۃ اللہ علیہ", "rahmatullahi alaih"), ("رحمہ اللہ", "rahimahullah"),
+        ("علیہ السلام", "alaihis salaam"), ("عليه السلام", "alaihis salaam"), ("علیہم السلام", "alaihimus salaam"),
+        ("اللہ تعالیٰ", "Allah Ta'ala"), ("اللہ تعالی", "Allah Ta'ala"), ("الله تعالى", "Allah Ta'ala"),
+        ("سبحان اللہ", "SubhanAllah"), ("سبحان الله", "SubhanAllah"), ("الحمد للہ", "Alhamdulillah"), ("الحمد لله", "Alhamdulillah"),
+        ("ان شاء اللہ", "InshaAllah"), ("إن شاء الله", "InshaAllah"), ("ما شاء اللہ", "MashaAllah"), ("ما شاء الله", "MashaAllah"),
+        ("استغفر اللہ", "Astaghfirullah"), ("جزاک اللہ", "JazakAllah"), ("اللہ اکبر", "Allahu Akbar"), ("الله أكبر", "Allahu Akbar"),
+        ("بسم اللہ", "Bismillah"), ("بسم الله", "Bismillah"), ("رسول اللہ", "Rasoolullah"), ("رسول الله", "Rasoolullah"),
+        ("الحمدللہ", "Alhamdulillah"), ("انشاءاللہ", "InshaAllah"), ("ماشاءاللہ", "MashaAllah"), ("استغفراللہ", "Astaghfirullah"),
+        ("اللہ", "Allah"), ("الله", "Allah"), ("نبی", "Nabi"), ("قرآن", "Quran"), ("حدیث", "Hadith"), ("صحابہ", "Sahaba"),
+        ("حضور", "Huzoor"), ("حضرت", "Hazrat"), ("جنت", "Jannat"), ("جہنم", "Jahannam"), ("آخرت", "Aakhirat"), ("قیامت", "Qayamat"),
+    ]
+
+    /// The phrases word by word, folded the way the heard words are, longest first.
+    private static let phraseKeys: [(words: [String], latin: String)] = phrases
+        .map { (TextNormalizer.tokens($0.arabic), $0.latin) }
+        .filter { !$0.0.isEmpty }
+        .sorted { $0.0.count > $1.0.count }
+
+    /// A phrase of the deen starting at `index` in these words: how many words it takes and
+    /// how it's written in English letters.
+    public static func phrase(at index: Int, in words: [String]) -> (words: Int, latin: String)? {
+        guard words.indices.contains(index) else { return nil }
+        let tokens = words[index...].prefix(6).map { TextNormalizer.tokens($0).joined() }
+        for candidate in phraseKeys where candidate.words.count <= tokens.count {
+            if Array(tokens.prefix(candidate.words.count)) == candidate.words { return (candidate.words.count, candidate.latin) }
+        }
+        return nil
+    }
+
     /// Whether these words sound like a talk on the deen.
     public static func isReligious(_ text: String) -> Bool {
         TextNormalizer.tokens(text).contains { markers.contains($0) }

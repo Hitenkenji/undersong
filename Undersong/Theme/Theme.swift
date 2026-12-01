@@ -20,13 +20,13 @@ enum Theme {
 
     /// While a recited surah is shown: the Quran font chosen for its Arabic (set and read
     /// on the main thread only).
-    nonisolated(unsafe) static var quranFontName: String?
+    nonisolated(unsafe) static var quranFont: QuranFont?
 
     /// Font for lyric text in a given script, falling back to the system font.
     static func lyricFont(_ script: Script, size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        if script.isRightToLeft, let quran = quranFontName {
-            // Quran fonts draw small: a little larger reads like a printed mushaf.
-            return .custom(quran, size: size * 1.15, relativeTo: .title2)
+        if script.isRightToLeft, let quran = quranFont {
+            // Each Quran font at the size that reads like a printed mushaf.
+            return .custom(quran.fontName, size: size * quran.sizeScale, relativeTo: .title2)
         }
         if let name = script.preferredFontName {
             return .custom(name, size: size, relativeTo: .title2).weight(weight)
@@ -36,7 +36,7 @@ enum Theme {
 
     static func lineSpacing(_ script: Script, size: CGFloat) -> CGFloat {
         // The marks above and below the letters need room.
-        if script.isRightToLeft, quranFontName != nil { return size * 0.7 }
+        if script.isRightToLeft, let quran = quranFont { return size * quran.sizeScale * quran.lineGap }
         return size * (script.lineHeightMultiplier - 1)
     }
 }

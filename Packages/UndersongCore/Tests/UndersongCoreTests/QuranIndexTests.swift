@@ -34,6 +34,26 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(m?.ayah, 3)
     }
 
+    func testARecitationsOpeningDoesntPullTowardAlFatiha() {
+        let m = index.match(heard("أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم قل أعوذ برب الناس ملك الناس"))
+        XCTAssertEqual(m?.surah, 114)
+        XCTAssertEqual(m?.ayah, 2)
+        XCTAssertNil(index.match(heard("أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم")),
+                     "the opening alone isn't a surah yet")
+    }
+
+    func testAlFatihaIsStillFoundAfterItsBasmala() {
+        let m = index.match(heard("بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين"))
+        XCTAssertEqual(m?.surah, 1)
+        XCTAssertEqual(m?.ayah, 4)
+    }
+
+    func testTheOpeningIsLeftOutEvenWithAWordMisheard() {
+        let words = QuranIndex.withoutOpenings(heard("بسم الله الرحمان الرحيم قل هو الله أحد"))
+        XCTAssertEqual(words.map(\.text), ["قل", "هو", "الله", "أحد"])
+        XCTAssertEqual(QuranIndex.withoutOpenings(heard("قل أعوذ برب الفلق")).count, 4, "أعوذ in a surah stays")
+    }
+
     func testSpeechThatIsntQuranMatchesNothing() {
         XCTAssertNil(index.match(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")))
     }

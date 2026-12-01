@@ -34,12 +34,45 @@ enum QuranFont: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The South Asian mushaf style.
+    var isIndoPak: Bool { self == .pdmsSaleem || self == .kfgqpcNastaleeq }
+
+    /// How much larger than ordinary text it's drawn, so every font reads at about the
+    /// same size (PDMS Saleem's letters are small for their point size, Amiri's large).
+    var sizeScale: CGFloat {
+        switch self {
+        case .kfgqpcHafs, .kfgqpcNastaleeq: 1.15
+        case .amiriQuran: 1.0
+        case .scheherazade: 1.05
+        case .pdmsSaleem: 1.35
+        }
+    }
+
+    /// Room between lines for the marks above and below the letters, as a share of the
+    /// drawn size: Amiri's own line height already leaves room.
+    var lineGap: CGFloat {
+        switch self {
+        case .amiriQuran: 0.05
+        case .scheherazade: 0.35
+        default: 0.6
+        }
+    }
+
     /// The bundled text this font is made for.
     var textFile: String {
         switch self {
         case .kfgqpcHafs, .amiriQuran, .scheherazade: "quran-uthmani"
         case .pdmsSaleem: "quran-indopak"
         case .kfgqpcNastaleeq: "quran-nastaleeq"
+        }
+    }
+
+    /// Al-Fatiha's first ayah in this font's own text, to show what the font looks like.
+    var sample: String {
+        switch self {
+        case .kfgqpcHafs, .amiriQuran, .scheherazade: display("بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ", ayah: 1)
+        case .pdmsSaleem: display("بِسۡمِ اللّٰهِ الرَّحۡمٰنِ الرَّحِيۡمِ", ayah: 1)
+        case .kfgqpcNastaleeq: display("بِسۡمِ اللّٰهِ الرَّحۡمٰنِ الرَّحِيۡمِ١", ayah: 1)
         }
     }
 
@@ -55,14 +88,21 @@ enum QuranFont: String, CaseIterable, Identifiable, Sendable {
             let swaps: [UInt32: Unicode.Scalar] = [0x08F2: "\u{0656}", 0x08F0: "\u{0657}", 0x08F1: "\u{065E}"]
             var own = String.UnicodeScalarView()
             for scalar in text.unicodeScalars { own.append(swaps[scalar.value] ?? scalar) }
-            return String(own) + " \u{06DD}" + Self.arabicDigits(ayah)
+            // Its digits draw inside the end-of-ayah rosette on their own.
+            return String(own) + " " + Self.arabicDigits(ayah)
+        case .pdmsSaleem:
+            // Its end-of-ayah sign doesn't hold a number and its Arabic digits are blank:
+            // the number in ornate brackets, in the Urdu digits it does draw. Its space
+            // is narrow, so words get two.
+            return text.replacingOccurrences(of: " ", with: "  ") + " \u{FD3F}" + Self.arabicDigits(ayah, urdu: true) + "\u{FD3E}"
         default:
             return text + " \u{06DD}" + Self.arabicDigits(ayah)
         }
     }
 
-    static func arabicDigits(_ n: Int) -> String {
-        String(String(n).compactMap { $0.wholeNumberValue.map { Character(Unicode.Scalar(0x0660 + UInt32($0))!) } })
+    static func arabicDigits(_ n: Int, urdu: Bool = false) -> String {
+        let zero: UInt32 = urdu ? 0x06F0 : 0x0660
+        return String(String(n).compactMap { $0.wholeNumberValue.map { Character(Unicode.Scalar(zero + UInt32($0))!) } })
     }
 }
 

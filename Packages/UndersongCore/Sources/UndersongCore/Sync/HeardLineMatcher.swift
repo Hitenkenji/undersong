@@ -109,7 +109,14 @@ public enum HeardLineMatcher {
     /// Whether a line heard through the music is clear enough to show and translate.
     /// Over a heavy beat speech recognition returns scraps ("ول د"), one sound over and
     /// over, two scripts mixed ("…جات جا vidéo"), or made-up English in a Hindi song.
-    public static func isClear(_ heard: String, language: SongLanguage?, minimumWords: Int = 3, allowEnglish: Bool = true) -> Bool {
+    public static func isClear(_ heard: String, language: SongLanguage?, minimumWords: Int = 3, allowEnglish: Bool = true,
+                               speech: Bool = false) -> Bool {
+        // Speech (captions) isn't sung over a beat: short words ("ke", "ki", "se") are most
+        // of an Urdu sentence, and English words mix in. Only filler and repeats are out.
+        if speech {
+            let words = TextNormalizer.tokens(heard)
+            return words.count >= 2 && Double(Set(words).count) / Double(words.count) >= 0.34
+        }
         let letters = heard.filter(\.isLetter)
         let latin = letters.filter { $0.unicodeScalars.allSatisfy { $0.value < 0x0250 } }.count
         let other = letters.count - latin

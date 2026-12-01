@@ -142,8 +142,9 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     `You translate live captions from ${from} into ${to}: speech (a talk, lecture, sermon, nasheed, recitation or video) ` +
       "written down by speech recognition as it was said. For each numbered line:",
     '- "meaning": a faithful, natural translation of what was said (not word-for-word).',
-    '- "transliteration": the line in casual Latin letters as people write it online, with misheard words corrected. ' +
-      "If the line is already in Latin letters, repeat it unchanged.",
+    '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
+      "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
+      "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
     req.includeNotes
       ? '- "note": only when needed, one short sentence on a term or reference a listener would miss. Omit it otherwise.'
       : "",
@@ -151,6 +152,10 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
       "radiAllahu anhu, salah, Jannah), adding a short meaning in brackets only for a term a general listener wouldn't know. " +
       "A title or honorific (Nabi, alayhis salaam, Hazrat, Maulana, Sheikh) is never a person's name. " +
       "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated.",
+    "Never add people, relationships or events the words don't state (who married whom, whose child it was, who did " +
+      "what to whom). A line that starts mid-sentence: translate only what it says, and let the context lines tell you " +
+      "who is being spoken of. About the Prophet ﷺ, his family and the Companions, be especially careful: when in doubt, " +
+      "leave the meaning empty.",
     "Speech recognition mishears words (a similar-sounding word, a split or merged word, a half word at the clip's edges). " +
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
