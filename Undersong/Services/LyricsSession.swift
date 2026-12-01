@@ -928,18 +928,54 @@ final class LyricsSession {
     private(set) var timingNextLine: Int?
     /// Taps come a moment after the line starts (seeing it, then tapping).
     static let tapReaction: TimeInterval = 0.25
+    /// The video's speed against the lyrics while timing, for the "next line in" cue.
+    private var timingRate: Double = 1
+    /// What the last finished timing earned, for the thank-you card (cleared when it's seen).
+    var timingReward: TimingReward?
+
+    /// The line tapped last, for the cue above the next one.
+    var timingPreviousLine: Int? {
+        guard let last = timingTaps?.last, !last.isBeat, let lyrics else { return nil }
+        return lyrics.lines.firstIndex { $0.start == last.lyricTime }
+    }
+
+    /// When the next line should come, from the song's own spacing of the last tapped line
+    /// and the next one: `progress` runs from 0 at the last tap to 1 when the line is due,
+    /// past 1 once it's late. Nil before the first tap, after "No singing", or when the
+    /// lines are far apart in the song (a remix jumping around).
+    var timingCue: (progress: Double, secondsLeft: TimeInterval)? {
+        guard let last = timingTaps?.last, !last.isBeat, let lyrics, let next = timingNextLine,
+              lyrics.lines.indices.contains(next), let nextStart = lyrics.lines[next].start,
+              let now = embeddedVideoTime else { return nil }
+        let gap = (nextStart - last.lyricTime) / max(0.5, timingRate)
+        guard gap > 0.5, gap < 25 else { return nil }
+        let elapsed = now - (last.video + Self.tapReaction)
+        return (max(0, elapsed / gap), gap - elapsed)
+    }
 
     static func localMapKey(_ id: String) -> String { "videoMap.mine." + id }
 
     var canTimeVideo: Bool { embeddedVideo != nil && lyrics?.isSynced == true && lyrics?.recordID != nil }
 
+    /// Starts timing from the video's beginning (the view plays it from 0 after a count-in).
     func startTiming() {
         guard canTimeVideo, let lyrics else { return }
         timingTaps = []
-        // From the line showing now, else the first sung line.
-        let showing = currentLine.flatMap { line in lyrics.lines.firstIndex { $0.id == line.id } }
-        timingNextLine = showing ?? lyrics.lines.firstIndex { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        timingReward = nil
+        timingRate = embeddedMap?.rate ?? song.map { videoRate(for: $0) } ?? 1
+        timingNextLine = lyrics.lines.firstIndex { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
         print("[Undersong] timing by hand: started")
+    }
+
+    /// A slip: the video went back to `time`, so the taps from there on are dropped and
+    /// the next line is the first one they had marked.
+    func rewindTiming(to time: TimeInterval) {
+        guard let taps = timingTaps, let lyrics else { return }
+        let dropped = taps.filter { $0.video >= time - Self.tapReaction }
+        timingTaps = taps.filter { $0.video < time - Self.tapReaction }
+        if let first = dropped.first(where: { !$0.isBeat }), let index = lyrics.lines.firstIndex(where: { $0.start == first.lyricTime }) {
+            timingNextLine = index
+        }
     }
 
     /// The next tap marks this line instead (a remix jumping back to the chorus).
@@ -977,8 +1013,9 @@ final class LyricsSession {
     /// Returns where the timed part starts in the video, to play it back from there.
     @discardableResult
     func finishTiming() async -> TimeInterval? {
-        guard let taps = timingTaps, let video = embeddedVideo, let lyrics, let record = lyrics.recordID, let song else { cancelTiming(); return nil }
+        guard let tapped = timingTaps, let video = embeddedVideo, let lyrics, let record = lyrics.recordID, let song else { cancelTiming(); return nil }
         cancelTiming()
+        let taps = TimingQuality.clean(tapped)
         guard taps.filter({ !$0.isBeat }).count >= 3 else {
             print("[Undersong] timing by hand: only \(taps.count) taps, not saved")
             return nil
@@ -988,22 +1025,41 @@ final class LyricsSession {
         if let data = try? JSONEncoder().encode(map) { SharedStore.defaults.set(data, forKey: Self.localMapKey(video.id)) }
         embeddedMap = map
         print("[Undersong] timing by hand: \(taps.count) taps saved for \(video.id) (LRCLIB \(record), \(String(format: "%.2f", rate))x)")
-        Task { await shareVideoMap(map, id: video.id) }
+        // Random tapping never earns songs or reaches anyone else (it still plays here).
+        let plausible = TimingQuality.isPlausible(taps, rate: rate)
+        print("[Undersong] timing by hand: \(tapped.count - taps.count) slips cleaned, spacing like the song \(TimingQuality.plausibility(taps, rate: rate).map { "\(Int($0 * 100))%" } ?? "not judged (rearranged)")")
+        let reward = usage.creditTiming(videoID: video.id, cues: taps, plausible: plausible)
+        timingReward = reward
+        guard plausible else { return map.cues.first?.video }
+        Task {
+            // Matched another listener's timing: it plays for everyone now, worth more songs.
+            guard await shareVideoMap(map, id: video.id), reward.earned > 0 else { return }
+            let more = usage.creditAgreement()
+            if more > 0, timingReward?.lines == reward.lines { timingReward?.agreedEarned = more; timingReward?.bonusSongs = usage.bonusSongs }
+        }
         return map.cues.first?.video
     }
 
-    private func shareVideoMap(_ map: VideoMap, id: String) async {
+    /// True when the server published the map (it agreed with another listener's).
+    @discardableResult
+    private func shareVideoMap(_ map: VideoMap, id: String) async -> Bool {
         guard settings.shareWhatWorks, let base = CloudConfig.baseURL,
-              var components = URLComponents(url: base.appendingPathComponent("v1/videomap"), resolvingAgainstBaseURL: false) else { return }
+              var components = URLComponents(url: base.appendingPathComponent("v1/videomap"), resolvingAgainstBaseURL: false) else { return false }
         components.queryItems = [URLQueryItem(name: "id", value: id)]
-        guard let url = components.url else { return }
+        guard let url = components.url else { return false }
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        // Two timings agreeing only count from two different phones (see the server).
+        request.setValue(SharedStore.installID, forHTTPHeaderField: "X-Undersong-Install")
         request.httpBody = try? JSONEncoder().encode(map)
-        let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
-        print("[Undersong] timing by hand: shared (HTTP \(status))")
+        let reply = try? await URLSession.shared.data(for: request)
+        let status = (reply?.1 as? HTTPURLResponse)?.statusCode ?? 0
+        struct Shared: Decodable { var published: Bool? }
+        let published = reply.flatMap { try? JSONDecoder().decode(Shared.self, from: $0.0) }?.published ?? false
+        print("[Undersong] timing by hand: shared (HTTP \(status))\(published ? ", published: it agreed with another listener's" : "")")
+        return status == 200 && published
     }
 
     /// The video's time now in the app's own player (its last reading, carried on while it plays).
@@ -4222,7 +4278,7 @@ final class LyricsSession {
 
         // A song counts toward the free tier only after 30 s on screen.
         if let key = pendingCountKey, let since = shownSince, usage.policy.shouldCount(shownFor: now - since) {
-            usage.record(songKey: key)
+            usage.record(songKey: key, isPro: subscriptions.entitlement.isPro)
             pendingCountKey = nil
         }
 

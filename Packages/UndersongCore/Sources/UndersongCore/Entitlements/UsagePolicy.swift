@@ -35,9 +35,13 @@ public enum ProductIDs {
 public struct SongUse: Codable, Hashable, Sendable {
     public var songKey: String
     public var countedAt: Date
-    public init(songKey: String, countedAt: Date) {
+    /// Paid for with a bonus song earned by timing videos (see `ContributorRewards`), not
+    /// with the day's free song.
+    public var usedBonus: Bool?
+    public init(songKey: String, countedAt: Date, usedBonus: Bool? = nil) {
         self.songKey = songKey
         self.countedAt = countedAt
+        self.usedBonus = usedBonus
     }
 }
 
@@ -48,6 +52,8 @@ public struct SongUse: Codable, Hashable, Sendable {
 /// * A song only counts once its lyrics have been on screen for 30 seconds, so a
 ///   mis-identified song never burns the credit.
 /// * Pro and trial: unlimited, with a soft fair-use cap of 50 new songs a day.
+/// * Bonus songs, earned by timing videos, are spent once the day's free song is used, at
+///   most `maxBonusPerDay` a day, so rewards stretch listening without replacing Pro.
 public struct UsagePolicy: Sendable {
     public enum Decision: Equatable, Sendable {
         /// Show lyrics. `willCount` is true when this would use today's free credit
@@ -62,6 +68,8 @@ public struct UsagePolicy: Sendable {
     }
 
     public var freeSongsPerDay = 1
+    /// Bonus songs (see `ContributorRewards`) a free listener can spend in one day.
+    public var maxBonusPerDay = 2
     public var proFairUsePerDay = 50
     public var countAfter: TimeInterval = 30
     public var calendar: Calendar
@@ -74,7 +82,8 @@ public struct UsagePolicy: Sendable {
                        entitlement: Entitlement,
                        uses: [SongUse],
                        history: Set<String>,
-                       now: Date) -> Decision {
+                       now: Date,
+                       bonus: Int = 0) -> Decision {
         if history.contains(songKey) { return .replay }
         let today = uses.filter { calendar.isDate($0.countedAt, inSameDayAs: now) }
         if today.contains(where: { $0.songKey == songKey }) { return .replay }
@@ -83,7 +92,16 @@ public struct UsagePolicy: Sendable {
         if entitlement.isPro {
             return today.count >= proFairUsePerDay ? .fairUseCap(resetsAt: reset) : .allowed(willCount: true)
         }
-        return today.count >= freeSongsPerDay ? .limitReached(resetsAt: reset) : .allowed(willCount: true)
+        let canSpend = bonus > 0 && bonusUsed(today) < maxBonusPerDay
+        return freeUsed(today) >= freeSongsPerDay && !canSpend ? .limitReached(resetsAt: reset) : .allowed(willCount: true)
+    }
+
+    private func freeUsed(_ today: [SongUse]) -> Int { today.filter { $0.usedBonus != true }.count }
+    private func bonusUsed(_ today: [SongUse]) -> Int { today.filter { $0.usedBonus == true }.count }
+
+    /// True when a free listener's next new song is paid with a bonus song (today's free one is used).
+    public func spendsBonus(uses: [SongUse], now: Date) -> Bool {
+        freeUsed(uses.filter { calendar.isDate($0.countedAt, inSameDayAs: now) }) >= freeSongsPerDay
     }
 
     /// Songs that take over less than this long after the previous one started are treated
@@ -105,8 +123,55 @@ public struct UsagePolicy: Sendable {
     }
 
     /// Free songs left today, for the little counter on the home screen.
-    public func freeSongsLeft(uses: [SongUse], now: Date) -> Int {
-        let today = uses.filter { calendar.isDate($0.countedAt, inSameDayAs: now) }.count
-        return max(0, freeSongsPerDay - today)
+    /// Bonus songs count too, as many as can still be spent today.
+    public func freeSongsLeft(uses: [SongUse], now: Date, bonus: Int = 0) -> Int {
+        let today = uses.filter { calendar.isDate($0.countedAt, inSameDayAs: now) }
+        return max(0, freeSongsPerDay - freeUsed(today)) + min(max(0, bonus), max(0, maxBonusPerDay - bonusUsed(today)))
+    }
+}
+
+/// Listeners who time a video by tapping along (lyrics a remix or trimmed upload threw off)
+/// make it play right for everyone after them, so they earn free songs. Sized so a regular
+/// contributor gets real value without free listening replacing Pro:
+///
+/// * `songsPerVideo` for a real timing: at least `minLineTaps` lines over `minSpan` seconds
+///   (about the effort of following a whole song), once per video, for at most
+///   `maxCreditsPerDay` videos a day.
+/// * `agreedBonus` more when the server says the timing matched another listener's and now
+///   plays for everyone, so careful timings earn double and random tapping doesn't.
+/// * A one-time bonus on reaching each rank (`ranks`), so the first timings feel rewarding.
+/// * Unspent bonus songs never pile up past `maxBonus`: worth about a week and a half of
+///   listening, never a substitute for Pro.
+public struct ContributorRewards: Sendable {
+    public var songsPerVideo = 1
+    public var agreedBonus = 1
+    public var minLineTaps = 8
+    public var minSpan: TimeInterval = 60
+    public var maxCreditsPerDay = 3
+    public var maxBonus = 10
+
+    public init() {}
+
+    /// Songs earned for one timing (0 when it doesn't qualify), with the rank bonus when this
+    /// timing (the `videosTimed`-th, counting it) reaches a new rank.
+    public func award(lineTaps: Int, span: TimeInterval, alreadyCredited: Bool, creditsToday: Int, bonus: Int, videosTimed: Int = 0) -> Int {
+        guard lineTaps >= minLineTaps, span >= minSpan, !alreadyCredited, creditsToday < maxCreditsPerDay else { return 0 }
+        let rankBonus = Self.ranks.first { $0.count == videosTimed }?.bonus ?? 0
+        return max(0, min(songsPerVideo + rankBonus, maxBonus - bonus))
+    }
+
+    /// Songs earned when the server publishes the timing.
+    public func agreed(bonus: Int) -> Int { max(0, min(agreedBonus, maxBonus - bonus)) }
+
+    /// Titles earned by timing videos, with the songs each one gives once.
+    public static let ranks: [(count: Int, title: String, bonus: Int)] = [
+        (1, "First beat", 1), (3, "Rhythm keeper", 1), (10, "Timekeeper", 2), (25, "Beat master", 3), (50, "Maestro", 5),
+    ]
+
+    /// The title earned by timing `videosTimed` videos, and how many it takes to reach the next.
+    public static func rank(videosTimed: Int) -> (title: String?, next: Int?) {
+        let title = ranks.last { videosTimed >= $0.count }?.title
+        let next = ranks.first { videosTimed < $0.count }?.count
+        return (title, next)
     }
 }

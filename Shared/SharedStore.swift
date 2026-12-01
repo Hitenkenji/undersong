@@ -5,6 +5,15 @@ enum SharedStore {
     static let appGroup = "group.com.undersong.shared"
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
+    /// A random id made once on this phone, never tied to the listener: lets the server tell
+    /// two phones' submissions apart (two timings agreeing must come from two phones).
+    static var installID: String {
+        if let id = defaults.string(forKey: "installID") { return id }
+        let id = UUID().uuidString
+        defaults.set(id, forKey: "installID")
+        return id
+    }
+
     enum Key {
         static let isPro = "isPro"
         static let targetLanguage = "targetLanguage"

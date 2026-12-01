@@ -48,10 +48,13 @@ final class YouTubePlayer {
         webView?.evaluateJavaScript("loadVideo('\(id)')")
     }
 
-    /// Test builds: move the video to `seconds`.
+    /// Moves the video to `seconds` (timing by hand, and test builds).
     func seek(to seconds: Double) {
         webView?.evaluateJavaScript("if (player && player.seekTo) player.seekTo(\(seconds), true)")
     }
+
+    func play() { webView?.evaluateJavaScript("if (player && player.playVideo) player.playVideo()") }
+    func pause() { webView?.evaluateJavaScript("if (player && player.pauseVideo) player.pauseVideo()") }
 
     private func handle(_ body: [String: Any]) {
         switch body["e"] as? String {

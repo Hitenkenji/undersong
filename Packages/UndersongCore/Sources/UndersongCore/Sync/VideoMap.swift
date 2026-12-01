@@ -80,3 +80,50 @@ public struct VideoMap: Codable, Equatable, Sendable {
                                       upcomingLineIndex: line, upcomingIn: next.map { $0.video - video })
     }
 }
+
+/// Tap-along timings are made by people, so slips happen (a double tap, a tap on the wrong
+/// line) and so does junk (tapping at random to earn free songs). `clean` takes out the
+/// slips; `plausibility` says how much of a timing follows the song's own pacing, so junk
+/// never earns rewards or gets shared. Agreement between two listeners (on the server) is
+/// still what makes a timing everyone's.
+public enum TimingQuality {
+    /// Taps closer than this to the one before are a double tap.
+    public static let doubleTap: TimeInterval = 0.35
+
+    /// Sorted by video time, without double taps (the first of a pair is kept), a line
+    /// tapped twice in a row, or "no singing" twice in a row.
+    public static func clean(_ cues: [VideoMap.Cue]) -> [VideoMap.Cue] {
+        var out: [VideoMap.Cue] = []
+        for cue in cues.sorted(by: { $0.video < $1.video }) {
+            if let last = out.last {
+                if cue.video - last.video < doubleTap { continue }
+                if cue.lyricTime == last.lyricTime { continue }
+            }
+            out.append(cue)
+        }
+        return out
+    }
+
+    /// Of the neighbouring line taps that follow the song's order closely (the next line
+    /// within 20 s of the song), the share spaced like the song: the video's gap, at
+    /// `rate`, within 0.55–1.8× the song's gap. Nil when fewer than 4 such pairs (a remix
+    /// that jumps around all the time): nothing to judge by.
+    public static func plausibility(_ cues: [VideoMap.Cue], rate: Double) -> Double? {
+        let lines = cues.filter { !$0.isBeat }.sorted { $0.video < $1.video }
+        var judged = 0, fine = 0
+        for (a, b) in zip(lines, lines.dropFirst()) {
+            let song = b.lyricTime - a.lyricTime
+            guard song > 0.3, song < 20 else { continue }
+            judged += 1
+            let ratio = (b.video - a.video) * rate / song
+            if ratio >= 0.55, ratio <= 1.8 { fine += 1 }
+        }
+        return judged >= 4 ? Double(fine) / Double(judged) : nil
+    }
+
+    /// Good enough to earn rewards and be shared: mostly spaced like the song, or a remix
+    /// too rearranged to judge (agreement decides then).
+    public static func isPlausible(_ cues: [VideoMap.Cue], rate: Double) -> Bool {
+        (plausibility(cues, rate: rate) ?? 1) >= 0.6
+    }
+}

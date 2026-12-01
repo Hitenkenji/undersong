@@ -5,6 +5,7 @@ import UndersongCore
 /// below it. Search, or paste a link (YouTube's Share › Copy link).
 struct WatchView: View {
     @Environment(LyricsSession.self) private var session
+    @Environment(SubscriptionStore.self) private var subscriptions
     @State private var query = ""
     @State private var results: [EmbeddedVideo] = []
     @State private var searching = false
@@ -189,17 +190,24 @@ struct WatchView: View {
             }
             if session.timingTaps != nil {
                 // Done plays the timed part back, a few seconds before its first line.
-                TimingView { start in
+                TimingView(player: player) { start in
                     if let start { player.seek(to: max(0, start - 3)) }
+                    player.play()
                 }
             } else if session.lyrics != nil {
+                if let reward = session.timingReward {
+                    TimingRewardCard(reward: reward, isPro: subscriptions.entitlement.isPro) {
+                        withAnimation { session.timingReward = nil }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 KaraokeFullView(embedded: true)
-                if session.canTimeVideo {
+                if session.canTimeVideo, session.timingReward == nil {
                     // Lyrics off for this video (a remix, a trimmed upload): time it by tapping along.
                     Button {
                         session.startTiming()
                     } label: {
-                        Label("Lyrics off? Time this video", systemImage: "hand.tap")
+                        Label("Lyrics off? Tap along to fix them and earn free songs", systemImage: "hand.tap")
                             .font(.footnote)
                     }
                     .buttonStyle(.borderless)

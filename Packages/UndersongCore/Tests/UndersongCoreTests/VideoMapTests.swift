@@ -58,3 +58,40 @@ final class VideoMapTests: XCTestCase {
         XCTAssertEqual(decoded.recordID, 7)
     }
 }
+
+final class TimingQualityTests: XCTestCase {
+    /// A song whose lines start every 4 s.
+    let lines: [TimeInterval] = (0..<12).map { 10 + Double($0) * 4 }
+
+    func testCleanDropsDoubleTapsAndRepeats() {
+        let cues: [VideoMap.Cue] = [.init(video: 5, lyricTime: 10), .init(video: 5.2, lyricTime: 14),
+                                    .init(video: 9, lyricTime: 14), .init(video: 10, lyricTime: 14),
+                                    .init(video: 13, lyricTime: -1), .init(video: 14, lyricTime: -1), .init(video: 2, lyricTime: 6)]
+        let clean = TimingQuality.clean(cues)
+        XCTAssertEqual(clean.map(\.video), [2, 5, 9, 13])
+    }
+
+    func testCarefulTimingIsPlausible() {
+        // Slowed to 0.85x, tapped a little unevenly.
+        let cues = lines.enumerated().map { i, t in VideoMap.Cue(video: 3 + Double(i) * 4 / 0.85 + (i.isMultiple(of: 2) ? 0.3 : -0.2), lyricTime: t) }
+        XCTAssertGreaterThan(TimingQuality.plausibility(cues, rate: 0.85) ?? 0, 0.9)
+        XCTAssertTrue(TimingQuality.isPlausible(cues, rate: 0.85))
+    }
+
+    func testRandomTappingIsNot() {
+        // Lines tapped in order at random moments: bursts of fast taps, then long waits.
+        let gaps: [TimeInterval] = [0.5, 0.6, 11, 0.4, 9, 0.7, 0.5, 12, 0.6, 10, 0.5]
+        var t: TimeInterval = 3
+        var cues = [VideoMap.Cue(video: t, lyricTime: lines[0])]
+        for (i, gap) in gaps.enumerated() { t += gap; cues.append(.init(video: t, lyricTime: lines[i + 1])) }
+        XCTAssertLessThan(TimingQuality.plausibility(cues, rate: 1) ?? 1, 0.6)
+        XCTAssertFalse(TimingQuality.isPlausible(cues, rate: 1))
+    }
+
+    func testARemixThatJumpsAroundIsNotJudged() {
+        let order = [0, 6, 2, 9, 4, 11]
+        let cues = order.enumerated().map { i, l in VideoMap.Cue(video: Double(i) * 5, lyricTime: lines[l]) }
+        XCTAssertNil(TimingQuality.plausibility(cues, rate: 1))
+        XCTAssertTrue(TimingQuality.isPlausible(cues, rate: 1))
+    }
+}

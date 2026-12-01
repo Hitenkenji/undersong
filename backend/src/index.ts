@@ -1187,24 +1187,55 @@ function mapsAgree(a: VideoMapBody, b: VideoMapBody): number {
   return both ? same / both : 0;
 }
 
+/** A short one-way key for `value`, keyed with the app's secret so it can't be reversed by guessing. */
+async function shortKey(env: Env, kind: string, value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${env.APP_TOKEN ?? ""}|${kind}|${value}`));
+  return [...new Uint8Array(digest)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Submissions one network can send in a day (a family on one Wi-Fi times a lot less). */
+const VIDEOMAP_DAILY_LIMIT = 30;
+
+interface MapSubmission { map: VideoMapBody; at: number; by?: string; net?: string }
+
 /**
  * POST /v1/videomap?id=<YouTube id>  { recordID, title, artist, rate, cues: [[videoSec, lyricSec], …] }
+ * Header X-Undersong-Install: the phone's random install id.
  *
  * A listener timed this video by hand (tapping each line as it starts). Kept as one of the
- * video's last few submissions; once two of them agree on at least 80% of the song, the
- * newer one becomes the map everyone gets. Only times, the copy's id and its title and
- * artist: never lyric text, audio, or anything about who sent it.
+ * video's last few submissions, one per phone; once two from different phones on different
+ * networks agree on at least 80% of the song, the newer one becomes the map everyone gets.
+ * So a slip, a prank or one phone sending the same junk twice never reaches anyone else.
+ * Stored: times, the copy's id, its title and artist, and two short one-way keys (of the
+ * install id and the network) used only to tell submitters apart. Never lyric text or audio.
  */
 async function submitVideoMap(request: Request, url: URL, env: Env): Promise<Response> {
   if (!env.TRANSLATIONS) return json({ error: "Map store not set up." }, 503);
   const id = url.searchParams.get("id") ?? "";
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return json({ error: "id must be a YouTube video id." }, 400);
+  // Builds before the install id: their network stands in for the phone.
+  const install = request.headers.get("X-Undersong-Install") ?? "";
+  if (install && !/^[A-Fa-f0-9-]{36}$/.test(install)) return json({ error: "Bad install id." }, 400);
   const parsed = validVideoMap(await request.json().catch(() => null));
   if (typeof parsed === "string") return json({ error: parsed }, 400);
+  // Taps a split second apart, again and again: mashing the button, not timing.
+  const gaps = parsed.cues.slice(1).map((c, i) => c[0] - parsed.cues[i][0]);
+  if (gaps.filter((g) => g < 0.3).length > gaps.length * 0.3) return json({ error: "Taps too close together." }, 400);
+
+  const net = await shortKey(env, "net", request.headers.get("CF-Connecting-IP") ?? "");
+  const by = install ? await shortKey(env, "install", install) : "n" + net;
+  const day = new Date().toISOString().slice(0, 10);
+  const limitKey = `vmr1:${net}:${day}`;
+  const sent = Number((await env.TRANSLATIONS.get(limitKey)) ?? 0);
+  if (sent >= VIDEOMAP_DAILY_LIMIT) return json({ error: "Too many timings today." }, 429);
+  await env.TRANSLATIONS.put(limitKey, String(sent + 1), { expirationTtl: 60 * 60 * 48 });
+
   const key = "vmc1:" + id;
-  const stored: { map: VideoMapBody; at: number }[] = (await env.TRANSLATIONS.get(key, "json")) ?? [];
-  const agreeing = stored.filter((s) => mapsAgree(s.map, parsed) >= 0.8).length;
-  stored.push({ map: parsed, at: Date.now() });
+  // One submission per phone: timing the video again replaces that phone's earlier one.
+  const stored = ((await env.TRANSLATIONS.get(key, "json")) as MapSubmission[] | null ?? []).filter((s) => s.by !== by);
+  const others = stored.filter((s) => s.by && s.net && s.net !== net);
+  const agreeing = others.filter((s) => mapsAgree(s.map, parsed) >= 0.8).length;
+  stored.push({ map: parsed, at: Date.now(), by, net });
   await env.TRANSLATIONS.put(key, JSON.stringify(stored.slice(-8)), { expirationTtl: 60 * 60 * 24 * 365 });
   if (agreeing >= 1) await env.TRANSLATIONS.put("vm1:" + id, JSON.stringify(parsed));
   return json({ ok: true, published: agreeing >= 1 });

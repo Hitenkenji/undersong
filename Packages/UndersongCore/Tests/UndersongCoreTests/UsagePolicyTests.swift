@@ -40,6 +40,59 @@ final class UsagePolicyTests: XCTestCase {
         }
     }
 
+    func testBonusSongsAreSpentAfterTheFreeOne() {
+        let free = [SongUse(songKey: "a", countedAt: now)]
+        XCTAssertEqual(policy.decide(songKey: "b", entitlement: .free, uses: free, history: [], now: now, bonus: 2), .allowed(willCount: true))
+        XCTAssertTrue(policy.spendsBonus(uses: free, now: now))
+        XCTAssertEqual(policy.freeSongsLeft(uses: free, now: now, bonus: 2), 2)
+        // The bonus song spent doesn't use up another free one: the next one is decided by the bonus left.
+        let spent = free + [SongUse(songKey: "b", countedAt: now, usedBonus: true)]
+        XCTAssertEqual(policy.decide(songKey: "c", entitlement: .free, uses: spent, history: [], now: now, bonus: 1), .allowed(willCount: true))
+        if case .limitReached = policy.decide(songKey: "c", entitlement: .free, uses: spent, history: [], now: now, bonus: 0) {} else {
+            XCTFail("expected the limit once the bonus is spent")
+        }
+        XCTAssertFalse(policy.spendsBonus(uses: [], now: now))
+        XCTAssertEqual(policy.freeSongsLeft(uses: [], now: now, bonus: 5), 3, "at most 2 bonus songs a day")
+    }
+
+    func testAtMostTwoBonusSongsADay() {
+        let uses = [SongUse(songKey: "a", countedAt: now), SongUse(songKey: "b", countedAt: now, usedBonus: true),
+                    SongUse(songKey: "c", countedAt: now, usedBonus: true)]
+        if case .limitReached = policy.decide(songKey: "d", entitlement: .free, uses: uses, history: [], now: now, bonus: 6) {} else {
+            XCTFail("expected the daily limit with bonus songs left")
+        }
+        XCTAssertEqual(policy.freeSongsLeft(uses: uses, now: now, bonus: 6), 0)
+        // Tomorrow they can be spent again.
+        let tomorrow = now.addingTimeInterval(86_400)
+        XCTAssertEqual(policy.decide(songKey: "d", entitlement: .free, uses: uses, history: [], now: tomorrow, bonus: 6), .allowed(willCount: true))
+        XCTAssertEqual(policy.freeSongsLeft(uses: uses, now: tomorrow, bonus: 6), 3)
+    }
+
+    func testOldUsesWithoutTheBonusFieldStillDecode() throws {
+        let data = #"[{"songKey":"a","countedAt":0}]"#.data(using: .utf8)!
+        let uses = try JSONDecoder().decode([SongUse].self, from: data)
+        XCTAssertNil(uses.first?.usedBonus)
+    }
+
+    func testTimingAVideoEarnsSongsOnceAndWithinTheCaps() {
+        let rewards = ContributorRewards()
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: false, creditsToday: 0, bonus: 0, videosTimed: 2), 1)
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: false, creditsToday: 0, bonus: 0, videosTimed: 1), 2, "first timing: rank bonus")
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: false, creditsToday: 0, bonus: 0, videosTimed: 10), 3, "Timekeeper")
+        XCTAssertEqual(rewards.award(lineTaps: 5, span: 120, alreadyCredited: false, creditsToday: 0, bonus: 0), 0, "too few lines")
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 20, alreadyCredited: false, creditsToday: 0, bonus: 0), 0, "too short")
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: true, creditsToday: 0, bonus: 0), 0, "same video again")
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: false, creditsToday: 3, bonus: 0), 0, "daily cap")
+        XCTAssertEqual(rewards.award(lineTaps: 12, span: 120, alreadyCredited: false, creditsToday: 0, bonus: 10, videosTimed: 2), 0, "bonus cap")
+        XCTAssertEqual(rewards.agreed(bonus: 0), 1)
+        XCTAssertEqual(rewards.agreed(bonus: 10), 0)
+        XCTAssertEqual(ContributorRewards.rank(videosTimed: 0).title, nil)
+        XCTAssertEqual(ContributorRewards.rank(videosTimed: 0).next, 1)
+        XCTAssertEqual(ContributorRewards.rank(videosTimed: 4).title, "Rhythm keeper")
+        XCTAssertEqual(ContributorRewards.rank(videosTimed: 4).next, 10)
+        XCTAssertNil(ContributorRewards.rank(videosTimed: 80).next)
+    }
+
     func testSongOnlyCountsAfterThirtySeconds() {
         XCTAssertFalse(policy.shouldCount(shownFor: 29))
         XCTAssertTrue(policy.shouldCount(shownFor: 30))
