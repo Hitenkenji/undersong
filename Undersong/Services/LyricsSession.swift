@@ -1003,7 +1003,7 @@ final class LyricsSession {
               let now = embeddedVideoTime else { return nil }
         let gap = (nextStart - last.lyricTime) / max(0.5, timingRate)
         guard gap > 0.5, gap < 25 else { return nil }
-        let elapsed = now - (last.video + Self.tapReaction)
+        let elapsed = now - (last.video + Self.tapReaction * embeddedPlaybackRate)
         return (max(0, elapsed / gap), gap - elapsed)
     }
 
@@ -1041,7 +1041,7 @@ final class LyricsSession {
     func tapLine() {
         guard timingTaps != nil, let lyrics, let next = timingNextLine, lyrics.lines.indices.contains(next),
               let start = lyrics.lines[next].start, let t = embeddedVideoTime else { return }
-        timingTaps?.append(.init(video: max(0, t - Self.tapReaction), lyricTime: start))
+        timingTaps?.append(.init(video: max(0, t - Self.tapReaction * embeddedPlaybackRate), lyricTime: start))
         timingNextLine = lyrics.lines.indices.dropFirst(next + 1).first { !lyrics.lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty } ?? next
     }
 
@@ -1049,7 +1049,7 @@ final class LyricsSession {
     func tapBeat() {
         guard timingTaps != nil, let t = embeddedVideoTime else { return }
         if timingTaps?.last?.isBeat == true { return }
-        timingTaps?.append(.init(video: max(0, t - Self.tapReaction), lyricTime: -1))
+        timingTaps?.append(.init(video: max(0, t - Self.tapReaction * embeddedPlaybackRate), lyricTime: -1))
     }
 
     func undoTap() {
@@ -1058,6 +1058,7 @@ final class LyricsSession {
     }
 
     func cancelTiming() {
+        embeddedPlaybackRate = 1
         timingTaps = nil
         timingNextLine = nil
     }
@@ -1119,8 +1120,12 @@ final class LyricsSession {
     /// The video's time now in the app's own player (its last reading, carried on while it plays).
     private var embeddedVideoTime: TimeInterval? {
         guard let reading = lastPlayerTimeReading else { return nil }
-        return embeddedPausedAt == nil ? reading.time + (SessionClock.now - reading.clock) : reading.time
+        return embeddedPausedAt == nil ? reading.time + (SessionClock.now - reading.clock) * embeddedPlaybackRate : reading.time
     }
+
+    /// The app's own player's speed: below 1 only while timing by hand (see TimingView).
+    /// Slowed playback isn't the song's speed, so the clock and what's learned leave it alone.
+    var embeddedPlaybackRate: Double = 1
 
     /// Leaves the app's own player.
     func stopWatching() {
@@ -1142,6 +1147,8 @@ final class LyricsSession {
         }
         if embeddedPausedAt != nil { embeddedPausedAt = nil; print("[Undersong] the app's own player playing from \(String(format: "%.1f", time)) s") }
         lastPlayerTimeReading = (time, now)
+        // Slowed for timing by hand: only the taps use the time.
+        if embeddedPlaybackRate != 1 { return }
         if isRecordingTiming { timing.noteVideoClock(time, at: now) }
         // The player's time is exact to a few hundredths; its messages arrive within a few.
         let shown = (time - 0.1)...(time + 0.1)

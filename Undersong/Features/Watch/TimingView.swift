@@ -89,9 +89,18 @@ struct TimingView: View {
             Button { player.pause(); showingGuide = true } label: { Image(systemName: "questionmark") }
                 .font(.caption.weight(.semibold))
                 .accessibilityLabel("How timing works")
-            Button { back5() } label: { Label("5 s", systemImage: "gobackward.5") }
-                .font(.caption.weight(.semibold))
-                .accessibilityLabel("Back 5 seconds")
+            // Slower makes the moment a line starts easier to catch (the taps keep the video's own time).
+            Menu {
+                ForEach([1.0, 0.75, 0.5], id: \.self) { rate in
+                    Button { setSpeed(rate) } label: {
+                        if speed == rate { Label(Self.speedName(rate), systemImage: "checkmark") } else { Text(Self.speedName(rate)) }
+                    }
+                }
+            } label: {
+                Label(Self.speedName(speed), systemImage: "tortoise.fill")
+            }
+            .font(.caption.weight(.semibold))
+            .accessibilityLabel("Speed \(Self.speedName(speed))")
             Button { player.state == .playing ? player.pause() : player.play() } label: {
                 Image(systemName: player.state == .playing ? "pause.fill" : "play.fill")
             }
@@ -213,6 +222,9 @@ struct TimingView: View {
 
     private var controls: some View {
         HStack(spacing: 10) {
+            // Missed a line: back 5 s, and the taps since then are taken back too.
+            Button { back5() } label: { Label("Back 5 s", systemImage: "gobackward.5") }
+                .accessibilityLabel("Back 5 seconds")
             Button { session.undoTap() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .disabled(session.timingTaps?.isEmpty ?? true)
             Button { session.tapBeat() } label: { Label("No singing", systemImage: "music.note") }
@@ -225,7 +237,7 @@ struct TimingView: View {
     private var footer: some View {
         let lineTaps = session.timingTaps?.filter { !$0.isBeat }.count ?? 0
         return HStack {
-            Button("Cancel", role: .cancel) { session.cancelTiming(); player.play() }
+            Button("Cancel", role: .cancel) { setSpeed(1); session.cancelTiming(); player.play() }
             Spacer()
             Text(lineTaps == 1 ? "1 line timed" : "\(lineTaps) lines timed")
                 .font(.caption.monospacedDigit())
@@ -233,7 +245,7 @@ struct TimingView: View {
                 .contentTransition(.numericText(value: Double(lineTaps)))
                 .animation(.default, value: lineTaps)
             Spacer()
-            Button("Done") { Task { onFinished(await session.finishTiming()) } }
+            Button("Done") { setSpeed(1); Task { onFinished(await session.finishTiming()) } }
                 .fontWeight(.semibold)
                 .disabled(lineTaps < 3)
         }
@@ -282,6 +294,16 @@ struct TimingView: View {
         }
         withAnimation { countIn = nil }
         player.play()
+    }
+
+    @State private var speed: Double = 1
+
+    static func speedName(_ rate: Double) -> String { rate == 1 ? "1×" : rate == 0.75 ? "0.75×" : "0.5×" }
+
+    private func setSpeed(_ rate: Double) {
+        speed = rate
+        player.setRate(rate)
+        session.embeddedPlaybackRate = rate
     }
 
     private func back5() {
@@ -518,7 +540,7 @@ struct TimingGuide: View {
         Page(symbol: "hand.tap.fill", title: "Tap NOW as each line starts",
              text: "The next line is in the big card. The moment the singer starts it, tap NOW. A ring closes on the button when the line is about due."),
         Page(symbol: "arrow.uturn.backward", title: "Slipped? No problem",
-             text: "Undo takes back the last tap. Back 5 s rewinds the video and the taps with it. Pause any time."),
+             text: "Missed a line? Back 5 s rewinds the video and takes back the taps since then. Undo takes back just the last tap. The tortoise slows the song to 0.75× or 0.5× so it's easier to catch."),
         Page(symbol: "shuffle", title: "When the remix jumps",
              text: "If the singer jumps to another line, tap Different line and pick it. When there's only beat, tap No singing."),
         Page(symbol: "gift.fill", title: "Earn free songs",

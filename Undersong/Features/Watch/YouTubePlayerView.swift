@@ -55,6 +55,8 @@ final class YouTubePlayer {
 
     func play() { webView?.evaluateJavaScript("if (player && player.playVideo) player.playVideo()") }
     func pause() { webView?.evaluateJavaScript("if (player && player.pauseVideo) player.pauseVideo()") }
+    /// Playback speed (1, 0.75, 0.5): slower while timing a video by hand.
+    func setRate(_ rate: Double) { webView?.evaluateJavaScript("if (player && player.setPlaybackRate) player.setPlaybackRate(\(rate))") }
 
     private func handle(_ body: [String: Any]) {
         switch body["e"] as? String {
