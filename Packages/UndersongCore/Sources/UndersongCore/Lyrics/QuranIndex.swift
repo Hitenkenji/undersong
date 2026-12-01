@@ -34,6 +34,14 @@ public struct QuranIndex: Sendable {
     public let surahs: [Int: [Ayah]]
     /// Surahs each normalised word appears in, and how many surahs that is (for weighting).
     private let wordSurahs: [String: Set<Int>]
+    /// Each ayah's normalised words, by surah (index 0 is ayah 1).
+    private let ayahWords: [Int: [Set<String>]]
+    /// Words in each surah: a long one is lined up only around where the heard words are.
+    private let surahLength: [Int: Int]
+
+    /// Lining heard words up word by word costs heard × surah words: past this many, only
+    /// the stretch of the surah the heard words point to is lined up.
+    static let longSurah = 600
 
     public init(ayahs: [Ayah]) {
         var bySurah: [Int: [Ayah]] = [:]
@@ -45,14 +53,57 @@ public struct QuranIndex: Sendable {
         for k in bySurah.keys { bySurah[k]?.sort { $0.ayah < $1.ayah } }
         surahs = bySurah
         wordSurahs = words
+        var perAyah: [Int: [Set<String>]] = [:]
+        var lengths: [Int: Int] = [:]
+        for (surah, list) in bySurah {
+            let tokens = list.map { TextNormalizer.tokens($0.text) }
+            perAyah[surah] = tokens.map(Set.init)
+            lengths[surah] = tokens.reduce(0) { $0 + $1.count }
+        }
+        ayahWords = perAyah
+        surahLength = lengths
     }
 
     /// One surah as lyrics: one line per ayah, untimed (recitations vary in pace, so the
     /// heard words place each ayah).
     public func lyrics(surah: Int) -> Lyrics? {
-        guard let ayahs = surahs[surah] else { return nil }
-        let lines = ayahs.enumerated().map { LyricLine(id: $0.offset, start: nil, text: $0.element.text, source: .user) }
+        lyrics(surah: surah, ayahs: 1...Int.max)
+    }
+
+    /// Some of a surah's ayahs (1-based) as lyrics: line 0 is the range's first ayah.
+    public func lyrics(surah: Int, ayahs range: ClosedRange<Int>) -> Lyrics? {
+        guard let ayahs = surahs[surah], !ayahs.isEmpty else { return nil }
+        let lo = max(1, range.lowerBound), hi = min(ayahs.count, range.upperBound)
+        guard lo <= hi else { return nil }
+        let lines = ayahs[(lo - 1)...(hi - 1)].enumerated().map { LyricLine(id: $0.offset, start: nil, text: $0.element.text, source: .user) }
         return Lyrics(lines: lines, language: .arabic, source: .user)
+    }
+
+    /// The ayahs of `surah` the heard words most likely come from: all of a short surah;
+    /// of a long one, the stretch of `span` ayahs where the most (and rarest) of them are.
+    public func region(of surah: Int, for heard: [HeardWord], span: Int = 14) -> ClosedRange<Int> {
+        let ayahs = ayahWords[surah] ?? []
+        guard !ayahs.isEmpty else { return 1...1 }
+        guard (surahLength[surah] ?? 0) > Self.longSurah, ayahs.count > span else { return 1...ayahs.count }
+        let total = Double(max(surahs.count, 1))
+        let words = Set(heard.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 })
+        let weights = Dictionary(uniqueKeysWithValues: words.map { w in (w, wordSurahs[w].map { log(total / Double($0.count)) + 0.05 } ?? 0) })
+        let score = ayahs.map { ayah in words.reduce(0.0) { $0 + (ayah.contains($1) ? weights[$1] ?? 0 : 0) } }
+        var sum = score.prefix(span).reduce(0, +)
+        var best = sum, bestStart = 0
+        for start in 1...(score.count - span) {
+            sum += score[start + span - 1] - score[start - 1]
+            if sum > best { best = sum; bestStart = start }
+        }
+        return (bestStart + 1)...(bestStart + span)
+    }
+
+    /// How much of what was heard is words of the Quran (0…1): most of it for a
+    /// recitation, much less for a talk in Urdu or English, even one on the deen.
+    public func quranicShare(_ heard: [HeardWord]) -> Double {
+        let words = heard.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 }
+        guard !words.isEmpty else { return 0 }
+        return Double(words.filter { wordSurahs[$0] != nil }.count) / Double(words.count)
     }
 
     /// The surahs the heard words most likely come from: each word votes for the surahs it
@@ -98,11 +149,13 @@ public struct QuranIndex: Sendable {
         guard !heard.isEmpty else { return nil }
         var best: Match?
         for surah in candidateSurahs(for: heard) {
-            guard let lyrics = lyrics(surah: surah),
+            let range = region(of: surah, for: heard)
+            guard let lyrics = lyrics(surah: surah, ayahs: range),
                   let r = LyricAligner(lyrics: lyrics).align(heard), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }
-            let m = Match(surah: surah, ayah: r.lineIndex + 1, confidence: r.confidence, matchedWords: r.matchedWords,
-                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex)
+            let first = range.lowerBound
+            let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex)
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
             }

@@ -54,6 +54,26 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(QuranIndex.withoutOpenings(heard("قل أعوذ برب الفلق")).count, 4, "أعوذ in a surah stays")
     }
 
+    func testALongSurahIsLinedUpOnlyWhereTheHeardWordsAre() {
+        // 60 ayahs of 15 words: long enough to be lined up only around the heard words.
+        let long = (1...60).map { a in QuranIndex.Ayah(surah: 2, ayah: a, text: (1...15).map { "w\(a)x\($0)" }.joined(separator: " ")) }
+        let big = QuranIndex(ayahs: long + index.surahs[112]!)
+        let words = (long[30].text + " " + long[31].text).split(separator: " ").prefix(22).joined(separator: " ")
+        let region = big.region(of: 2, for: heard(words))
+        XCTAssertTrue(region.contains(31) && region.contains(32), "\(region)")
+        XCTAssertLessThan(region.count, 60)
+        let m = big.match(heard(words))
+        XCTAssertEqual(m?.surah, 2)
+        XCTAssertEqual(m?.ayah, 32)
+        XCTAssertEqual(m?.firstAyah, 31)
+        XCTAssertEqual(m?.word, 6)
+    }
+
+    func testARecitationIsMostlyWordsOfTheQuranATalkIsNot() {
+        XCTAssertGreaterThan(index.quranicShare(heard("قل أعوذ برب الفلق من شر ما خلق")), 0.9)
+        XCTAssertLessThan(index.quranicShare(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")), 0.3)
+    }
+
     func testSpeechThatIsntQuranMatchesNothing() {
         XCTAssertNil(index.match(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")))
     }

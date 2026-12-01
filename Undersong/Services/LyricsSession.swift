@@ -793,8 +793,6 @@ final class LyricsSession {
         var ayah: Int
         var word: Int
         var heardAt: TimeInterval
-        /// Lines the heard words up with the surah's plain text.
-        let aligner: LyricAligner
         /// Words in each ayah of the plain text (what `word` counts).
         let wordCounts: [Int]
         /// The reciter's pace, pauses included: learnt from one heard place to the next.
@@ -869,14 +867,22 @@ final class LyricsSession {
             guard phase == .transcribing else { return }
             // The last 10 s first, when nearly all of it is one passage: the recitation shows
             // as soon as a few words of it are in. Then the last 20 s, more loosely.
+            // Only when most of what's heard is words of the Quran: lining words up is
+            // costly, and a talk in Urdu or English isn't a recitation.
             let last = heard.filter { $0.time >= now - 10 }
-            let quick = Self.distinctWords(last) >= 4 ? index.match(last, minimumWords: 4, minimumConfidence: 0.7) : nil
-            guard let m = quick ?? (Self.distinctWords(heard) >= 5 ? index.match(heard) : nil) else { return }
+            let quick = Self.distinctWords(last) >= 4 && index.quranicShare(last) >= 0.6
+                ? index.match(last, minimumWords: 4, minimumConfidence: 0.7) : nil
+            guard let m = quick ?? (Self.distinctWords(heard) >= 5 && index.quranicShare(heard) >= 0.5 ? index.match(heard) : nil) else { return }
             showQuran(m, at: now)
             return
         }
         let recent = heard.filter { $0.time >= now - 12 }
-        if let r = follow.aligner.align(recent, near: follow.ayah - 1), r.matchedWords >= 3, r.confidence >= 0.45 {
+        // Around the ayah being recited: a few before (a repeat), more after.
+        let lo = max(1, follow.ayah - 3)
+        if let near = index.lyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
+           var r = LyricAligner(lyrics: near).align(recent, near: follow.ayah - lo), r.matchedWords >= 3, r.confidence >= 0.45 {
+            r.lineIndex += lo - 1
+            r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
             quranMissSince = nil
             guard r.heardAt >= follow.heardAt else { return }
             if r.lineIndex + 1 != follow.ayah {
@@ -888,9 +894,11 @@ final class LyricsSession {
             for ayah in (first + 1)...(r.lineIndex + 1) where !quranHeard.contains(ayah) { quranHeard.append(ayah) }
             return
         }
-        // Clear speech that isn't this surah: another surah, or the recitation is over.
+        // Clear speech that isn't here: another surah or another part of this one, or the
+        // recitation is over.
         guard Self.distinctWords(recent) >= 5 else { return }
-        if let m = index.match(heard.filter { $0.time >= now - 15 }), m.surah != follow.surah {
+        let lately = heard.filter { $0.time >= now - 15 }
+        if index.quranicShare(lately) >= 0.5, let m = index.match(lately), m.surah != follow.surah || abs(m.ayah - follow.ayah) > 3 {
             showQuran(m, at: now)
             return
         }
@@ -905,10 +913,15 @@ final class LyricsSession {
         print("[Undersong] quran: surah \(m.surah), ayah \(m.ayah) (\(m.matchedWords) words, \(Int(m.confidence * 100))%)"
               + (SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : ""))
         let heardAt = cloudWords.last?.time ?? now
-        quranFollow = QuranFollow(surah: m.surah, ayah: m.ayah, word: m.word, heardAt: min(heardAt, now), aligner: LyricAligner(lyrics: plain),
+        // The same surah from another place: it stays on screen, with the ayahs heard so far
+        // kept for the transcript.
+        let sameSurah = quranFollow?.surah == m.surah
+        let earlier = sameSurah ? quranHeard : []
+        quranFollow = QuranFollow(surah: m.surah, ayah: m.ayah, word: m.word, heardAt: min(heardAt, now),
                                   wordCounts: plain.lines.map { max(1, TextNormalizer.tokens($0.text).count) })
-        quranHeard = Array(min(m.firstAyah, m.ayah)...m.ayah)
+        quranHeard = earlier + Array(min(m.firstAyah, m.ayah)...m.ayah).filter { !earlier.contains($0) }
         quranMissSince = nil
+        guard !sameSurah else { return }
         song = SongIdentity(title: "Surah \(m.surah)", artist: "Quran")
         songLanguage = .arabic
         // Arabic for the phone's recogniser too.
