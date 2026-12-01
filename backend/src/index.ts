@@ -886,7 +886,9 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     let text = String(out?.text || "").trim();
     if (dropped) text = segments.map((x) => x.t).join(" ");
     else if (isWhisperHallucination(text)) text = "";
-    return json({ text, language: out?.transcription_info?.language || language || null, words, segments, dropped, engine: "whisper" });
+    const probability = out?.transcription_info?.language_probability;
+    return json({ text, language: out?.transcription_info?.language || language || null,
+      languageProbability: typeof probability === "number" ? probability : null, words, segments, dropped, engine: "whisper" });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);

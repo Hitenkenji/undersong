@@ -962,7 +962,7 @@ final class LyricsSession {
         guard let follow = quranFollow else { return }
         print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions")
         let surahLines = lyrics?.lines ?? []
-        var captions = captionsBeforeQuran ?? Lyrics(lines: [], language: settings.listeningLanguages.first, source: .audio)
+        var captions = captionsBeforeQuran ?? Lyrics(lines: [], language: spokenLanguage ?? settings.listeningLanguages.first, source: .audio)
         // The ayahs heard, with the few between them that were recited but not caught.
         var recited: [Int] = []
         for ayah in Set(quranHeard).sorted() {
@@ -980,7 +980,12 @@ final class LyricsSession {
         quranMissSince = nil
         Theme.quranFont = nil
         song = captionsSong ?? SongIdentity(title: "Captions", artist: "Live captions")
-        songLanguage = settings.listeningLanguages.first
+        // The recitation made the clips sound Arabic: what's said next is heard afresh.
+        if spokenLanguage == .arabic, settings.listeningLanguages.first != .arabic {
+            spokenLanguage = nil
+            heardLanguages = []
+        }
+        songLanguage = spokenLanguage ?? settings.listeningLanguages.first
         if let language = songLanguage, transcriber.language != language, micPause == nil { transcriber.start(language: language) }
         lyrics = captions
         phase = .transcribing
@@ -1580,6 +1585,9 @@ final class LyricsSession {
             singing.append(buffer)
             let level = AudioListener.level(of: buffer)
             Task { @MainActor in self?.heardLevel(level) }
+        }
+        singing.onLanguage = { [weak self] code, probability in
+            Task { @MainActor in self?.heardLanguage(code, probability: probability) }
         }
         singing.onWords = { [weak self] heard in
             // The online words' times run a little early: measured against LRCLIB line
@@ -3511,8 +3519,9 @@ final class LyricsSession {
         let wordsOnly = phase == .following && !songUnplaced
             && (medley.activeTracker?.songClock.readings.allSatisfy { !$0.source.isPrecise && $0.source != .progressBar } ?? false)
         let settling = wordsOnly && (shown < 120 || lastScreenTitle.map(MediaTitleParser.changesSpeed) == true)
+        // A recitation is followed by its words alone, all along.
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords || settling
-            || (phase == .listening && now - listeningSince > 4)
+            || (phase == .listening && now - listeningSince > 4) || quranFollow != nil
         let wantClips = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         #if DEBUG
         if wantClips != singing.isWanted {
@@ -3528,7 +3537,7 @@ final class LyricsSession {
         singing.latency = soundLatency
         // Short clips while naming or placing the song (the first words come sooner), longer
         // once it's following (more words per clip, better timing checks).
-        singing.clipSeconds = phase == .following && !songUnplaced && !followsWords ? 8 : 5
+        singing.clipSeconds = phase == .following && !songUnplaced && !followsWords && quranFollow == nil ? 8 : 5
         // The song's language only when it's one the listener hears, or recognition named the
         // song: a wrong guess ("G", a Japanese song) would make Whisper hear Japanese everywhere.
         var language = settings.listeningLanguages.first
@@ -3538,7 +3547,8 @@ final class LyricsSession {
         }
         // Captions: the language as it's spoken (Urdu written in Urdu letters, not heard as
         // Hindi and converted, which garbles its spelling), Arabic while the Quran is recited.
-        if isCaptions { language = quranFollow != nil ? .arabic : settings.listeningLanguages.first }
+        if isCaptions { language = quranFollow != nil ? .arabic : spokenLanguage ?? settings.listeningLanguages.first }
+        singing.probesLanguage = isCaptions && quranFollow == nil
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
@@ -4585,6 +4595,33 @@ final class LyricsSession {
     private var lastCaptionLine: (id: Int, at: TimeInterval)?
     /// Captions of a talk on the deen: its vocabulary goes to the recogniser.
     private var religiousTalk = false
+    /// Captions: the language the video is spoken in, as Whisper hears it (nil: the
+    /// listener's first language), and the last few languages it heard.
+    private var spokenLanguage: SongLanguage?
+    private var heardLanguages: [SongLanguage] = []
+
+    /// Whisper heard the captions' clip in `code` ("ur"): a video in another language than
+    /// expected is written out in its own language from then on (an English talk for a
+    /// listener who set Urdu first). A sure guess is enough; otherwise two in a row.
+    private func heardLanguage(_ code: String, probability: Double?) {
+        guard isCaptions, quranFollow == nil, var heard = SongLanguage(rawValue: code) else { return }
+        // Urdu and Hindi sound alike: the one the listener reads.
+        let listens = settings.listeningLanguages
+        if heard == .hindi, listens.contains(.urdu), !listens.contains(.hindi) { heard = .urdu }
+        if heard == .urdu, listens.contains(.hindi), !listens.contains(.urdu) { heard = .hindi }
+        if let probability, probability < 0.5 { return }
+        heardLanguages = Array((heardLanguages + [heard]).suffix(2))
+        let current = spokenLanguage ?? listens.first
+        guard heard != current else { return }
+        let sure = (probability ?? 0) >= 0.85
+        guard sure || heardLanguages.count == 2 && heardLanguages.allSatisfy({ $0 == heard }) else { return }
+        print("[Undersong] captions: the video is in \(heard.rawValue), not \(current?.rawValue ?? "?")")
+        spokenLanguage = heard
+        songLanguage = heard
+        if phase == .transcribing { lyrics?.language = heard }
+        if transcriber.language != heard, micPause == nil { transcriber.start(language: heard) }
+        updateSinging(at: SessionClock.now)
+    }
 
     /// The text ends a sentence (a full stop in any of the scripts heard, or a question).
     static func endsSentence(_ text: String) -> Bool {
@@ -5017,6 +5054,8 @@ final class LyricsSession {
         lastCaptionLine = nil
         unshownHeard = []
         religiousTalk = false
+        spokenLanguage = nil
+        heardLanguages = []
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil

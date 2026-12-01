@@ -23,6 +23,14 @@ final class CloudSinging: @unchecked Sendable {
     var before: String?
     /// How long the sound took to reach us (mic or the phone's own sound), set by the session.
     var latency: TimeInterval = 0
+    /// Captions: every so often the same clip goes once more with no language given, so
+    /// Whisper says which language is spoken (a video can be in any of them). Its words
+    /// aren't used: the clip in the expected language is the one shown.
+    var probesLanguage = false
+    /// The language Whisper heard (its code, "ur"), and how sure it was when it says.
+    var onLanguage: (@Sendable (String, Double?) -> Void)?
+    private var lastProbe: TimeInterval = -1000
+    static let probeEvery: TimeInterval = 15
 
     static let sampleRate = 16_000.0
     /// Seconds of sound per clip, set by the session.
@@ -102,6 +110,15 @@ final class CloudSinging: @unchecked Sendable {
             return
         }
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
+        let auto = language == nil
+        if !auto, probesLanguage {
+            let due: Bool = lock.withLock {
+                guard end - lastProbe >= Self.probeEvery else { return false }
+                lastProbe = end
+                return true
+            }
+            if due { probeLanguage(request.httpBody, base: base) }
+        }
         let start = end - latency - Double(clip.count) / Self.sampleRate
         Task { [weak self] in
             defer { self?.lock.withLock { self?.inFlight = false } }
@@ -117,6 +134,11 @@ final class CloudSinging: @unchecked Sendable {
             self?.lock.withLock { self?.failures = 0 }
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // Sent with no language: Whisper said which one it heard.
+            if auto, self?.probesLanguage == true,
+               let heard = body["language"] as? String, !text.isEmpty {
+                self?.onLanguage?(heard, (body["languageProbability"] as? NSNumber)?.doubleValue)
+            }
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
             if Self.isMadeUp(text) || Self.repeatsPrompt(text, prompt: prompt) || Self.loopsOverQuiet(text, level: rms) {
@@ -125,6 +147,28 @@ final class CloudSinging: @unchecked Sendable {
             }
             let words = Self.words(in: body, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
             if !words.isEmpty { self?.onWords?(words) }
+        }
+    }
+
+    /// The clip once more, with no language and no hints, only to hear which language it's in.
+    private func probeLanguage(_ wav: Data?, base: URL) {
+        guard let wav, var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")]
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = wav
+        Task { [weak self] in
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let heard = body["language"] as? String,
+                  !((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
+            print("[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
+            self?.onLanguage?(heard, probability)
         }
     }
 
