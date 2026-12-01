@@ -25,7 +25,7 @@ public enum CaptionPunctuation {
             case ";" where rightToLeft: out.append("؛")
             case "?" where rightToLeft: out.append("؟")
             // "Dr." stays; "۲۰۲۰ میں." and "2020." end a sentence.
-            case "." where !inWord && !(before.map { $0.isASCII && $0.isLetter } ?? false): out.append(fullStop ?? c)
+            case "." where !inWord && !(before.map({ $0.isASCII && $0.isLetter }) ?? false): out.append(fullStop ?? c)
             // No space before a mark: "بات ،" reads as a stray comma.
             case " " where after.map({ ",;?.!،؛؟۔।".contains($0) }) ?? false: continue
             default: out.append(c)
