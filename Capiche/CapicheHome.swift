@@ -159,9 +159,7 @@ struct CapicheSettingsView: View {
                         ForEach(QuranFont.allCases) { font in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(font.title)
-                                Text(font.sample)
-                                    .font(.custom(font.fontName, size: 24 * font.sizeScale))
-                                    .lineSpacing(10)
+                                QuranAyahText(text: font.sample, font: font)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .environment(\.layoutDirection, .rightToLeft)
                             }

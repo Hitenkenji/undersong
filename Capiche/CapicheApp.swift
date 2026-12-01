@@ -90,9 +90,7 @@ struct QuranFontPreview: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(font.title).font(.caption.weight(.semibold)).foregroundStyle(Theme.softInk)
                         ForEach(ayahs, id: \.self) { ayah in
-                            Text(ayah)
-                                .font(.custom(font.fontName, size: 24 * font.sizeScale))
-                                .lineSpacing(12)
+                            QuranAyahText(text: ayah, font: font)
                                 .foregroundStyle(Theme.ink)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .environment(\.layoutDirection, .rightToLeft)
