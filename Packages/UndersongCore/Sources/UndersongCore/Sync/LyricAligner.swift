@@ -27,6 +27,10 @@ public struct AlignmentResult: Equatable, Sendable {
     /// `lyricTime` rests on the lyrics' own times (a line's first word, a timed word),
     /// not on words spread across a line.
     public var exactTime: Bool = false
+    /// Line the earliest matched word belongs to: the words heard span this line to
+    /// `lineIndex`. A repeated part is only another place of this one when all of those
+    /// lines are repeated there too.
+    public var firstLineIndex: Int? = nil
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -120,6 +124,9 @@ public struct LyricAligner: Sendable {
         // Walk back to count matched heard words and find the last matched pair.
         var i = bestI, j = bestJ, matched = 0
         var last: (Int, Int)?
+        // Matched words per line: a line counts as heard with two of its words, not one
+        // look-alike at the window's edge.
+        var perLine: [Int: Int] = [:]
         // Matched words whose lyric time is exact (a line's first word), newest first:
         // lyric time minus the time it was heard.
         var anchors: [(heard: TimeInterval, lyric: TimeInterval)] = []
@@ -129,6 +136,7 @@ public struct LyricAligner: Sendable {
                 if TextNormalizer.similarity(h[i - 1].0, tokens[j - 1].text) >= fuzzyThreshold {
                     matched += 1
                     if last == nil { last = (i - 1, j - 1) }
+                    perLine[tokens[j - 1].line, default: 0] += 1
                     if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t)) }
                 }
                 i -= 1; j -= 1
@@ -138,6 +146,7 @@ public struct LyricAligner: Sendable {
             }
         }
         guard let (hi, tj) = last else { return nil }
+        let firstLine = perLine.filter { $0.value >= 2 }.keys.min().map { min($0, tokens[tj].line) }
         let token = tokens[tj]
         // A line's later words have only a guessed time (spread across the whole line, which
         // often ends well after the singing does), so when the run holds a line's first word
@@ -156,23 +165,42 @@ public struct LyricAligner: Sendable {
                                lyricTime: lyricTime,
                                heardAt: h[hi].1,
                                matchedWords: matched,
-                               exactTime: exactTime)
+                               exactTime: exactTime,
+                               firstLineIndex: firstLine)
     }
 }
 
 public extension LyricAligner {
-    /// A repeated part (a chorus sung three times) matches each of its places equally: of
-    /// the places with the same line, the time nearest
-    /// `predicted`, where the song's clock puts it. The result's own time when the line
-    /// isn't repeated.
-    static func nearestOccurrence(of result: AlignmentResult, in lyrics: Lyrics, near predicted: TimeInterval) -> TimeInterval? {
+    /// Every place in the lyrics the heard words fit equally: the result's own time, and the
+    /// same moment in each other run of lines with the same text as the run the words
+    /// spanned (a chorus sung three times). One place when the run isn't repeated, or
+    /// when the words reached into a line that isn't. Sorted by time.
+    static func occurrences(of result: AlignmentResult, in lyrics: Lyrics) -> [TimeInterval] {
         guard let time = result.lyricTime, lyrics.lines.indices.contains(result.lineIndex),
-              let start = lyrics.lines[result.lineIndex].start else { return result.lyricTime }
+              let start = lyrics.lines[result.lineIndex].start else { return result.lyricTime.map { [$0] } ?? [] }
         func key(_ i: Int) -> String { TextNormalizer.normalize(lyrics.lines[i].text) }
-        let wanted = key(result.lineIndex)
-        guard !TextNormalizer.normalize(lyrics.lines[result.lineIndex].text).isEmpty else { return time }
+        guard !key(result.lineIndex).isEmpty else { return [time] }
         let into = time - start
-        let places = lyrics.lines.indices.filter { key($0) == wanted }.compactMap { lyrics.lines[$0].start.map { $0 + into } }
-        return places.min { abs($0 - predicted) < abs($1 - predicted) } ?? time
+        // The run of lines the words spanned, blank lines left out.
+        let first = min(result.firstLineIndex ?? result.lineIndex, result.lineIndex)
+        let span = result.lineIndex - first
+        let places = lyrics.lines.indices.filter { i in
+            guard i - span >= 0 else { return false }
+            return (0...span).allSatisfy { k in key(i - k) == key(result.lineIndex - k) }
+        }.compactMap { lyrics.lines[$0].start.map { $0 + into } }
+        return places.isEmpty ? [time] : places.sorted()
+    }
+
+    /// A repeated part (a chorus sung three times) matches each of its places equally: of
+    /// the places (see `occurrences`), the time nearest `predicted`, where the song's clock
+    /// puts it. With `aheadOnly` (a remix, whose cuts skip forward) the nearest one not
+    /// more than `slack` behind it, when there is one. The result's own time when the
+    /// part isn't repeated.
+    static func nearestOccurrence(of result: AlignmentResult, in lyrics: Lyrics, near predicted: TimeInterval,
+                                  aheadOnly: Bool = false, slack: TimeInterval = 4) -> TimeInterval? {
+        let places = occurrences(of: result, in: lyrics)
+        let nearest: ([TimeInterval]) -> TimeInterval? = { $0.min { abs($0 - predicted) < abs($1 - predicted) } }
+        if aheadOnly, let ahead = nearest(places.filter { $0 >= predicted - slack }) { return ahead }
+        return nearest(places) ?? result.lyricTime
     }
 }

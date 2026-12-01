@@ -377,12 +377,17 @@ final class LyricsSession {
             medley.hold(for: max(0, back - since))
             remixVoiceBreakAt = nil
             heldAt = nil
+            // The remix may have cut ahead during its beat: the next clear words decide.
+            placementUnsure = true
             print("[Undersong] remix: the singing is back after \(String(format: "%.1f", back - since)) s of beat: lyrics carry on from where it stopped")
             return
         }
         // Online clips come every ~5 s, a second or two after their sound: 8 s with no word
         // means a whole clip with no singing at all.
-        guard lastVoiceWordAt > 0, now - lastVoiceWordAt > 8, now - lastVoiceWordAt < 60,
+        // While the mic has its turn the phone's sound isn't transcribed: no words then
+        // (and for a clip after) says nothing about the singing.
+        guard now - micTrialUntil > 10,
+              lastVoiceWordAt > 0, now - lastVoiceWordAt > 8, now - lastVoiceWordAt < 60,
               let line = currentLine, !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let since = lastVoiceWordAt + 1.5
         remixVoiceBreakAt = since
@@ -508,6 +513,7 @@ final class LyricsSession {
         // The listener said where it is: show that at once, not after the steadiness wait.
         steadyShown = nil
         steadyPending = nil
+        placementUnsure = false
         guard let start = lyrics.lines[index].start else {
             // Untimed lyrics: follow on from this line at singing pace.
             medley.placeUntimed(songKey: song.stableKey, line: index, atClock: now)
@@ -1032,6 +1038,11 @@ final class LyricsSession {
             steadyPending = nil
             return proposed
         }
+        // A jump that then moves on line by line is still the same jump: it keeps its time.
+        if var pending = steadyPending, !pending.isBreak, !proposed.isBreak, proposed.lineIndex == pending.index + 1 {
+            pending.index = proposed.lineIndex
+            steadyPending = pending
+        }
         if let pending = steadyPending, pending.index == proposed.lineIndex, pending.isBreak == proposed.isBreak {
             if now - pending.since >= Self.steadyDwell {
                 steadyShown = proposed
@@ -1395,7 +1406,9 @@ final class LyricsSession {
         // On a call the mic belongs to the call; during an ad there's nothing to match.
         let micUsable = micPause == nil && !adShowing
         let unplaced = phase == .following && songUnplaced
-        let unconfirmed = phase == .following && now - lastMatchAt > 30 && !singingMatchesCurrentSong()
+        // Recognition finding nothing while the phone's sound gives words isn't a sound
+        // problem (a remix Shazam doesn't know): the mic would only lose those words.
+        let unconfirmed = phase == .following && now - lastMatchAt > 30 && now - lastVoiceWordAt > 20 && !singingMatchesCurrentSong()
         let stuck = phase == .listening || phase == .transcribing || unplaced || unconfirmed
         var yield = micUsable && phoneSound && micPreferred
         if now >= micTrialUntil, !micTrialReported {
@@ -1557,7 +1570,9 @@ final class LyricsSession {
             }
             return
         }
-        print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", lyricTime)) s, \(String(format: "%.1f", now - best.heardAt)) s ago (\(Int(best.confidence * 100))%, \(best.matchedWords) words)")
+        let places = LyricAligner.occurrences(of: best, in: tracker.lyrics).count
+        placementUnsure = places > 1
+        print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", lyricTime)) s, \(String(format: "%.1f", now - best.heardAt)) s ago (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places > 1 ? ", fits \(places) places: unsure" : ""))")
         // At the moment the words were sung: the clock carries it on at the version's speed
         // (a slowed upload moves less than a second of song per second).
         medley.seed(songKey: song.stableKey, songTime: lyricTime, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
@@ -1776,6 +1791,10 @@ final class LyricsSession {
         #endif
     }
     private var pendingJump: (songTime: TimeInterval, at: TimeInterval)?
+    /// The place showing rests on little: words that fit more than one place (a hook sung
+    /// several times), or a remix's beat break, after which the remix may have cut ahead.
+    /// The next strong reading that fits only one place is then taken at once.
+    private var placementUnsure = false
 
     /// Once placed, the sung words keep the lyrics in time: where they put the song versus
     /// where the clock does. A clear, confident difference (the video's clock drifting, a
@@ -1808,15 +1827,21 @@ final class LyricsSession {
             return
         }
         // A hook sung again and again matches each of its places: take the one nearest
-        // where the clock (at its speed) puts the song.
-        let sungAt = LyricAligner.nearestOccurrence(of: best, in: tracker.lyrics, near: clockSays) ?? matchedAt
+        // where the clock (at its speed) puts the song. A remix cuts verses out, so it only
+        // ever skips ahead: of a remix's places, the nearest not behind the clock.
+        let remix = isRemixVideo && placedListenMap == nil && embeddedMap == nil
+        let places = LyricAligner.occurrences(of: best, in: tracker.lyrics)
+        let sungAt = LyricAligner.nearestOccurrence(of: best, in: tracker.lyrics, near: clockSays, aheadOnly: remix) ?? matchedAt
         if abs(sungAt - matchedAt) > 1 {
             print("[Undersong] sync: the words fit \(Int(matchedAt)) s and \(Int(sungAt)) s in the lyrics (a repeated part): taking \(Int(sungAt)) s, nearer the clock")
         }
         let drift = sungAt - clockSays
+        // Words that fit one place only, clearly heard: they say where the song is.
+        let unique = places.count == 1 && best.matchedWords >= 8 && best.confidence >= 0.75
         guard abs(drift) > 0.6 else {
             // In time: still a reading, so the clock sees the version's speed over time.
             pendingJump = nil
+            if unique { placementUnsure = false }
             lastDriftFix = now
             medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
             noteHeard(lyricTime: sungAt, at: best.heardAt)
@@ -1825,8 +1850,11 @@ final class LyricsSession {
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
         // taken when the next check puts the song in the same place.
         let impliedNow = sungAt + (now - best.heardAt) * tracker.rate
-        if abs(drift) > 15 {
-            if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at)) - impliedNow) < 3 {
+        // Unless they fit one place only and the place showing is unsure, or a remix has
+        // cut ahead (it never cuts back: back is a chorus matched at an earlier place).
+        let takeAtOnce = unique && (placementUnsure || (remix && drift > 0))
+        if abs(drift) > 15, !takeAtOnce {
+            if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at) * tracker.rate) - impliedNow) < 3 {
                 pendingJump = nil
             } else {
                 pendingJump = (impliedNow, now)
@@ -1836,7 +1864,9 @@ final class LyricsSession {
             }
         }
         lastDriftFix = now
-        print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
+        pendingJump = nil
+        if unique { placementUnsure = false } else if places.count > 1 { placementUnsure = true }
+        print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(takeAtOnce && abs(drift) > 15 ? ", taken at once" : "")): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
         noteHeard(lyricTime: sungAt, at: best.heardAt)
@@ -4612,6 +4642,8 @@ final class LyricsSession {
         position = nil
         steadyShown = nil
         steadyPending = nil
+        placementUnsure = false
+        pendingJump = nil
         listenAligner = nil
         listenMapTitle = nil
         medley = MedleyTracker()

@@ -107,4 +107,32 @@ final class AlignmentTests: XCTestCase {
         XCTAssertEqual(LyricAligner.nearestOccurrence(of: result, in: lyrics, near: 54) ?? 0, 56, accuracy: 0.001)
         XCTAssertEqual(LyricAligner.nearestOccurrence(of: result, in: lyrics, near: 24) ?? 0, 26, accuracy: 0.001)
     }
+
+    func chorusSong() -> Lyrics {
+        let lines = [(10.0, "verse one goes here"), (20.0, "the chorus line"), (25.0, "second chorus line"),
+                     (40.0, "verse two goes here"), (50.0, "the chorus line"), (55.0, "second chorus line")]
+        return Lyrics(lines: lines.enumerated().map { LyricLine(id: $0.offset, start: $0.element.0, text: $0.element.1, source: .community) }, source: .community)
+    }
+
+    func testWordsReachingIntoAVerseFitOnePlace() {
+        let lyrics = chorusSong()
+        let hook = AlignmentResult(lineIndex: 2, wordIndex: 1, confidence: 0.9, lyricTime: 26, heardAt: 100, matchedWords: 6, firstLineIndex: 1)
+        XCTAssertEqual(LyricAligner.occurrences(of: hook, in: lyrics), [26, 56])
+        let fromVerse = AlignmentResult(lineIndex: 2, wordIndex: 1, confidence: 0.9, lyricTime: 26, heardAt: 100, matchedWords: 9, firstLineIndex: 0)
+        XCTAssertEqual(LyricAligner.occurrences(of: fromVerse, in: lyrics), [26])
+        // From the aligner: a verse then the chorus is one place only.
+        let r = LyricAligner(lyrics: lyrics).align(heard("verse two goes here the chorus line", from: 0))
+        XCTAssertEqual(r?.firstLineIndex, 3)
+        XCTAssertEqual(r.map { LyricAligner.occurrences(of: $0, in: lyrics).count }, 1)
+    }
+
+    func testARemixTakesTheChorusAheadOfTheClock() {
+        let lyrics = chorusSong()
+        let hook = AlignmentResult(lineIndex: 2, wordIndex: 1, confidence: 0.9, lyricTime: 26, heardAt: 100, matchedWords: 6, firstLineIndex: 1)
+        // Nearer the clock (40 s) is 26 s, behind it: a remix only cuts ahead.
+        XCTAssertEqual(LyricAligner.nearestOccurrence(of: hook, in: lyrics, near: 40) ?? 0, 26, accuracy: 0.001)
+        XCTAssertEqual(LyricAligner.nearestOccurrence(of: hook, in: lyrics, near: 40, aheadOnly: true) ?? 0, 56, accuracy: 0.001)
+        // Nothing ahead: the nearest.
+        XCTAssertEqual(LyricAligner.nearestOccurrence(of: hook, in: lyrics, near: 70, aheadOnly: true) ?? 0, 56, accuracy: 0.001)
+    }
 }
