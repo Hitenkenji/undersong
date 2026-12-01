@@ -87,11 +87,11 @@ final class LyricsSession {
     /// when they were written down from the singing.
     var lyricsCredit: String? {
         if phase == .transcribing {
-            return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by UnderSong"
+            return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by \(AppBrand.name)"
         }
         guard let lyrics else { return nil }
         switch lyrics.source {
-        case .audio: return "Transcribed by UnderSong"
+        case .audio: return "Transcribed by \(AppBrand.name)"
         case .captions: return "Lyrics from the video's captions"
         case .user: return "Your lyrics"
         case .community:
@@ -715,7 +715,7 @@ final class LyricsSession {
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
         let micAllowed = SimulatedPlay.isOn || embeddedVideo != nil ? true : await AudioListener.requestPermission()
         guard micAllowed else {
-            phase = .failed("UnderSong needs the microphone to hear the music. You can turn it on in Settings › UnderSong.")
+            phase = .failed("\(AppBrand.name) needs the microphone to hear \(isCaptions ? "what's said" : "the music"). You can turn it on in Settings › \(AppBrand.name).")
             return
         }
         // A simulated play on the Mac can't answer iOS's question: hear the words online only.
@@ -724,7 +724,7 @@ final class LyricsSession {
         } else if !(await LiveTranscriber.requestPermission()) {
             // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
             print("[Undersong] speech recognition permission denied")
-            syncNote = "Turn on Speech Recognition for UnderSong in Settings so it can hear the words"
+            syncNote = "Turn on Speech Recognition for \(AppBrand.name) in Settings so it can hear the words"
         }
 
         songLanguage = settings.listeningLanguages.first
@@ -2620,7 +2620,7 @@ final class LyricsSession {
     /// Undersong's own words, which show up when its window is in the screen recording.
     static let ownPhrases = ["Play a song nearby", "Listening…", "Finding the song…", "Checking the song…", "Tap ▶ to listen",
                              "Finding your place in the song…", "Translating what it hears…", "Finding the words…",
-                             "Paused for your call", "Waiting for the microphone…", "UnderSong",
+                             "Paused for your call", "Waiting for the microphone…", AppBrand.name,
                              "Lyrics matched", "Checking…", "Not confirmed", "(music playing)", "Song ended",
                              "Listening with the mic…", "Waiting for the singing…", "Listening for the song…",
                              "This video is playing in picture in picture."]

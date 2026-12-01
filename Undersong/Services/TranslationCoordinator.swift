@@ -199,7 +199,7 @@ struct CloudTranslator {
         case notConfigured, server(Int)
         var errorDescription: String? {
             switch self {
-            case .notConfigured: "Translation for this language needs UnderSong's online service, which isn't set up in this build yet."
+            case .notConfigured: "Translation for this language needs \(AppBrand.name)'s online service, which isn't set up in this build yet."
             case .server(let code): "Translation service error (\(code))."
             }
         }

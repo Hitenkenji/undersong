@@ -2,8 +2,8 @@ import Foundation
 
 /// Small bits of state shared between the app and its extensions through the App Group.
 enum SharedStore {
-    #if HEARWISE
-    static let appGroup = "group.com.hearwise.shared"
+    #if CAPICHE
+    static let appGroup = "group.com.capiche.shared"
     #else
     static let appGroup = "group.com.undersong.shared"
     #endif

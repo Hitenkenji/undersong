@@ -1,9 +1,9 @@
 import SwiftUI
 import UndersongCore
 
-/// Hearwise's one screen: tap to listen, then what's said shows line by line with its
+/// Capiche's one screen: tap to listen, then what's said shows line by line with its
 /// translation, here and in the floating window over any app.
-struct HearwiseHome: View {
+struct CapicheHome: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(LyricsPiPController.self) private var pip
@@ -31,7 +31,7 @@ struct HearwiseHome: View {
                     .padding(20)
                 }
             }
-            .navigationTitle("Hearwise")
+            .navigationTitle("Capiche")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -39,7 +39,7 @@ struct HearwiseHome: View {
                         .accessibilityLabel("Settings")
                 }
             }
-            .sheet(isPresented: $showSettings) { HearwiseSettingsView() }
+            .sheet(isPresented: $showSettings) { CapicheSettingsView() }
             .fullScreenCover(isPresented: $showTranscript) { KaraokeFullView() }
         }
         .onAppear { session.attach(modelContext: modelContext) }
@@ -118,8 +118,8 @@ struct HearwiseHome: View {
     }
 }
 
-/// What Hearwise hears and what it shows.
-struct HearwiseSettingsView: View {
+/// What Capiche hears and what it shows.
+struct CapicheSettingsView: View {
     @Environment(UserSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
@@ -143,7 +143,7 @@ struct HearwiseSettingsView: View {
                 Section {
                     Toggle("Sharper captions", isOn: $settings.recogniseSingingOnline)
                 } footer: {
-                    Text("Sends short audio clips to Hearwise's server to be written out more accurately. Clips are deleted right after.")
+                    Text("Sends short audio clips to Capiche's server to be written out more accurately. Clips are deleted right after.")
                 }
                 Section("Show") {
                     Toggle("Original words", isOn: $settings.showOriginal)

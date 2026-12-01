@@ -2,10 +2,10 @@ import SwiftData
 import SwiftUI
 import UndersongCore
 
-/// Hearwise: live captions and translation for anything that's said, in any app.
+/// Capiche: live captions and translation for anything that's said, in any app.
 /// It shares UnderSong's listening engine, always in captions mode (no songs, no lyrics).
 @main
-struct HearwiseApp: App {
+struct CapicheApp: App {
     @State private var settings = UserSettings()
     @State private var subscriptions = SubscriptionStore()
     @State private var usage = UsageStore()
@@ -23,7 +23,7 @@ struct HearwiseApp: App {
         WindowGroup {
             Group {
                 if let session {
-                    HearwiseHome().environment(session)
+                    CapicheHome().environment(session)
                 } else {
                     GlowBackground()
                 }
@@ -37,7 +37,7 @@ struct HearwiseApp: App {
             .tint(Theme.saffron)
             .background(TranslationHost(coordinator: translator))
             .task {
-                // Hearwise only captions: the floating window's play button starts captions too.
+                // Capiche only captions: the floating window's play button starts captions too.
                 settings.listenMode = .captions
                 settings.hasOnboarded = true
                 // No widget extension here to show a Live Activity.

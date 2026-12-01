@@ -32,7 +32,7 @@ struct LyricsCardView: View {
             }
             if let pause = session.shownPause {
                 Label(pause == .onCall ? "Paused for your call. Listening starts again when it ends, or start screen reading to keep going with your iPhone's sound."
-                                       : "Another app is using the microphone. UnderSong will start listening when it's free.",
+                                       : "Another app is using the microphone. \(AppBrand.name) will start listening when it's free.",
                       systemImage: pause == .onCall ? "phone.fill" : "mic.slash")
                     .font(.caption)
                     .foregroundStyle(Theme.softInk)
