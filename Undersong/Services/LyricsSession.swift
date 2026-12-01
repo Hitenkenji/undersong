@@ -920,6 +920,54 @@ final class LyricsSession {
         return try? JSONDecoder().decode(VideoMap.self, from: data)
     }
 
+    // MARK: A mapped video playing in another app
+
+    /// The video on screen (the YouTube app) has a timing map (made by listeners tapping
+    /// along, see `VideoMap`): where the video is gets found from what's heard (see
+    /// `VideoMapAligner`), then the map places every line, a remix's jumps and beats
+    /// included, the same as in the app's own player.
+    private var listenAligner: VideoMapAligner?
+    /// The screen title the map was looked up for.
+    private var listenMapTitle: String?
+    private var listenMapLookups = Set<String>()
+    private var listenAlignerLocked = false
+
+    /// Looks up the video on screen and its map (once per title).
+    private func lookUpListenMap(_ title: String) {
+        guard embeddedVideo == nil, listenMapLookups.insert(title).inserted else { return }
+        Task { [weak self] in
+            guard let self, let video = await self.lookUpVideo(title), Self.isSameVideo(video.title, shownAs: title),
+                  let map = await self.fetchVideoMap(video.id), self.lastScreenTitle == title, self.embeddedVideo == nil else { return }
+            self.listenAligner = VideoMapAligner(map: map)
+            self.listenMapTitle = title
+            self.listenAlignerLocked = false
+            print("[Undersong] video map for the video on screen (\(video.id)): \(map.cues.count) cues, LRCLIB \(map.recordID); finding where it is from what's heard")
+        }
+    }
+
+    /// The map in use for the video on screen, when it's for the lyrics showing and placed.
+    private var placedListenMap: (aligner: VideoMapAligner, lyrics: Lyrics)? {
+        guard embeddedVideo == nil, let aligner = listenAligner, aligner.offset != nil, listenMapTitle == lastScreenTitle,
+              let shown = lyrics, shown.recordID == aligner.map.recordID else { return nil }
+        return (aligner, shown)
+    }
+
+    /// The song was heard at `lyricTime` (in the lyrics' own time) at `clock`.
+    private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1) {
+        guard listenAligner != nil, listenMapTitle == lastScreenTitle, lyrics?.recordID == listenAligner?.map.recordID else { return }
+        let before = listenAligner?.offset
+        listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: weight)
+        logListenAligner(before: before, at: clock)
+    }
+
+    private func logListenAligner(before: TimeInterval?, at clock: TimeInterval) {
+        guard let after = listenAligner?.offset else { return }
+        if before == nil || abs(after - (before ?? after)) > 1.5 {
+            listenAlignerLocked = true
+            print("[Undersong] video map: the video on screen is at \(String(format: "%.1f", clock + after)) s\(before == nil ? "" : " (moved)")")
+        }
+    }
+
     // MARK: Keeping the shown line steady
 
     /// The line (or break) on the card, and a different one waiting to be shown.
@@ -1480,6 +1528,7 @@ final class LyricsSession {
         // At the moment the words were sung: the clock carries it on at the version's speed
         // (a slowed upload moves less than a second of song per second).
         medley.seed(songKey: song.stableKey, songTime: lyricTime, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
+        noteHeard(lyricTime: lyricTime, at: best.heardAt)
     }
 
     /// Whether recognition's song fits the words being sung clearly better than the song
@@ -1736,6 +1785,7 @@ final class LyricsSession {
             pendingJump = nil
             lastDriftFix = now
             medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
+            noteHeard(lyricTime: sungAt, at: best.heardAt)
             return
         }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
@@ -1747,6 +1797,7 @@ final class LyricsSession {
             } else {
                 pendingJump = (impliedNow, now)
                 print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
+                noteHeard(lyricTime: sungAt, at: best.heardAt)
                 return
             }
         }
@@ -1754,6 +1805,7 @@ final class LyricsSession {
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
+        noteHeard(lyricTime: sungAt, at: best.heardAt)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
@@ -1894,6 +1946,7 @@ final class LyricsSession {
                 }
             }
             let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
+            noteHeard(lyricTime: songTime + medley.versionOffset(songKey: song.stableKey), at: now, weight: 0.8)
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
             // Recognition puts the song far from where the video's clock did: this video's
             // timeline isn't the lyrics' (a remix, a longer intro). Stop following its clock.
@@ -2533,6 +2586,13 @@ final class LyricsSession {
         if Self.looksLikeSongTitle(title), captionedVideo?.title != title, captionChecks.insert(title).inserted {
             checkForCaptions(title)
         }
+        if changed { listenAligner = nil; listenMapTitle = nil }
+        // Maps are made for versions that don't follow the song (remixes, edits, vocals-only):
+        // only those are looked up, to spend no lookups on ordinary uploads.
+        if Self.looksLikeSongTitle(title), MediaTitleParser.versionLabel(title) != nil
+            || title.range(of: #"\b(remix|mix|mashup|vocals?|edit|version|slowed|reverb|sped|lofi|lo-fi)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            lookUpListenMap(title)
+        }
     }
 
     private func readScreen() {
@@ -2621,6 +2681,11 @@ final class LyricsSession {
         if let t = reading.playerTime {
             // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
             if isRecordingTiming { timing.noteVideoClock(t + 0.5, at: clock - 0.15) }
+            if listenAligner != nil, listenMapTitle == lastScreenTitle {
+                let before = listenAligner?.offset
+                listenAligner?.add(videoTime: t + 0.5, atClock: clock - 0.15)
+                logListenAligner(before: before, at: clock)
+            }
             // A displayed "0:42" means the video is between 42.0 and 43.0 s at that frame.
             if followsMashupVideo { followMashupVideo(t...(t + 1), seenAt: clock, exact: true) }
         }
@@ -4332,17 +4397,24 @@ final class LyricsSession {
             // Stopped: hold the line that was showing when it paused; nothing after the end.
             position = playbackStop == .ended ? nil : medley.position(atClock: (heldAt ?? now) + lead + syncNudge - Self.displayDelay)
             // A mapped video in the app's own player: straight from the map, beats included.
+            var mapped = false
             if let map = embeddedMap, let shown = lyrics, shown.recordID == map.recordID, let video = embeddedVideoTime {
                 position = map.position(in: shown, atVideo: video + lead + syncNudge - Self.displayDelay)
+                mapped = true
+            } else if let placed = placedListenMap, let video = placed.aligner.videoTime(atClock: heldAt ?? now) {
+                // The video in the YouTube app, placed by what's heard: its map, beats and jumps included.
+                position = placed.aligner.map.position(in: placed.lyrics, atVideo: video + lead + syncNudge - Self.displayDelay)
+                mapped = true
             }
             // A remix's own beat: "(music playing)" with the line that comes next, not a line nobody sings.
-            if remixVoiceBreakAt != nil, let p = position, !p.isBreak {
+            // A map knows the remix's beats: the guesses below are for unmapped videos.
+            if !mapped, remixVoiceBreakAt != nil, let p = position, !p.isBreak {
                 let next = lyrics.map { p.lineIndex + 1 < $0.lines.count ? p.lineIndex + 1 : p.lineIndex } ?? p.lineIndex
                 position = .init(lineIndex: p.lineIndex, lineProgress: 1, wordIndex: 0, isBreak: true, upcomingLineIndex: next, upcomingIn: nil)
             }
             // "(music playing)" only when nobody is singing: a voice heard means the timing
             // is a little off, so show the line coming up (or keep the last one) instead.
-            if let p = position, p.isBreak, playbackStop == nil, let shown = lyrics, voiceHeardRecently(at: now) {
+            if !mapped, let p = position, p.isBreak, playbackStop == nil, let shown = lyrics, voiceHeardRecently(at: now) {
                 let lines = shown.lines
                 let hasWords: (Int) -> Bool = { lines.indices.contains($0) && !lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty }
                 let intro = (lines.first?.start ?? 0) > (medley.activeTracker?.lyricTime(atClock: now) ?? 0)
@@ -4358,7 +4430,7 @@ final class LyricsSession {
             }
             // Exact map in the app's own player: shown as it is. Otherwise held steady, so a
             // beat can't flip the card between lines (or a line and a break) many times a second.
-            if embeddedMap == nil || embeddedVideo == nil { position = steady(position, at: now) } else { steadyShown = position; steadyPending = nil }
+            if (embeddedMap == nil || embeddedVideo == nil) && placedListenMap == nil { position = steady(position, at: now) } else { steadyShown = position; steadyPending = nil }
             if let p = position, p.isBreak {
                 if currentBreak == nil || currentBreak?.next != p.upcomingLineIndex {
                     currentBreak = (p.upcomingLineIndex, max(1, p.upcomingIn ?? 6))
@@ -4506,6 +4578,8 @@ final class LyricsSession {
         position = nil
         steadyShown = nil
         steadyPending = nil
+        listenAligner = nil
+        listenMapTitle = nil
         medley = MedleyTracker()
         songLyrics = [:]
         songIdentities = [:]

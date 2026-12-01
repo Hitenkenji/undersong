@@ -1,0 +1,94 @@
+import Foundation
+
+/// Finds where a mapped video is when the app can't see its player: listening to the
+/// YouTube app (full screen or in its picture in picture), only song recognition and the
+/// sung words say where the song is. A remix sings the song in its own order, so "the
+/// song is at 1:05" alone fits several moments of the video (every time the hook comes
+/// back). Each reading votes for all of them; the video's moment that keeps getting
+/// votes as it plays on is where the video is. From then on the video's map (see
+/// `VideoMap`) places every line, beats and jumps included, the same as in the app's
+/// own player.
+///
+/// The video's time is kept as `clock + offset` (it plays at normal speed); a reading of
+/// the player's own time, when the screen shows it, is exact and settles it at once.
+public struct VideoMapAligner: Sendable {
+    public let map: VideoMap
+    /// Video time = clock + offset, once two readings agree.
+    public private(set) var offset: TimeInterval?
+
+    private struct Vote { var offset: TimeInterval; var weight: Double; var reading: Int; var at: TimeInterval }
+    private var votes: [Vote] = []
+    private var readings = 0
+
+    /// Readings older than this no longer vote (the video may have been moved since).
+    public var memory: TimeInterval = 90
+    /// Votes this close together are for the same moment.
+    public var tolerance: TimeInterval = 1.5
+
+    public init(map: VideoMap) { self.map = map }
+
+    /// Where the video is at `clock`, once found.
+    public func videoTime(atClock clock: TimeInterval) -> TimeInterval? { offset.map { clock + $0 } }
+
+    /// Every moment of the video where the song is at `lyricTime`.
+    public func videoTimes(forLyric lyricTime: TimeInterval) -> [TimeInterval] {
+        var out: [TimeInterval] = []
+        for (i, cue) in map.cues.enumerated() where !cue.isBeat {
+            let end = i + 1 < map.cues.count ? map.cues[i + 1].video : cue.video + 600
+            let v = cue.video + (lyricTime - cue.lyricTime) / map.rate
+            // A little before the cue counts too: a line heard a moment early.
+            if v >= cue.video - 0.75, v < end + 0.25 { out.append(max(cue.video, v)) }
+        }
+        return out
+    }
+
+    /// Song recognition or the words heard the song at `lyricTime` at `clock`.
+    public mutating func add(lyricTime: TimeInterval, atClock clock: TimeInterval, weight: Double = 1) {
+        let moments = videoTimes(forLyric: lyricTime)
+        guard !moments.isEmpty else { return }
+        readings += 1
+        // A reading that fits several moments votes for each, more weakly.
+        let share = weight / Double(moments.count)
+        votes += moments.map { Vote(offset: $0 - clock, weight: share, reading: readings, at: clock) }
+        settle(at: clock)
+    }
+
+    /// The player's own time was read off the screen: exact.
+    public mutating func add(videoTime: TimeInterval, atClock clock: TimeInterval) {
+        readings += 1
+        votes.append(Vote(offset: videoTime - clock, weight: 3, reading: readings, at: clock))
+        offset = videoTime - clock
+        settle(at: clock)
+    }
+
+    private mutating func settle(at clock: TimeInterval) {
+        votes.removeAll { clock - $0.at > memory }
+        // Each candidate moment's support: the weight of the votes near it, one per reading.
+        func support(_ o: TimeInterval) -> (weight: Double, readings: Int, mean: TimeInterval) {
+            var best: [Int: Vote] = [:]
+            for v in votes where abs(v.offset - o) <= tolerance {
+                if let b = best[v.reading], b.weight >= v.weight { continue }
+                best[v.reading] = v
+            }
+            let total = best.values.reduce(0) { $0 + $1.weight }
+            let mean = total > 0 ? best.values.reduce(0) { $0 + $1.offset * $1.weight } / total : o
+            return (total, best.count, mean)
+        }
+        let ranked = votes.map { ($0.offset, support($0.offset)) }.sorted { $0.1.weight > $1.1.weight }
+        guard let top = ranked.first else { return }
+        // The current place stays while recent readings still back it; a new one takes
+        // over when it has more readings behind it than the current one (the video moved).
+        if let current = offset {
+            let held = support(current)
+            if held.readings >= 1, !(top.1.readings >= held.readings + 2 && abs(top.1.mean - current) > tolerance) {
+                offset = held.mean
+                return
+            }
+        }
+        // A new place needs two readings, and clearly more than any other place.
+        guard top.1.readings >= 2 else { return }
+        let rival = ranked.first { abs($0.0 - top.0) > tolerance }?.1.weight ?? 0
+        guard top.1.weight >= rival * 1.5 else { return }
+        offset = top.1.mean
+    }
+}

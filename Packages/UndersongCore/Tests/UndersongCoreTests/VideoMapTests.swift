@@ -95,3 +95,64 @@ final class TimingQualityTests: XCTestCase {
         XCTAssertTrue(TimingQuality.isPlausible(cues, rate: 1))
     }
 }
+
+final class VideoMapAlignerTests: XCTestCase {
+    /// A remix: verse (song 10–30 s) at video 5–25, its own beat, the hook (song 60–70 s)
+    /// at video 30–40, the verse's second half (song 20–30) at 40–50, the hook again at 55–65.
+    let map = VideoMap(recordID: 1, title: "t", artist: "a", rate: 1, cues: [
+        .init(video: 5, lyricTime: 10), .init(video: 25, lyricTime: -1), .init(video: 30, lyricTime: 60),
+        .init(video: 40, lyricTime: 20), .init(video: 50, lyricTime: -1), .init(video: 55, lyricTime: 60), .init(video: 65, lyricTime: -1),
+    ])
+    /// The video started playing at clock 100.
+    let start: TimeInterval = 100
+
+    func testTheHookFitsTwoMomentsAndTheVerseOne() {
+        let aligner = VideoMapAligner(map: map)
+        XCTAssertEqual(aligner.videoTimes(forLyric: 65), [35, 60])
+        XCTAssertEqual(aligner.videoTimes(forLyric: 22).count, 2, "the verse's second half is sung twice")
+        XCTAssertEqual(aligner.videoTimes(forLyric: 12), [7])
+    }
+
+    func testTwoReadingsFindTheVideoAndAHookIsPlacedRight() {
+        var aligner = VideoMapAligner(map: map)
+        // Heard the hook at video 33 (song 63): fits 33 and 58.
+        aligner.add(lyricTime: 63, atClock: start + 33)
+        XCTAssertNil(aligner.offset, "one reading of a repeated hook isn't enough")
+        // Again 4 s later (video 37, song 67): both hooks still fit.
+        aligner.add(lyricTime: 67, atClock: start + 37)
+        XCTAssertNil(aligner.offset, "the hook is the same both times")
+        // Then the verse's second half (video 43, song 23): only the first hook leads there.
+        aligner.add(lyricTime: 23, atClock: start + 43)
+        XCTAssertEqual(aligner.videoTime(atClock: start + 45) ?? 0, 45, accuracy: 0.01)
+        // The map then puts video 45 in the verse's second half (song 25), not the hook.
+        XCTAssertEqual(map.lyricTime(atVideo: 45) ?? 0, 25, accuracy: 0.01)
+    }
+
+    func testANoisyReadingDoesntMoveIt() {
+        var aligner = VideoMapAligner(map: map)
+        aligner.add(lyricTime: 12, atClock: start + 7)
+        aligner.add(lyricTime: 16, atClock: start + 11)
+        XCTAssertEqual(aligner.offset ?? 0, -start, accuracy: 0.01)
+        // A wrong match (song 27 at video 13): one reading, the place stays.
+        aligner.add(lyricTime: 27, atClock: start + 13)
+        XCTAssertEqual(aligner.offset ?? 0, -start, accuracy: 0.01)
+    }
+
+    func testMovingTheVideoIsFollowed() {
+        var aligner = VideoMapAligner(map: map)
+        aligner.add(lyricTime: 12, atClock: start + 7)
+        aligner.add(lyricTime: 16, atClock: start + 11)
+        // The listener skipped back 20 s at clock 120: the video is at 0 + ... the verse again.
+        let skipped = start + 20 // video now = clock - skipped + 5
+        for t in stride(from: 2.0, through: 14, by: 4) {
+            aligner.add(lyricTime: 10 + t, atClock: skipped + t)
+        }
+        XCTAssertEqual(aligner.videoTime(atClock: skipped + 14) ?? 0, 19, accuracy: 0.6)
+    }
+
+    func testThePlayersOwnTimeSettlesItAtOnce() {
+        var aligner = VideoMapAligner(map: map)
+        aligner.add(videoTime: 42, atClock: start + 42)
+        XCTAssertEqual(aligner.videoTime(atClock: start + 50) ?? 0, 50, accuracy: 0.01)
+    }
+}
