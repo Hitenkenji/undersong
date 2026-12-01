@@ -1025,11 +1025,53 @@ final class LyricsSession {
     /// the next line is the first one they had marked.
     func rewindTiming(to time: TimeInterval) {
         guard let taps = timingTaps, let lyrics else { return }
-        let dropped = taps.filter { $0.video >= time - Self.tapReaction }
-        timingTaps = taps.filter { $0.video < time - Self.tapReaction }
+        let reaction = Self.tapReaction * embeddedPlaybackRate
+        let dropped = taps.filter { $0.video >= time - reaction }
+        timingTaps = taps.filter { $0.video < time - reaction }
         if let first = dropped.first(where: { !$0.isBeat }), let index = lyrics.lines.firstIndex(where: { $0.start == first.lyricTime }) {
             timingNextLine = index
         }
+    }
+
+    /// This video timed on this phone before, part way or fully: it can be picked up again.
+    private var savedTiming: VideoMap? {
+        guard let video = embeddedVideo, let lyrics, let data = SharedStore.defaults.data(forKey: Self.localMapKey(video.id)),
+              let map = try? JSONDecoder().decode(VideoMap.self, from: data), map.recordID == lyrics.recordID,
+              map.cues.filter({ !$0.isBeat }).count >= 3 else { return nil }
+        return map
+    }
+
+    /// Where a saved timing of this video ends, to offer "continue from here".
+    var timingResumeAt: TimeInterval? { savedTiming?.cues.last?.video }
+
+    /// Picks up the saved timing: its taps come back and the next line is the one after its last.
+    func resumeTiming() {
+        guard timingTaps != nil, let saved = savedTiming, let lyrics else { return }
+        timingTaps = saved.cues
+        if let last = saved.cues.last(where: { !$0.isBeat }), let index = lyrics.lines.firstIndex(where: { $0.start == last.lyricTime }) {
+            timingNextLine = lyrics.lines.indices.dropFirst(index + 1).first { !lyrics.lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty } ?? index
+        }
+        print("[Undersong] timing by hand: picked up \(saved.cues.count) saved taps")
+    }
+
+    /// About when the singing starts in the video (from its map, else the lyrics' first
+    /// line), to offer skipping a long intro. Nil when it starts within 8 s.
+    var timingIntroEnd: TimeInterval? {
+        let first = embeddedMap?.cues.first(where: { !$0.isBeat })?.video
+            ?? lyrics?.lines.first(where: { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty })?.start.map { $0 / max(0.5, timingRate) }
+        guard let first, first > 8 else { return nil }
+        return first
+    }
+
+    /// The line the video's map expects next after `time`, when the map agrees with the
+    /// line just tapped (so it's right here): a remix's jump is then suggested by itself.
+    private func mapSuggestion(after tapped: Int, at time: TimeInterval, in lyrics: Lyrics) -> Int? {
+        guard let map = embeddedMap, map.recordID == lyrics.recordID, let tappedStart = lyrics.lines[tapped].start,
+              let here = map.lyricTime(atVideo: time + 0.3) else { return nil }
+        let tappedEnd = lyrics.lines.dropFirst(tapped + 1).first { $0.start != nil }?.start ?? tappedStart + 8
+        guard here >= tappedStart - 0.5, here < tappedEnd + 0.5 else { return nil }
+        guard let cue = map.cues.first(where: { $0.video > time + 0.5 }), cue.video < time + 12, !cue.isBeat else { return nil }
+        return lyrics.lines.lastIndex { ($0.start ?? .infinity) <= cue.lyricTime + 0.05 && !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     /// The next tap marks this line instead (a remix jumping back to the chorus).
@@ -1042,7 +1084,8 @@ final class LyricsSession {
         guard timingTaps != nil, let lyrics, let next = timingNextLine, lyrics.lines.indices.contains(next),
               let start = lyrics.lines[next].start, let t = embeddedVideoTime else { return }
         timingTaps?.append(.init(video: max(0, t - Self.tapReaction * embeddedPlaybackRate), lyricTime: start))
-        timingNextLine = lyrics.lines.indices.dropFirst(next + 1).first { !lyrics.lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty } ?? next
+        let following = lyrics.lines.indices.dropFirst(next + 1).first { !lyrics.lines[$0].text.trimmingCharacters(in: .whitespaces).isEmpty } ?? next
+        timingNextLine = mapSuggestion(after: next, at: t, in: lyrics) ?? following
     }
 
     /// No singing from here (the remix's own beat).

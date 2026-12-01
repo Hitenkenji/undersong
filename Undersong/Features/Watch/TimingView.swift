@@ -23,6 +23,7 @@ struct TimingView: View {
     @State private var pressed = false
     @State private var pickingLine = false
     @State private var showingGuide = false
+    @State private var askingResume = false
     /// The guide opens by itself the first time; the "?" button opens it again.
     @AppStorage("timingGuideSeen") private var guideSeen = false
 
@@ -45,11 +46,20 @@ struct TimingView: View {
         .sheet(isPresented: $pickingLine) { linePicker }
         .sheet(isPresented: $showingGuide, onDismiss: {
             // First time: the video starts once the guide is closed.
-            if !guideSeen { guideSeen = true; Task { await startFromTheTop() } }
+            if !guideSeen { guideSeen = true; Task { await begin() } }
         }) { TimingGuide { showingGuide = false } }
         .sensoryFeedback(trigger: taps) { _, _ in bigTap ? .success : .impact(weight: .heavy, intensity: 0.85) }
         .task {
-            if guideSeen { await startFromTheTop() } else { player.pause(); showingGuide = true }
+            if guideSeen { await begin() } else { player.pause(); showingGuide = true }
+        }
+        .confirmationDialog("You timed part of this video before", isPresented: $askingResume, titleVisibility: .visible) {
+            if let at = session.timingResumeAt {
+                Button("Continue from \(Self.clock(at))") {
+                    session.resumeTiming()
+                    Task { await startAfterCountIn(from: max(0, at - 4)) }
+                }
+            }
+            Button("Start over") { Task { await startAfterCountIn(from: 0) } }
         }
     }
 
@@ -142,6 +152,12 @@ struct TimingView: View {
                     .tracking(1.2)
                     .foregroundStyle(label.hot ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.softInk))
                 Spacer()
+                // A long intro: jump to just before the singing.
+                if session.timingTaps?.isEmpty ?? true, let intro = session.timingIntroEnd, player.time < intro - 5 {
+                    Button("Skip intro") { player.seek(to: intro - 3) }
+                        .font(.caption.weight(.semibold))
+                        .tint(Theme.saffron)
+                }
                 Button("Different line") { pickingLine = true }
                     .font(.caption)
                     .tint(Theme.saffron)
@@ -163,6 +179,9 @@ struct TimingView: View {
             }
         }
         .padding(18)
+        // The whole card is a NOW button too: a bigger target, right where the eyes are.
+        .contentShape(RoundedRectangle(cornerRadius: Theme.cardCorner))
+        .onTapGesture { if countIn == nil { pressed = true; tap(); Task { try? await Task.sleep(for: .milliseconds(120)); pressed = false } } }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.cardCorner)
@@ -284,10 +303,17 @@ struct TimingView: View {
 
     // MARK: Actions
 
-    /// From the top, after a 3-2-1, so the first line is never missed.
-    private func startFromTheTop() async {
+    /// A saved timing of this video: ask whether to pick it up. Otherwise from the top.
+    private func begin() async {
+        if session.timingResumeAt != nil { player.pause(); askingResume = true } else { await startAfterCountIn(from: 0) }
+    }
+
+    static func clock(_ t: TimeInterval) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
+
+    /// From `start`, after a 3-2-1, so the first line is never missed.
+    private func startAfterCountIn(from start: TimeInterval) async {
         player.pause()
-        player.seek(to: 0)
+        player.seek(to: start)
         for n in [3, 2, 1] {
             withAnimation(.spring(duration: 0.3)) { countIn = n }
             try? await Task.sleep(for: .milliseconds(700))
@@ -538,7 +564,7 @@ struct TimingGuide: View {
         Page(symbol: "music.note.list", title: "Fix the lyrics for this video",
              text: "Remixes and edited uploads move the words around. Tap along once and the lyrics play in time here, and for everyone after you."),
         Page(symbol: "hand.tap.fill", title: "Tap NOW as each line starts",
-             text: "The next line is in the big card. The moment the singer starts it, tap NOW. A ring closes on the button when the line is about due."),
+             text: "The next line is in the big card. The moment the singer starts it, tap NOW, or the card itself. A ring closes on the button when the line is about due."),
         Page(symbol: "arrow.uturn.backward", title: "Slipped? No problem",
              text: "Missed a line? Back 5 s rewinds the video and takes back the taps since then. Undo takes back just the last tap. The tortoise slows the song to 0.75× or 0.5× so it's easier to catch."),
         Page(symbol: "shuffle", title: "When the remix jumps",
