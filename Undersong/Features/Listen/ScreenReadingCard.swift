@@ -16,16 +16,8 @@ struct ScreenReadingCard: View {
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.isScreenReading ? "Reading the screen"
-                     : session.screenReadingStopped ? "Screen reading stopped"
-                     : prompt ? "Can't tell which song?" : "Using the YouTube app?")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                Text(session.isScreenReading
-                     ? "UnderSong hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
-                     : session.screenReadingStopped
-                     ? "iOS ended it (it does when UnderSong updates), so the video's title can't be read. Tap here, then Start Broadcast."
-                     : "Tap here, then Start Broadcast. UnderSong hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen.")
-                    .font(.caption).foregroundStyle(Theme.softInk)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                Text(detail).font(.caption).foregroundStyle(Theme.softInk)
             }
             Spacer(minLength: 0)
         }
@@ -34,6 +26,35 @@ struct ScreenReadingCard: View {
         // The system picker is the only way to start a broadcast: it covers the whole
         // card, invisible, so a tap anywhere opens it.
         .overlay { BroadcastPicker().opacity(0.02) }
+    }
+
+    private var title: String {
+        if session.isScreenReading { return "Reading the screen" }
+        if session.screenReadingStopped { return "Screen reading stopped" }
+        #if CAPICHE
+        return "Watching on this iPhone?"
+        #else
+        return prompt ? "Can't tell which song?" : "Using the YouTube app?"
+        #endif
+    }
+
+    private var detail: String {
+        let app = AppBrand.name
+        if session.isScreenReading {
+            #if CAPICHE
+            return "\(app) hears your iPhone's own sound and reads the video's captions. Stop it from the red indicator."
+            #else
+            return "\(app) hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
+            #endif
+        }
+        if session.screenReadingStopped {
+            return "iOS ended it (it does when \(app) updates). Tap here, then Start Broadcast."
+        }
+        #if CAPICHE
+        return "Tap here, then Start Broadcast. \(app) hears the video's own sound, even with headphones in, and reads its captions when they're on."
+        #else
+        return "Tap here, then Start Broadcast. \(app) hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen."
+        #endif
     }
 }
 
@@ -47,7 +68,7 @@ enum BroadcastLauncher {
 
     static func open() {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
-        picker.preferredExtension = "com.undersong.app.broadcast"
+        picker.preferredExtension = AppBrand.broadcastExtension
         picker.showsMicrophoneButton = false
         picker.alpha = 0.01
         // The picker's button only presents its sheet from a view that's on screen.
@@ -66,7 +87,7 @@ enum BroadcastLauncher {
 private struct BroadcastPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
-        picker.preferredExtension = "com.undersong.app.broadcast"
+        picker.preferredExtension = AppBrand.broadcastExtension
         picker.showsMicrophoneButton = false
         return picker
     }

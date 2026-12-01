@@ -5,7 +5,10 @@ import Foundation
 enum AppBrand {
     #if CAPICHE
     static let name = "Capiche"
+    /// Its screen broadcast extension, for the system's Screen Broadcast sheet.
+    static let broadcastExtension = "com.capiche.app.broadcast"
     #else
     static let name = "UnderSong"
+    static let broadcastExtension = "com.undersong.app.broadcast"
     #endif
 }

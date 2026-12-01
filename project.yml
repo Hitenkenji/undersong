@@ -80,6 +80,7 @@ targets:
     dependencies:
       - package: UndersongCore
       - sdk: ShazamKit.framework
+      - target: CapicheBroadcast
     entitlements:
       path: Capiche/Resources/Capiche.entitlements
       properties:
@@ -236,3 +237,34 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.broadcast
+
+  # Capiche's screen broadcast: the same extension as UnderSong's (the phone's own sound,
+  # and the captions and title read off the screen), in Capiche's App Group, so a video on
+  # this iPhone is captioned even with headphones in.
+  CapicheBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UndersongBroadcast/SampleHandler.swift
+      - path: Shared/SharedStore.swift
+      - path: Shared/AppAudioPipe.swift
+    dependencies:
+      - sdk: ReplayKit.framework
+      - sdk: Vision.framework
+      - sdk: AudioToolbox.framework
+    entitlements:
+      path: CapicheBroadcast/CapicheBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.capiche.shared]
+    info:
+      path: CapicheBroadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Capiche
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.capiche.app.broadcast
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CAPICHE"

@@ -20,6 +20,8 @@ struct CapicheHome: View {
                         if session.isActive || session.lyrics != nil {
                             LyricsCardView()
                             controls
+                            // A video on this iPhone: its own sound, even with headphones in.
+                            ScreenReadingCard()
                             floatingPreview
                         } else {
                             idle
@@ -78,6 +80,7 @@ struct CapicheHome: View {
             }
             .padding(14)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            ScreenReadingCard()
         }
     }
 
