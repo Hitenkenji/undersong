@@ -18,6 +18,8 @@ import UndersongCore
 final class LyricsPiPController: NSObject {
     private(set) var isActive = false
     private(set) var isPossible = false
+    /// Why the window didn't open the last time Float was tapped, to show under the button.
+    private(set) var problem: String?
 
     let displayLayer = AVSampleBufferDisplayLayer()
     private var controller: AVPictureInPictureController?
@@ -60,8 +62,28 @@ final class LyricsPiPController: NSObject {
 
     /// Must be called from a user tap while the app is in the foreground.
     func start() {
-        guard let controller else { return }
-        if controller.isPictureInPictureActive { controller.stopPictureInPicture() } else { controller.startPictureInPicture() }
+        problem = nil
+        guard let controller else {
+            problem = "This iPhone doesn't support Picture in Picture."
+            print("[Undersong] float: Picture in Picture not supported here")
+            return
+        }
+        if controller.isPictureInPictureActive { controller.stopPictureInPicture(); return }
+        let audio = AVAudioSession.sharedInstance()
+        print("[Undersong] float: tapped (possible \(controller.isPictureInPicturePossible), layer \(displayLayer.sampleBufferRenderer.status.rawValue), in window \(displayLayer.superlayer != nil), audio \(audio.category.rawValue) options \(audio.categoryOptions.rawValue), other audio \(audio.isOtherAudioPlaying))")
+        guard controller.isPictureInPicturePossible else {
+            problem = "The floating window isn't ready yet. Scroll down so the preview is on screen, then tap Float again."
+            return
+        }
+        controller.startPictureInPicture()
+        // No word back from iOS within 2 s: say so instead of doing nothing.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if !self.isActive, self.problem == nil, !controller.isPictureInPictureActive {
+                print("[Undersong] float: didn't start within 2 s")
+                self.problem = "iOS didn't open the floating window. Check Settings › General › Picture in Picture is on, then try again."
+            }
+        }
     }
 
     func stop() {
@@ -172,11 +194,18 @@ final class LyricsPiPController: NSObject {
 
 extension LyricsPiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        Task { @MainActor in self.isActive = true }
+        print("[Undersong] float: started")
+        Task { @MainActor in self.isActive = true; self.problem = nil }
     }
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         Task { @MainActor in self.isActive = false }
+    }
+
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        let e = error as NSError
+        print("[Undersong] float: failed to start: \(e.domain) \(e.code) \(e.localizedDescription)")
+        Task { @MainActor in self.problem = "iOS couldn't open the floating window (\(e.code)). Try again in a moment." }
     }
 }
 

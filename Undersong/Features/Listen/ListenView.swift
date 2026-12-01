@@ -126,6 +126,9 @@ struct ListenView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08)))
             Text("Tap Float, then switch to Safari, Instagram or YouTube. Drag the window anywhere, pinch to resize, or swipe it to the edge to hide it.")
                 .font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8))
+            if let problem = pip.problem {
+                Text(problem).font(.caption).foregroundStyle(Theme.saffron)
+            }
         }
     }
 }
