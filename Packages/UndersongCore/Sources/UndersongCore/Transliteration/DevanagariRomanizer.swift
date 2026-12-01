@@ -88,6 +88,9 @@ enum DevanagariRomanizer {
                 units.append(.nasal(casual: "n", scholarly: s == anusvara ? "ṃ" : "̃"))
             } else if s == visarga {
                 units.append(.other(style == .casual ? "h" : "ḥ"))
+            } else if s == "\u{0964}" || s == "\u{0965}" {
+                // । and ॥ end a sentence: a full stop in Latin letters.
+                units.append(.other("."))
             } else if s == "\u{093C}" {
                 // stray nukta
             } else {

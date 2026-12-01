@@ -4487,9 +4487,11 @@ final class LyricsSession {
         return copies.filter { $0.source != .audio }
     }
 
-    private func appendHeardLine(_ text: String) {
+    private func appendHeardLine(_ heard: String) {
         guard var lyrics else { return }
         let language = songLanguage ?? .english
+        // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
+        let text = isCaptions ? CaptionPunctuation.native(heard, language: language) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
@@ -4612,6 +4614,15 @@ final class LyricsSession {
         if heard == .hindi, listens.contains(.urdu), !listens.contains(.hindi) { heard = .urdu }
         if heard == .urdu, listens.contains(.hindi), !listens.contains(.urdu) { heard = .hindi }
         if let probability, probability < 0.5 { return }
+        // A recitation, whatever one clip sounded like: Whisper sometimes calls a recited
+        // clip English. What's been heard of it is words of the Quran.
+        if !heard.script.isRightToLeft, let index = quranIndex {
+            let lately = cloudWords.filter { $0.time >= SessionClock.now - 15 }
+            if Self.distinctWords(lately) >= 4, index.quranicShare(lately) >= 0.6 {
+                print("[Undersong] captions: the clip sounded like \(heard.rawValue), but the words are the Quran's")
+                return
+            }
+        }
         heardLanguages = Array((heardLanguages + [heard]).suffix(2))
         let current = spokenLanguage ?? listens.first
         guard heard != current else { return }

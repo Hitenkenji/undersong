@@ -221,7 +221,7 @@ enum ArabicScriptRomanizer {
         let trail = String(rest.reversed().prefix(while: isPunct).reversed())
         let core = String(rest.dropLast(trail.count))
         let mapped = trail.map { c -> Character in
-            switch c { case "،": ","; case "؟": "?"; case "؛": ";"; default: c }
+            switch c { case "،": ","; case "؟": "?"; case "؛": ";"; case "۔": "."; default: c }
         }
         return (lead, core, String(mapped))
     }
