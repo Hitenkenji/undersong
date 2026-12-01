@@ -44,7 +44,15 @@ public struct VideoMapAligner: Sendable {
 
     /// Song recognition or the words heard the song at `lyricTime` at `clock`.
     public mutating func add(lyricTime: TimeInterval, atClock clock: TimeInterval, weight: Double = 1) {
-        let moments = videoTimes(forLyric: lyricTime)
+        add(lyricTimes: [lyricTime], atClock: clock, weight: weight)
+    }
+
+    /// Words heard that fit several places in the lyrics (a hook the song sings three
+    /// times): one reading, voting for every moment of the video at any of them. The
+    /// video's own order picks the right one as readings add up.
+    public mutating func add(lyricTimes: [TimeInterval], atClock clock: TimeInterval, weight: Double = 1) {
+        var moments: [TimeInterval] = []
+        for m in lyricTimes.flatMap(videoTimes(forLyric:)).sorted() where moments.last.map({ m - $0 > 0.5 }) ?? true { moments.append(m) }
         guard !moments.isEmpty else { return }
         readings += 1
         // A reading that fits several moments votes for each, more weakly.

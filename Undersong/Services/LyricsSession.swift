@@ -989,12 +989,13 @@ final class LyricsSession {
     }
 
     /// The song was heard at `lyricTime` (in the lyrics' own time) at `clock`.
-    private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1) {
+    /// `places`: every place in the lyrics the words fit (a repeated hook), when more than one.
+    private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1, places: [TimeInterval] = []) {
         guard listenAligner != nil, listenMapTitle == lastScreenTitle else { return }
         // Another copy showing (the song was found after the map): switch, then listen on.
         guard lyrics?.recordID == listenAligner?.map.recordID else { Task { await useListenMapCopy() }; return }
         let before = listenAligner?.offset
-        listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: weight)
+        listenAligner?.add(lyricTimes: places.count > 1 ? places : [lyricTime], atClock: clock, weight: weight)
         logListenAligner(before: before, at: clock)
     }
 
@@ -1408,7 +1409,10 @@ final class LyricsSession {
         let unplaced = phase == .following && songUnplaced
         // Recognition finding nothing while the phone's sound gives words isn't a sound
         // problem (a remix Shazam doesn't know): the mic would only lose those words.
-        let unconfirmed = phase == .following && now - lastMatchAt > 30 && now - lastVoiceWordAt > 20 && !singingMatchesCurrentSong()
+        // A remix the title named and the words placed is followed by its words: the mic
+        // can only take them away.
+        let remixFollowed = isRemixVideo && isTitleSongShown && !songUnplaced
+        let unconfirmed = phase == .following && !remixFollowed && now - lastMatchAt > 30 && now - lastVoiceWordAt > 45 && !singingMatchesCurrentSong()
         let stuck = phase == .listening || phase == .transcribing || unplaced || unconfirmed
         var yield = micUsable && phoneSound && micPreferred
         if now >= micTrialUntil, !micTrialReported {
@@ -1570,13 +1574,14 @@ final class LyricsSession {
             }
             return
         }
-        let places = LyricAligner.occurrences(of: best, in: tracker.lyrics).count
+        let fits = LyricAligner.occurrences(of: best, in: tracker.lyrics)
+        let places = fits.count
         placementUnsure = places > 1
         print("[Undersong] placed \(song.title) by its words at \(String(format: "%.1f", lyricTime)) s, \(String(format: "%.1f", now - best.heardAt)) s ago (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places > 1 ? ", fits \(places) places: unsure" : ""))")
         // At the moment the words were sung: the clock carries it on at the version's speed
         // (a slowed upload moves less than a second of song per second).
         medley.seed(songKey: song.stableKey, songTime: lyricTime, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-        noteHeard(lyricTime: lyricTime, at: best.heardAt)
+        noteHeard(lyricTime: lyricTime, at: best.heardAt, places: fits)
     }
 
     /// Whether recognition's song fits the words being sung clearly better than the song
@@ -1844,7 +1849,7 @@ final class LyricsSession {
             if unique { placementUnsure = false }
             lastDriftFix = now
             medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-            noteHeard(lyricTime: sungAt, at: best.heardAt)
+            noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
             return
         }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
@@ -1859,7 +1864,7 @@ final class LyricsSession {
             } else {
                 pendingJump = (impliedNow, now)
                 print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
-                noteHeard(lyricTime: sungAt, at: best.heardAt)
+                noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
                 return
             }
         }
@@ -1869,7 +1874,7 @@ final class LyricsSession {
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(takeAtOnce && abs(drift) > 15 ? ", taken at once" : "")): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-        noteHeard(lyricTime: sungAt, at: best.heardAt)
+        noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
