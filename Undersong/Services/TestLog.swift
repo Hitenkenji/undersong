@@ -73,6 +73,9 @@ final class TestLog: @unchecked Sendable {
             // A simulated or scripted Watch play on the Mac also keeps the whole line in a file there, for its
             // harness to read (it stays on the Mac).
             if SimulatedPlay.isOn || SimulatedPlay.watchID != nil { Self.keepLocally(line) }
+            // Every test build also keeps its own redacted log on the phone, for the Mac to
+            // copy off when the upload or the device console misses a run.
+            Self.keepOnPhone(Self.redact(line))
         }
         if pending.count > 5000 { pending.removeFirst(pending.count - 5000) }
     }
@@ -84,6 +87,33 @@ final class TestLog: @unchecked Sendable {
         FileManager.default.createFile(atPath: url.path, contents: nil)
         return try? FileHandle(forWritingTo: url)
     }()
+
+    private static let phoneFile: FileHandle? = {
+        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedStore.appGroup)?
+            .appendingPathComponent("Library/device-play.log") else { return nil }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Started afresh past 8 MB, the last one kept as device-play.old.log.
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 8_000_000 {
+            let old = url.deletingLastPathComponent().appendingPathComponent("device-play.old.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: url, to: old)
+        }
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return nil }
+        _ = try? handle.seekToEnd()
+        return handle
+    }()
+
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f
+    }()
+
+    private static func keepOnPhone(_ line: String) {
+        try? phoneFile?.write(contentsOf: Data((stamp.string(from: .now) + "Z " + line + "\n").utf8))
+    }
 
     private static func keepLocally(_ line: String) {
         try? localFile?.write(contentsOf: Data((line + "\n").utf8))
