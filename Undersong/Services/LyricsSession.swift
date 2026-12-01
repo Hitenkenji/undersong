@@ -362,8 +362,9 @@ final class LyricsSession {
     /// singing: hold the lyrics where the voice stopped, and carry on from there when the
     /// singing comes back, instead of running ahead on the original's clock.
     private func updateRemixVoiceBreak(at now: TimeInterval) {
+        // A mapped video knows its own beats (see `VideoMap`): no guessing from silence.
         guard phase == .following, isRemixVideo, !mashupMode, playbackStop == nil, singing.isWanted,
-              let song, medley.activeKey == song.stableKey, !songUnplaced else {
+              let song, medley.activeKey == song.stableKey, !songUnplaced, placedListenMap == nil, embeddedMap == nil else {
             if remixVoiceBreakAt != nil {
                 remixVoiceBreakAt = nil
                 if playbackStop == nil { heldAt = nil }
@@ -1406,7 +1407,7 @@ final class LyricsSession {
         if micUsable, phoneSound, !micPreferred {
             if now < micTrialUntil {
                 yield = true
-            } else if stuck, let since = phoneSoundSince, now - max(since, lastMatchAt, micTrialUntil) > 30 {
+            } else if stuck, placedListenMap == nil, let since = phoneSoundSince, now - max(since, lastMatchAt, micTrialUntil) > 30 {
                 micTrialUntil = now + 20
                 micTrialPeak = 0
                 micTrialReported = false
