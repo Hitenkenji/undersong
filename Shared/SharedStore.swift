@@ -2,7 +2,11 @@ import Foundation
 
 /// Small bits of state shared between the app and its extensions through the App Group.
 enum SharedStore {
+    #if HEARWISE
+    static let appGroup = "group.com.hearwise.shared"
+    #else
     static let appGroup = "group.com.undersong.shared"
+    #endif
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
     /// A random id made once on this phone, never tied to the listener: lets the server tell

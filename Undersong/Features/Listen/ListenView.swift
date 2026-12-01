@@ -65,29 +65,17 @@ struct ListenView: View {
     }
 
     private var idle: some View {
-        @Bindable var settings = settings
-        return VStack(spacing: 28) {
-            Picker("Listen for", selection: $settings.listenMode) {
-                ForEach(ListenMode.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 280)
-            .padding(.top, 12)
+        VStack(spacing: 28) {
+            Spacer(minLength: 40)
             ListenOrb(level: session.level, isListening: false) {
                 Task { await startListening() }
             }
             VStack(spacing: 8) {
-                if settings.listenMode == .captions {
-                    Text("Understand anything you hear").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text("Talks, lectures, recitations and videos, written out as they're said and translated.\nWorks over any app with Float.")
-                        .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
-                } else {
-                    Text("Understand every word you sing").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text("Play a song out loud, then tap to listen.\nWith headphones, use Apple Music or paste the lyrics.")
-                        .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
-                }
+                Text("Understand every word you sing").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
+                Text("Play a song out loud, then tap to listen.\nWith headphones, use Apple Music or paste the lyrics.")
+                    .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
             }
-            if !subscriptions.entitlement.isPro, settings.listenMode == .songs {
+            if !subscriptions.entitlement.isPro {
                 let left = usage.freeSongsLeft()
                 Text(left > 1 ? "\(left) free songs today, with your rewards" : left == 1 ? "1 free song today" : "Today's free songs are used. Songs in your library are always free.")
                     .font(.footnote).foregroundStyle(Theme.softInk)
@@ -101,7 +89,7 @@ struct ListenView: View {
     /// which is what names a YouTube song most reliably: iOS's sheet opens with Undersong
     /// picked, one tap on Start Broadcast.
     private func startListening() async {
-        await session.start(captions: settings.listenMode == .captions)
+        await session.start()
         if session.isActive, !session.isScreenReading, settings.startScreenReadingWithListen { BroadcastLauncher.open() }
     }
 
@@ -114,7 +102,7 @@ struct ListenView: View {
             }
             .buttonStyle(SecondaryButtonStyle())
 
-            Button { showKaraoke = true } label: { Label(session.isCaptions ? "Transcript" : "Full lyrics", systemImage: "text.alignleft") }
+            Button { showKaraoke = true } label: { Label("Full lyrics", systemImage: "text.alignleft") }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(session.lyrics?.lines.isEmpty ?? true)
 

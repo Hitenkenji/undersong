@@ -12,6 +12,8 @@ public enum TextNormalizer {
             switch scalar.value {
             // Arabic harakat, tanwin, shadda, sukun, superscript alef, tatweel
             case 0x064B...0x065F, 0x0670, 0x0640: continue
+            // Quranic annotation marks (small high letters, pause and sajdah signs)
+            case 0x0610...0x061A, 0x06D6...0x06ED: continue
             // Devanagari nukta and Gurmukhi nukta
             case 0x093C, 0x0A3C: continue
             case 0x064A, 0x06CC, 0x06D2, 0x0649: out.append(Unicode.Scalar(0x06CC)!)   // yeh variants → ی

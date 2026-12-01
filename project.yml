@@ -64,6 +64,50 @@ targets:
     scheme:
       storeKitConfiguration: Undersong/Resources/Products.storekit
 
+  # Hearwise: live captions and translation for anything that's said (talks, lectures,
+  # recitations, videos), with Quran follow-along. A separate app with no song features:
+  # it reuses UnderSong's listening, transcription, translation and floating window code,
+  # always in captions mode (see LyricsSession.start(captions:)).
+  Hearwise:
+    type: application
+    platform: iOS
+    sources:
+      - path: Undersong
+        excludes: ["App/UndersongApp.swift", "Resources/**"]
+      - path: Shared
+        excludes: ["StartListeningIntent.swift"]
+      - Hearwise
+    dependencies:
+      - package: UndersongCore
+      - sdk: ShazamKit.framework
+    entitlements:
+      path: Hearwise/Resources/Hearwise.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.hearwise.shared]
+    info:
+      path: Hearwise/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Hearwise
+        LSApplicationCategoryType: public.app-category.productivity
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: "Hearwise listens to what's being said around you so it can write it out and translate it. Audio is processed as you listen and never stored."
+        NSSpeechRecognitionUsageDescription: "Hearwise turns the speech it hears into text on your iPhone so it can show and translate it."
+        UndersongAPIBase: $(UNDERSONG_API_BASE)
+        UndersongAPIToken: $(UNDERSONG_API_TOKEN)
+        UndersongTester: $(UNDERSONG_TESTER)
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hearwise.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HEARWISE"
+
   UndersongWidgets:
     type: app-extension
     platform: iOS
