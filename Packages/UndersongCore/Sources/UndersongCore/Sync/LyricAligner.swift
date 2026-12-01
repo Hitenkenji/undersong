@@ -180,10 +180,21 @@ public extension LyricAligner {
               let start = lyrics.lines[result.lineIndex].start else { return result.lyricTime.map { [$0] } ?? [] }
         func key(_ i: Int) -> String { TextNormalizer.normalize(lyrics.lines[i].text) }
         guard !key(result.lineIndex).isEmpty else { return [time] }
-        // Lines sung alike (the hook with an extra "ho") fit the same heard words.
+        // Lines sung alike fit the same heard words: the same words spelled a little
+        // differently, or the hook with one extra word ("ho") at its start or end. A word
+        // changed ("verse one", "verse two") is a different line.
         func alike(_ i: Int, _ j: Int) -> Bool {
             let a = key(i), b = key(j)
-            return a == b || (!a.isEmpty && !b.isEmpty && TextNormalizer.similarity(a, b) >= 0.75)
+            if a == b { return true }
+            let x = TextNormalizer.tokens(a), y = TextNormalizer.tokens(b)
+            guard !x.isEmpty, !y.isEmpty else { return false }
+            func same(_ p: ArraySlice<String>, _ q: ArraySlice<String>) -> Bool {
+                p.count == q.count && zip(p, q).allSatisfy { TextNormalizer.similarity($0, $1) >= 0.72 }
+            }
+            if x.count == y.count { return same(x[...], y[...]) }
+            let (short, long) = x.count < y.count ? (x, y) : (y, x)
+            guard long.count == short.count + 1, short.count >= 2 else { return false }
+            return same(short[...], long.dropLast()) || same(short[...], long.dropFirst())
         }
         let into = time - start
         // The run of lines the words spanned, blank lines left out.

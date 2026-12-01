@@ -120,6 +120,11 @@ final class AlignmentTests: XCTestCase {
         XCTAssertEqual(LyricAligner.occurrences(of: hook, in: lyrics), [26, 56])
         let fromVerse = AlignmentResult(lineIndex: 2, wordIndex: 1, confidence: 0.9, lyricTime: 26, heardAt: 100, matchedWords: 9, firstLineIndex: 0)
         XCTAssertEqual(LyricAligner.occurrences(of: fromVerse, in: lyrics), [26])
+        // A hook sung once with an extra word is still the same part.
+        var alike = lyrics.lines
+        alike[5].text = "second chorus line ho"
+        let withExtra = Lyrics(lines: alike, source: .community)
+        XCTAssertEqual(LyricAligner.occurrences(of: hook, in: withExtra), [26, 56])
         // From the aligner: a verse then the chorus is one place only.
         let r = LyricAligner(lyrics: lyrics).align(heard("verse two goes here the chorus line", from: 0))
         XCTAssertEqual(r?.firstLineIndex, 3)
