@@ -19,6 +19,7 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(m?.surah, 114)
         XCTAssertEqual(m?.ayah, 3)
         XCTAssertEqual(m?.firstAyah, 1)
+        XCTAssertEqual(m?.word, 1, "the last word heard is the ayah's second")
     }
 
     func testTellsApartSurahsThatShareTheirWords() {

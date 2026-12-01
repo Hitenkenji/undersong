@@ -96,6 +96,14 @@ targets:
         NSSupportsLiveActivities: true
         NSMicrophoneUsageDescription: "Capiche listens to what's being said around you so it can write it out and translate it. Audio is processed as you listen and never stored."
         NSSpeechRecognitionUsageDescription: "Capiche turns the speech it hears into text on your iPhone so it can show and translate it."
+        # Quran fonts (Capiche/Resources/Fonts): the King Fahd Complex's Uthmani Hafs and
+        # Nastaleeq, Amiri Quran and Scheherazade New (SIL OFL), PDMS Saleem (IndoPak).
+        UIAppFonts:
+          - KFGQPC-HAFS-Uthmanic-v14.otf
+          - KFGQPC-Nastaleeq-v10.otf
+          - AmiriQuran-Regular.ttf
+          - ScheherazadeNew-Regular.ttf
+          - PDMS-Saleem-QuranFont.ttf
         UndersongAPIBase: $(UNDERSONG_API_BASE)
         UndersongAPIToken: $(UNDERSONG_API_TOKEN)
         UndersongTester: $(UNDERSONG_TESTER)

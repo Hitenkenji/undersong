@@ -74,6 +74,9 @@ interface TranslateRequest {
   /** The lines were written down from the singing (speech recognition over music), so a
    *  word here and there may be misheard. */
   heard?: boolean;
+  /** The lines are speech written out live (a talk, a lecture, a sermon, a video), not
+   *  song lyrics. */
+  speech?: boolean;
 }
 
 const MAX_LINES = 150;
@@ -106,6 +109,7 @@ const OUTPUT_SCHEMA = {
 function systemPrompt(req: TranslateRequest): string {
   const from = req.source ? LANGUAGE_NAMES[req.source] : "the original language";
   const to = LANGUAGE_NAMES[req.target];
+  if (req.speech) return speechPrompt(req, from, to);
   return [
     `You translate song lyrics from ${from} into ${to} for a karaoke app.`,
     "Song lyrics are full of poetry, slang, metaphor and double meanings. For each numbered line:",
@@ -130,6 +134,31 @@ function systemPrompt(req: TranslateRequest): string {
   ].filter(Boolean).join("\n");
 }
 
+/** Live captions of speech: a talk, a lecture, a sermon, a video. Talks on Islam are a
+ *  large share, and a wrong meaning there (an honorific read as a name, a sin turned into
+ *  something else) is worse than none. */
+function speechPrompt(req: TranslateRequest, from: string, to: string): string {
+  return [
+    `You translate live captions from ${from} into ${to}: speech (a talk, lecture, sermon, nasheed, recitation or video) ` +
+      "written down by speech recognition as it was said. For each numbered line:",
+    '- "meaning": a faithful, natural translation of what was said (not word-for-word).',
+    '- "transliteration": the line in casual Latin letters as people write it online, with misheard words corrected. ' +
+      "If the line is already in Latin letters, repeat it unchanged.",
+    req.includeNotes
+      ? '- "note": only when needed, one short sentence on a term or reference a listener would miss. Omit it otherwise.'
+      : "",
+    "Talks on Islam: keep Islamic terms and honorifics as the speaker uses them (Allah, the Prophet ﷺ, alayhis salam, " +
+      "radiAllahu anhu, salah, Jannah), adding a short meaning in brackets only for a term a general listener wouldn't know. " +
+      "A title or honorific (Nabi, alayhis salaam, Hazrat, Maulana, Sheikh) is never a person's name. " +
+      "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated.",
+    "Speech recognition mishears words (a similar-sounding word, a split or merged word, a half word at the clip's edges). " +
+      "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
+      'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
+    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
+  ].filter(Boolean).join("\n");
+}
+
 function validate(body: unknown): TranslateRequest | string {
   if (!body || typeof body !== "object") return "Body must be JSON.";
   const b = body as Partial<TranslateRequest>;
@@ -149,6 +178,7 @@ function validate(body: unknown): TranslateRequest | string {
       ? b.context.filter((l): l is string => typeof l === "string" && l.trim().length > 0).slice(-6).map((l) => l.slice(0, MAX_LINE_CHARS))
       : undefined,
     heard: b.heard === true,
+    speech: b.speech === true,
   };
 }
 
@@ -307,14 +337,15 @@ async function recordNeurons(env: Env, neurons: number): Promise<void> {
 
 async function hashKey(model: string, req: TranslateRequest): Promise<string> {
   const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines,
-    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : [])]);
+    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech"] : [])]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   return "t1:" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function numbered(req: TranslateRequest, indices: number[]): string {
   const context = (req.context ?? []).map((l) => `context. ${l}`);
-  return `Song: ${req.song.title} by ${req.song.artist}\n` + [...context, ...indices.map((i) => `${i}. ${req.lines[i]}`)].join("\n");
+  const about = req.speech ? (req.song.title ? `Video: ${req.song.title}\n` : "") : `Song: ${req.song.title} by ${req.song.artist}\n`;
+  return about + [...context, ...indices.map((i) => `${i}. ${req.lines[i]}`)].join("\n");
 }
 
 function clean(lines: TranslatedLine[], req: TranslateRequest): TranslatedLine[] {

@@ -47,6 +47,7 @@ enum SimulatedPlay {
     static let isOn = false
     static let watchID: String? = nil
     static let captions = false
+    static let elapsed: Double = -1
     #endif
 
     #if DEBUG

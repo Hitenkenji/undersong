@@ -36,6 +36,12 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     /// Mashups: each part plays for only a few seconds, and the streaming matcher keeps
     /// hearing the whole mix. Also match short 5-second snippets on their own.
     var shortWindows = false
+    /// Captions have no song to name: nothing is matched while this is on.
+    var isOff: Bool {
+        get { appendLock.lock(); defer { appendLock.unlock() }; return off }
+        set { appendLock.lock(); off = newValue; appendLock.unlock() }
+    }
+    private var off = false
     private var generator: SHSignatureGenerator?
     private var generatorStart: TimeInterval = 0
 
@@ -60,6 +66,7 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     func appendWindowed(_ buffer: AVAudioPCMBuffer) {
         appendLock.lock()
         defer { appendLock.unlock() }
+        guard !off else { return }
         // The streaming matcher starts fresh when the mic comes back.
         lastFormat = nil
         expectedSampleTime = nil
@@ -101,6 +108,7 @@ final class SongRecognizer: NSObject, SHSessionDelegate {
     func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         appendLock.lock()
         defer { appendLock.unlock() }
+        guard !off else { return }
         ring = []
         let rate = buffer.format.sampleRate
         var restart = false

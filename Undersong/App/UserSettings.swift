@@ -45,6 +45,8 @@ final class UserSettings {
     /// What Listen does: follow songs and their lyrics, or caption anything (talks,
     /// lectures, videos) as it's said, with translation.
     var listenMode: ListenMode { didSet { store.set(listenMode.rawValue, forKey: "listenMode") } }
+    /// How a recited surah's Arabic is written (Uthmani or IndoPak, and the font).
+    var quranFont: QuranFont { didSet { store.set(quranFont.rawValue, forKey: "quranFont") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -95,6 +97,7 @@ final class UserSettings {
         startScreenReadingWithListen = d.object(forKey: "startScreenReadingWithListen") as? Bool ?? true
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
         listenMode = d.string(forKey: "listenMode").flatMap(ListenMode.init(rawValue:)) ?? .songs
+        quranFont = d.string(forKey: "quranFont").flatMap(QuranFont.init(rawValue:)) ?? .kfgqpcHafs
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
 }

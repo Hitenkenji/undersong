@@ -26,6 +26,8 @@ public struct QuranIndex: Sendable {
         public let matchedWords: Int
         /// The ayah the words heard start in, when they span more than one.
         public let firstAyah: Int
+        /// The last heard word's place in its ayah (0-based).
+        public var word: Int = 0
     }
 
     /// Ayahs of each surah, in order (index 0 is ayah 1).
@@ -74,7 +76,7 @@ public struct QuranIndex: Sendable {
                   let r = LyricAligner(lyrics: lyrics).align(heard), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }
             let m = Match(surah: surah, ayah: r.lineIndex + 1, confidence: r.confidence, matchedWords: r.matchedWords,
-                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1)
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex)
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
             }

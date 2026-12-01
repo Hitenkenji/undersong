@@ -121,7 +121,10 @@ struct CapicheHome: View {
 /// What Capiche hears and what it shows.
 struct CapicheSettingsView: View {
     @Environment(UserSettings.self) private var settings
+    @Environment(LyricsSession.self) private var session
     @Environment(\.dismiss) private var dismiss
+    /// Al-Fatiha's first ayah in the Uthmani script, to see each font.
+    static let sample = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
 
     var body: some View {
         @Bindable var settings = settings
@@ -149,6 +152,27 @@ struct CapicheSettingsView: View {
                     Toggle("Original words", isOn: $settings.showOriginal)
                     Toggle("Translation", isOn: $settings.showTranslation)
                     Toggle("In English letters", isOn: $settings.showKaraoke)
+                }
+                Section {
+                    Picker("Quran script", selection: $settings.quranFont) {
+                        ForEach(QuranFont.allCases) { font in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(font.title)
+                                Text(font.display(Self.sample, ayah: 1))
+                                    .font(.custom(font.fontName, size: 24))
+                                    .lineSpacing(10)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .environment(\.layoutDirection, .rightToLeft)
+                            }
+                            .tag(font)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .onChange(of: settings.quranFont) { session.quranFontChanged() }
+                } header: {
+                    Text("Quran")
+                } footer: {
+                    Text("When the Quran is recited, Capiche shows the surah ayah by ayah in the mushaf's script, with a trusted translation (Mufti Taqi Usmani's in English and Urdu).")
                 }
             }
             .navigationTitle("Settings")

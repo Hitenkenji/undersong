@@ -17,6 +17,8 @@ public struct TranslationRequest: Codable, Hashable, Sendable {
     /// The lines were written down from the singing, so a word may be misheard: the
     /// translator should go by what was most likely sung.
     public var heard: Bool?
+    /// The lines are speech written out live (a talk, a lecture, a video), not song lyrics.
+    public var speech: Bool?
 
     public init(song: SongIdentity, source: SongLanguage?, target: SongLanguage, lines: [String],
                 includePoetic: Bool = false, includeNotes: Bool = true, context: [String]? = nil, heard: Bool? = nil) {
