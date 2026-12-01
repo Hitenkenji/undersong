@@ -36,6 +36,18 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(f.ayah, 2)
     }
 
+    func testWithATranslationAfterEachAyahItWaitsAtTheAyahsEnd() {
+        var f = follow()
+        f.waitsBetweenAyahs = true
+        f.heard(ayah: 1, word: 2, at: 2)   // 2 words in 2 s
+        XCTAssertEqual(f.secondsPerWord, 1, accuracy: 0.001)
+        XCTAssertTrue(f.predicted(at: 60) == (1, 3), "the end of this ayah while the translation is read")
+        // The next ayah after 15 s of translation: no pace learnt from the gap.
+        f.heard(ayah: 2, word: 0, at: 17)
+        XCTAssertEqual(f.paceSamples, 1)
+        XCTAssertEqual(f.secondsPerWord, 1, accuracy: 0.001)
+    }
+
     func testAbsolutePlaces() {
         let f = follow()
         XCTAssertEqual(f.absolute(ayah: 1, word: 0), 0)

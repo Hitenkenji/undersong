@@ -15,6 +15,10 @@ public struct RecitationFollow: Sendable, Equatable {
     /// learnt from one heard place to the next.
     public private(set) var secondsPerWord: Double = 1.4
     public private(set) var paceSamples = 0
+    /// Something else is heard after each ayah (a translation read out, a talk on it): the
+    /// card waits at the end of the ayah heard until the next one is, and the pace is learnt
+    /// within ayahs only.
+    public var waitsBetweenAyahs = false
 
     public init(surah: Int, ayah: Int, word: Int, heardAt: TimeInterval, wordCounts: [Int]) {
         self.surah = surah
@@ -31,10 +35,10 @@ public struct RecitationFollow: Sendable, Equatable {
 
     /// Where the reciter has likely got to by `now`: from the last place heard, at the
     /// reciter's pace, up to 10 s on (6 s before the pace is known), and no further than the
-    /// end of the next ayah.
+    /// end of the next ayah (of this one, when something else comes between ayahs).
     public func predicted(at now: TimeInterval) -> (ayah: Int, word: Int) {
         let lead = min(max(0, now - heardAt), paceSamples > 0 ? 10 : 6)
-        let next = min(ayah + 1, wordCounts.count)
+        let next = waitsBetweenAyahs ? min(ayah, wordCounts.count) : min(ayah + 1, wordCounts.count)
         var target = min(absolute(ayah: ayah, word: word) + Int(lead / secondsPerWord),
                          absolute(ayah: next, word: wordCounts[next - 1] - 1))
         var a = 1
@@ -48,7 +52,7 @@ public struct RecitationFollow: Sendable, Equatable {
     /// A newer heard place: the pace is learnt from how far it is from the last one.
     public mutating func heard(ayah newAyah: Int, word newWord: Int, at time: TimeInterval) {
         let from = absolute(ayah: ayah, word: word), to = absolute(ayah: newAyah, word: newWord)
-        if to > from, time - heardAt >= 2 {
+        if to > from, time - heardAt >= 2, !waitsBetweenAyahs || newAyah == ayah {
             let sample = min(2.5, max(0.35, (time - heardAt) / Double(to - from)))
             secondsPerWord = paceSamples == 0 ? sample : secondsPerWord * 0.7 + sample * 0.3
             paceSamples += 1
