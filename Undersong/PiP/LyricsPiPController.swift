@@ -72,9 +72,37 @@ final class LyricsPiPController: NSObject {
         let audio = AVAudioSession.sharedInstance()
         print("[Undersong] float: tapped (possible \(controller.isPictureInPicturePossible), layer \(displayLayer.sampleBufferRenderer.status.rawValue), in window \(displayLayer.superlayer != nil), audio \(audio.category.rawValue) options \(audio.categoryOptions.rawValue), other audio \(audio.isOtherAudioPlaying))")
         guard controller.isPictureInPicturePossible else {
-            problem = "The floating window isn't ready yet. Scroll down so the preview is on screen, then tap Float again."
+            // iOS only floats a window for an app with an active audio session: before
+            // Listen starts, the app's is the default one, idle. Make it a quiet playback
+            // session that mixes with other apps (no sound of ours, nothing paused), then
+            // open the window as soon as iOS allows it.
+            if audio.category == .soloAmbient || audio.category == .ambient {
+                do {
+                    try audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                    try audio.setActive(true)
+                    print("[Undersong] float: audio session made active for the window")
+                } catch {
+                    print("[Undersong] float: couldn't activate audio: \(error.localizedDescription)")
+                }
+            }
+            Task { @MainActor in
+                for _ in 0..<30 where !controller.isPictureInPicturePossible {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard controller.isPictureInPicturePossible else {
+                    print("[Undersong] float: still not possible after 3 s")
+                    self.problem = "The floating window isn't ready yet. Tap Listen first, then Float."
+                    return
+                }
+                print("[Undersong] float: possible now")
+                self.open(controller)
+            }
             return
         }
+        open(controller)
+    }
+
+    private func open(_ controller: AVPictureInPictureController) {
         controller.startPictureInPicture()
         // No word back from iOS within 2 s: say so instead of doing nothing.
         Task { @MainActor in
