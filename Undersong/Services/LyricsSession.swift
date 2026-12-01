@@ -996,14 +996,22 @@ final class LyricsSession {
 
     /// The song was heard at `lyricTime` (in the lyrics' own time) at `clock`.
     /// `places`: every place in the lyrics the words fit (a repeated hook), when more than one.
-    private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1, places: [TimeInterval] = []) {
+    private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1, places: [TimeInterval] = [], fromWords: Bool = true) {
         guard listenAligner != nil, listenMapTitle == lastScreenTitle else { return }
+        // The words are checked every few seconds over the last 20 s: a check whose newest
+        // word is one already counted heard nothing new, and isn't another reading.
+        if fromWords {
+            guard clock - lastWordsNotedAt >= 3 else { return }
+            lastWordsNotedAt = clock
+        }
         // Another copy showing (the song was found after the map): switch, then listen on.
         guard lyrics?.recordID == listenAligner?.map.recordID else { Task { await useListenMapCopy() }; return }
         let before = listenAligner?.offset
         listenAligner?.add(lyricTimes: places.count > 1 ? places : [lyricTime], atClock: clock, weight: weight)
         logListenAligner(before: before, at: clock)
     }
+
+    private var lastWordsNotedAt: TimeInterval = -.infinity
 
     private func logListenAligner(before: TimeInterval?, at clock: TimeInterval) {
         guard let after = listenAligner?.offset else { return }
@@ -1828,7 +1836,7 @@ final class LyricsSession {
         print("[Undersong] sync check skipped: \(why())")
         #endif
     }
-    private var pendingJump: (songTime: TimeInterval, at: TimeInterval)?
+    private var pendingJump: (songTime: TimeInterval, at: TimeInterval, heardAt: TimeInterval)?
     /// The place showing rests on little: words that fit more than one place (a hook sung
     /// several times), or a remix's beat break, after which the remix may have cut ahead.
     /// The next strong reading that fits only one place is then taken at once.
@@ -1906,10 +1914,14 @@ final class LyricsSession {
         let singingInBreak = remix && isMusicBreak && voiceHeardRecently(at: now)
         let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2 && best.rivalShare < 0.5)
         if abs(drift) > 15, !takeAtOnce {
-            if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at) * tracker.rate) - impliedNow) < 3 {
+            // A second check is new singing (4 s or more after the first's last word), not
+            // the same clip's words read again.
+            if let pending = pendingJump, now - pending.at < 25, best.heardAt - pending.heardAt >= 4,
+               abs((pending.songTime + (now - pending.at) * tracker.rate) - impliedNow) < 3 {
                 pendingJump = nil
             } else {
-                pendingJump = (impliedNow, now)
+                if let pending = pendingJump, now - pending.at < 25, best.heardAt - pending.heardAt < 4 { return }
+                pendingJump = (impliedNow, now, best.heardAt)
                 print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
                 noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
                 return
@@ -2062,7 +2074,7 @@ final class LyricsSession {
                 }
             }
             let error = medley.seed(songKey: song.stableKey, songTime: songTime, atClock: now) ?? 0
-            noteHeard(lyricTime: songTime + medley.versionOffset(songKey: song.stableKey), at: now, weight: 0.8)
+            noteHeard(lyricTime: songTime + medley.versionOffset(songKey: song.stableKey), at: now, weight: 0.8, fromWords: false)
             print("[Undersong] sync offset \(String(format: "%.2f", medley.versionOffset(songKey: song.stableKey) + syncNudge)) error \(String(format: "%+.2f", error))")
             // Recognition puts the song far from where the video's clock did: this video's
             // timeline isn't the lyrics' (a remix, a longer intro). Stop following its clock.
@@ -4702,6 +4714,7 @@ final class LyricsSession {
         placementUnsure = false
         pendingJump = nil
         listenAligner = nil
+        lastWordsNotedAt = -.infinity
         listenMapTitle = nil
         medley = MedleyTracker()
         songLyrics = [:]
