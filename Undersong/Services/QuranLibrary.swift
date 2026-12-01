@@ -52,15 +52,10 @@ enum QuranFont: String, CaseIterable, Identifiable, Sendable {
         case .kfgqpcHafs:
             // The text was moved to standard Unicode for the open tanween marks; the
             // Complex's font has them where its own text puts them.
-            let own = String(String.UnicodeScalarView(text.unicodeScalars.map {
-                switch $0.value {
-                case 0x08F2: Unicode.Scalar(0x0656)!
-                case 0x08F0: Unicode.Scalar(0x0657)!
-                case 0x08F1: Unicode.Scalar(0x065E)!
-                default: $0
-                }
-            }))
-            return own + " \u{06DD}" + Self.arabicDigits(ayah)
+            let swaps: [UInt32: Unicode.Scalar] = [0x08F2: "\u{0656}", 0x08F0: "\u{0657}", 0x08F1: "\u{065E}"]
+            var own = String.UnicodeScalarView()
+            for scalar in text.unicodeScalars { own.append(swaps[scalar.value] ?? scalar) }
+            return String(own) + " \u{06DD}" + Self.arabicDigits(ayah)
         default:
             return text + " \u{06DD}" + Self.arabicDigits(ayah)
         }
@@ -85,7 +80,7 @@ actor QuranLibrary {
     }
 
     /// Only Capiche carries the Quran's text.
-    nonisolated static var isAvailable: Bool { Bundle.main.url(forResource: "quran-match", withExtension: "txt") != nil }
+    static var isAvailable: Bool { Bundle.main.url(forResource: "quran-match", withExtension: "txt") != nil }
 
     private var index: QuranIndex?
     private var texts: [String: [Int: [String]]] = [:]
@@ -179,10 +174,10 @@ actor QuranLibrary {
         if data == nil {
             for suffix in [".min.json", ".json"] {
                 guard let url = URL(string: "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/\(key)\(suffix)") else { continue }
-                if let (body, response) = try? await URLSession.shared.data(from: url),
-                   (response as? HTTPURLResponse)?.statusCode == 200 {
-                    data = body
-                    if let file { try? body.write(to: file, options: .atomic) }
+                if let reply = try? await URLSession.shared.data(from: url),
+                   (reply.1 as? HTTPURLResponse)?.statusCode == 200 {
+                    data = reply.0
+                    if let file { try? reply.0.write(to: file, options: .atomic) }
                     break
                 }
             }

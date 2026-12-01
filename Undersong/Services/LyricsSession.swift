@@ -887,9 +887,10 @@ final class LyricsSession {
         guard quranFollow?.surah == surah, var shown = lyrics else { return }
         if let name { song = SongIdentity(title: "Surah \(name.name)", artist: "Quran \(surah) · \(name.meaning)") }
         if let text, text.count == shown.lines.count {
+            let before = shown.lines
             shown.lines = text.enumerated().map {
-                LyricLine(id: $0.offset, start: nil, text: $0.element, translation: shown.lines[$0.offset].translation,
-                          transliteration: shown.lines[$0.offset].transliteration, source: .user)
+                LyricLine(id: $0.offset, start: nil, text: $0.element, translation: before[$0.offset].translation,
+                          transliteration: before[$0.offset].transliteration, source: .user)
             }
             Theme.quranFontName = font.fontName
             lyrics = shown
