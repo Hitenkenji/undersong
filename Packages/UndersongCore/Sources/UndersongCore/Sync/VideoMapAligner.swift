@@ -19,6 +19,8 @@ public struct VideoMapAligner: Sendable {
     private struct Vote { var offset: TimeInterval; var weight: Double; var reading: Int; var at: TimeInterval }
     private var votes: [Vote] = []
     private var readings = 0
+    /// The best-supported places after the last reading (offset, weight, readings), for logs.
+    public private(set) var leaders: [(offset: TimeInterval, weight: Double, readings: Int)] = []
 
     /// Readings older than this no longer vote (the video may have been moved since).
     public var memory: TimeInterval = 90
@@ -93,6 +95,11 @@ public struct VideoMapAligner: Sendable {
         }
         let ranked = votes.map { ($0.offset, support($0.offset)) }.sorted { $0.1.weight > $1.1.weight }
         guard let top = ranked.first else { return }
+        leaders = []
+        for r in ranked where !leaders.contains(where: { abs($0.offset - r.1.median) <= tolerance }) {
+            leaders.append((r.1.median, r.1.weight, r.1.readings))
+            if leaders.count == 3 { break }
+        }
         if let current = offset {
             // Placed: small corrections only, from readings that agree, so one late or
             // early reading can't make the lines step back and forth.
