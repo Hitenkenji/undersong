@@ -87,8 +87,13 @@ public struct QuranIndex: Sendable {
         guard (surahLength[surah] ?? 0) > Self.longSurah, ayahs.count > span else { return 1...ayahs.count }
         let total = Double(max(surahs.count, 1))
         let words = Set(heard.flatMap { TextNormalizer.tokens($0.text) }.filter { $0.count >= 2 })
-        let weights = Dictionary(uniqueKeysWithValues: words.map { w in (w, wordSurahs[w].map { log(total / Double($0.count)) + 0.05 } ?? 0) })
-        let score = ayahs.map { ayah in words.reduce(0.0) { $0 + (ayah.contains($1) ? weights[$1] ?? 0 : 0) } }
+        var weights: [String: Double] = [:]
+        for w in words { if let found = wordSurahs[w] { weights[w] = log(total / Double(found.count)) + 0.05 } }
+        let score: [Double] = ayahs.map { ayah in
+            var sum = 0.0
+            for (w, weight) in weights where ayah.contains(w) { sum += weight }
+            return sum
+        }
         var sum = score.prefix(span).reduce(0, +)
         var best = sum, bestStart = 0
         for start in 1...(score.count - span) {
