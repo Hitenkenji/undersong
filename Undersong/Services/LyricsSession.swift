@@ -1588,7 +1588,7 @@ final class LyricsSession {
         // At the moment the words were sung: the clock carries it on at the version's speed
         // (a slowed upload moves less than a second of song per second).
         medley.seed(songKey: song.stableKey, songTime: lyricTime, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-        noteHeard(lyricTime: lyricTime, at: best.heardAt, places: fits)
+        noteHeard(lyricTime: lyricTime, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: fits)
     }
 
     /// Showing what's sung in a remix's own part: once the words online line up with the
@@ -1887,14 +1887,14 @@ final class LyricsSession {
         }
         let drift = sungAt - clockSays
         // Words that fit one place only, clearly heard: they say where the song is.
-        let unique = places.count == 1 && best.rivalShare < 0.7 && best.matchedWords >= 8 && best.confidence >= 0.75
+        let unique = places.count == 1 && best.rivalShare < 0.5 && best.matchedWords >= 8 && best.confidence >= 0.75
         guard abs(drift) > 0.6 else {
             // In time: still a reading, so the clock sees the version's speed over time.
             pendingJump = nil
             if unique { placementUnsure = false }
             lastDriftFix = now
             medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-            noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
+            noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
             return
         }
         // A chorus sung again matches each of its places in the lyrics: a big jump is only
@@ -1904,14 +1904,14 @@ final class LyricsSession {
         // cut ahead (it never cuts back: back is a chorus matched at an earlier place).
         // Singing heard where the lyrics have a break: the remix cut ahead past it.
         let singingInBreak = remix && isMusicBreak && voiceHeardRecently(at: now)
-        let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2 && best.rivalShare < 0.8)
+        let takeAtOnce = (unique && (placementUnsure || (remix && drift > 0))) || (singingInBreak && drift > 0 && places.count <= 2 && best.rivalShare < 0.5)
         if abs(drift) > 15, !takeAtOnce {
             if let pending = pendingJump, now - pending.at < 25, abs((pending.songTime + (now - pending.at) * tracker.rate) - impliedNow) < 3 {
                 pendingJump = nil
             } else {
                 pendingJump = (impliedNow, now)
                 print("[Undersong] sync: the words put \(song.title) \(Int(drift)) s away: waiting for a second check (a repeated chorus?)")
-                noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
+                noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
                 return
             }
         }
@@ -1921,7 +1921,7 @@ final class LyricsSession {
         print("[Undersong] sync: source=words error \(String(format: "%+.2f", drift)) s (\(Int(best.confidence * 100))%, \(best.matchedWords) words\(places.count > 1 ? ", fits \(places.count) places" : unique ? ", one place" : "")\(best.rivalShare >= 0.5 ? ", fits elsewhere \(Int(best.rivalShare * 100))%" : "")\(takeAtOnce && abs(drift) > 15 ? (singingInBreak ? ", taken at once: singing in a break" : ", taken at once") : "")): moving the lyrics to the singing")
         score.syncFixes += 1
         medley.seed(songKey: song.stableKey, songTime: sungAt, atClock: best.heardAt, source: best.exactTime ? .lineStart : .words)
-        noteHeard(lyricTime: sungAt, at: best.heardAt, places: places)
+        noteHeard(lyricTime: sungAt, at: best.heardAt, weight: best.rivalShare >= 0.5 ? 0.5 : 1, places: places)
     }
 
     /// Looks for the LRCLIB record with this title whose lyrics match the singing, and
@@ -4452,7 +4452,8 @@ final class LyricsSession {
                 remixReturnKey = nil
                 showSong(key, note: false)
                 syncNote = nil
-            case .unknownSegment where phase == .following && isRemixVideo && Self.distinctWords(heardWindow()) >= 8:
+            // A placed map knows the remix's own parts (its beats): no guessing from the words.
+            case .unknownSegment where phase == .following && isRemixVideo && placedListenMap == nil && embeddedMap == nil && Self.distinctWords(heardWindow()) >= 8:
                 // A remix sings its own parts (new verses, a rap, a different order): while the
                 // singing isn't in the original's lyrics, show and translate what's sung, and go
                 // back to the lyrics as soon as it matches them again.

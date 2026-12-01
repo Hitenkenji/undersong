@@ -81,7 +81,7 @@ public struct VideoMapAligner: Sendable {
     private mutating func settle(at clock: TimeInterval) {
         votes.removeAll { clock - $0.at > memory }
         // Each candidate moment's support: the weight of the votes near it, one per reading.
-        func support(_ o: TimeInterval, since: TimeInterval = -.infinity) -> (weight: Double, readings: Int, median: TimeInterval, clear: Int) {
+        func support(_ o: TimeInterval, since: TimeInterval = -.infinity) -> (weight: Double, readings: Int, median: TimeInterval) {
             var best: [Int: Vote] = [:]
             for v in votes where v.at >= since && abs(v.offset - o) <= tolerance {
                 if let b = best[v.reading], b.weight >= v.weight { continue }
@@ -89,7 +89,7 @@ public struct VideoMapAligner: Sendable {
             }
             let offsets = best.values.map(\.offset).sorted()
             let median = offsets.isEmpty ? o : offsets[offsets.count / 2]
-            return (best.values.reduce(0) { $0 + $1.weight }, best.count, median, best.values.filter { $0.weight >= 0.5 }.count)
+            return (best.values.reduce(0) { $0 + $1.weight }, best.count, median)
         }
         let ranked = votes.map { ($0.offset, support($0.offset)) }.sorted { $0.1.weight > $1.1.weight }
         guard let top = ranked.first else { return }
@@ -98,12 +98,12 @@ public struct VideoMapAligner: Sendable {
             // early reading can't make the lines step back and forth.
             let recent = support(current, since: clock - 30)
             let rival = ranked.first { abs($0.1.median - current) > tolerance * 2 }
-            // Moved (a skip, a seek): a new place needs four readings over 8 s or more in the last 30 s,
+            // Moved (a skip, a seek): a new place needs four readings over 8 s or more in the last 45 s,
             // while the last two readings didn't back the current one. A repeated line
             // alone (it fits both places) never moves it.
             let lastTwo = Set(votes.map(\.reading)).sorted().suffix(2)
             let lastBacked = votes.contains { lastTwo.contains($0.reading) && abs($0.offset - current) <= tolerance }
-            if let rival, !lastBacked, movedEnough(to: rival.1.median, since: clock - 30),
+            if let rival, !lastBacked, movedEnough(to: rival.1.median, since: clock - 45),
                rival.1.weight > recent.weight {
                 offset = rival.1.median
                 return
@@ -113,7 +113,7 @@ public struct VideoMapAligner: Sendable {
         }
         // A first place needs two readings worth more than one clear one (a reading that
         // fit several places counts in part), and clearly more than any other place.
-        guard top.1.readings >= 2, top.1.weight >= 1.5, top.1.clear >= 2 else { return }
+        guard top.1.readings >= 2, top.1.weight >= 1.5 else { return }
         let rival = ranked.first { abs($0.0 - top.0) > tolerance }?.1.weight ?? 0
         guard top.1.weight >= rival * 1.5 else { return }
         offset = top.1.median
