@@ -1009,7 +1009,15 @@ final class LyricsSession {
         let before = listenAligner?.offset
         // A repeated part votes for its chosen place at half weight; voting for all its
         // places made chance agreements with stray readings.
-        listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: places.count > 1 ? min(weight, 0.5) : weight)
+        let w = places.count > 1 ? min(weight, 0.5) : weight
+        listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: w)
+        #if DEBUG
+        if before == nil, let a = listenAligner {
+            let at = SimulatedPlay.isOn ? SimulatedPlay.elapsed - (SessionClock.now - clock) : clock
+            let leaders = a.leaders.map { "\(String(format: "%.1f", clock + $0.offset)) s (\(String(format: "%.2f", $0.weight)), \($0.readings))" }.joined(separator: ", ")
+            print("[Undersong] video map: reading song \(String(format: "%.1f", lyricTime)) heard \(String(format: "%.1f", at)) s weight \(String(format: "%.2f", w)); video then at \(leaders.isEmpty ? "no place" : leaders)\(a.offset == nil ? "" : ": placed")")
+        }
+        #endif
         logListenAligner(before: before, at: clock)
     }
 
