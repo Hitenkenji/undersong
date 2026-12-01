@@ -61,6 +61,15 @@ public struct VideoMapAligner: Sendable {
         offset = videoTime - clock
     }
 
+    /// Four readings over at least 8 s back `place`: a seek, not one chorus line heard
+    /// a few times where a sparse map has it only once.
+    private func movedEnough(to place: TimeInterval, since: TimeInterval) -> Bool {
+        var times: [Int: TimeInterval] = [:]
+        for v in votes where v.at >= since && abs(v.offset - place) <= tolerance { times[v.reading] = v.at }
+        guard times.count >= 4, let first = times.values.min(), let last = times.values.max() else { return false }
+        return last - first >= 8
+    }
+
     private mutating func settle(at clock: TimeInterval) {
         votes.removeAll { clock - $0.at > memory }
         // Each candidate moment's support: the weight of the votes near it, one per reading.
@@ -81,12 +90,12 @@ public struct VideoMapAligner: Sendable {
             // early reading can't make the lines step back and forth.
             let recent = support(current, since: clock - 30)
             let rival = ranked.first { abs($0.1.median - current) > tolerance * 2 }
-            // Moved (a skip, a seek): a new place needs three readings in the last 30 s,
+            // Moved (a skip, a seek): a new place needs four readings over 8 s or more in the last 30 s,
             // while the last two readings didn't back the current one. A repeated line
             // alone (it fits both places) never moves it.
             let lastTwo = Set(votes.map(\.reading)).sorted().suffix(2)
             let lastBacked = votes.contains { lastTwo.contains($0.reading) && abs($0.offset - current) <= tolerance }
-            if let rival, !lastBacked, support(rival.1.median, since: clock - 30).readings >= 3,
+            if let rival, !lastBacked, movedEnough(to: rival.1.median, since: clock - 30),
                rival.1.weight > recent.weight {
                 offset = rival.1.median
                 return
