@@ -47,7 +47,7 @@ struct UndersongApp: App {
                 let asked = SharedStore.defaults.double(forKey: SharedStore.Key.startListeningAt)
                 if asked > 0, Date().timeIntervalSince1970 - asked < 30 {
                     SharedStore.defaults.removeObject(forKey: SharedStore.Key.startListeningAt)
-                    if settings.hasOnboarded, !session.isActive { Task { await session.start() } }
+                    if settings.hasOnboarded, !session.isActive { Task { await session.start(captions: settings.listenMode == .captions) } }
                 }
             }
             .task {

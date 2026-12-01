@@ -42,6 +42,9 @@ final class UserSettings {
     var readCaptionsOnline: Bool { didSet { store.set(readCaptionsOnline, forKey: "readCaptionsOnline") } }
     /// Listen also opens iOS's Start Broadcast sheet (screen reading), when it isn't on yet.
     var startScreenReadingWithListen: Bool { didSet { store.set(startScreenReadingWithListen, forKey: "startScreenReadingWithListen") } }
+    /// What Listen does: follow songs and their lyrics, or caption anything (talks,
+    /// lectures, videos) as it's said, with translation.
+    var listenMode: ListenMode { didSet { store.set(listenMode.rawValue, forKey: "listenMode") } }
     /// Script to show each song language in, e.g. "hi" → "urdu" shows Hindi songs in Urdu letters.
     var displayScripts: [String: String] { didSet { store.set(displayScripts, forKey: "displayScripts") } }
 
@@ -91,8 +94,15 @@ final class UserSettings {
         readCaptionsOnline = d.object(forKey: "readCaptionsOnline") as? Bool ?? true
         startScreenReadingWithListen = d.object(forKey: "startScreenReadingWithListen") as? Bool ?? true
         displayScripts = d.dictionary(forKey: "displayScripts") as? [String: String] ?? [:]
+        listenMode = d.string(forKey: "listenMode").flatMap(ListenMode.init(rawValue:)) ?? .songs
         syncNudges = d.dictionary(forKey: "syncNudges") as? [String: Double] ?? [:]
     }
+}
+
+enum ListenMode: String, CaseIterable, Identifiable {
+    case songs, captions
+    var id: String { rawValue }
+    var title: String { self == .songs ? "Songs" : "Captions" }
 }
 
 enum PiPLayout: String, CaseIterable, Identifiable {

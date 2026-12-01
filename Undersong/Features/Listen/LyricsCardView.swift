@@ -164,7 +164,7 @@ struct LyricsCardView: View {
                 image.resizable().scaledToFill()
             } placeholder: {
                 RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
-                    .overlay(Image(systemName: "music.note").foregroundStyle(Theme.ink))
+                    .overlay(Image(systemName: session.isCaptions ? "captions.bubble" : "music.note").foregroundStyle(Theme.ink))
             }
             .frame(width: 40, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -176,7 +176,7 @@ struct LyricsCardView: View {
                 }
             }
             Spacer()
-            if session.song != nil { wrongSongMenu }
+            if session.song != nil, !session.isCaptions { wrongSongMenu }
             if session.scriptOptions.count > 1 { scriptMenu }
             if let credit = session.lyricsCredit { SourceBadge(label: credit) }
         }
@@ -258,7 +258,7 @@ struct LyricsCardView: View {
             } else {
                 Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
             }
-            if session.phase == .transcribing {
+            if session.phase == .transcribing, !session.isCaptions {
                 if settings.useCommunityLyrics {
                     Text("No lyrics found, so UnderSong is translating what it hears.")
                         .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
@@ -286,7 +286,7 @@ struct LyricsCardView: View {
         return switch session.phase {
         case .listening: "Listening for the song…"
         case .loadingLyrics: "Finding the words…"
-        case .transcribing: "Waiting for the singing…"
+        case .transcribing: session.isCaptions ? "Listening… words show here as they're said" : "Waiting for the singing…"
         case .following: "Finding your place in the song…"
         default: "♪"
         }

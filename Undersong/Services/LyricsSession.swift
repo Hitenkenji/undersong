@@ -680,7 +680,7 @@ final class LyricsSession {
         pip.onPlayPause = { [weak self] playing in
             guard let self else { return }
             print("[Undersong] floating window: \(playing ? "listen" : "stop")")
-            if playing { Task { await self.start() } } else { self.stop(keepPiP: true) }
+            if playing { Task { await self.start(captions: self.settings.listenMode == .captions) } } else { self.stop(keepPiP: true) }
         }
         pip.onSkip = { [weak self] forward in
             guard let self else { return }
@@ -698,9 +698,15 @@ final class LyricsSession {
 
     // MARK: - Control
 
-    func start() async {
+    /// Captions: no song to find, no lyrics. What's said (a talk, a lecture, a video) is
+    /// written out line by line as it's heard, translated and transliterated, on the card
+    /// and in the floating window.
+    private(set) var isCaptions = false
+
+    func start(captions: Bool = false) async {
         guard !isActive else { return }
         reset()
+        isCaptions = captions
         // Listen offers to start screen reading when it isn't running: go by whether the
         // extension is really there, not by a flag a stopped broadcast left behind.
         isScreenReading = SharedStore.screenReadingAlive
@@ -755,8 +761,20 @@ final class LyricsSession {
             }
         }
 
+        if isCaptions {
+            beginCaptions()
+            return
+        }
         // Apple Music knows the exact song and position, even with headphones or on a call.
         await syncWithAppleMusic()
+    }
+
+    private func beginCaptions() {
+        let stamp = Date.now.formatted(date: .omitted, time: .shortened)
+        song = SongIdentity(title: lastScreenTitle ?? "Captions, \(stamp)", artist: "Live captions")
+        songLanguage = settings.listeningLanguages.first
+        print("[Undersong] captions: writing out what's said\(songLanguage.map { " (\($0.rawValue))" } ?? "")")
+        beginTranscribing()
     }
 
     private func startMic() throws {
@@ -2025,6 +2043,7 @@ final class LyricsSession {
     private var timedCopyTried = Set<String>()
 
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
+        guard !isCaptions else { return }
         if viaMic, adShowing || SessionClock.now - adSeenAt < 6 {
             print("[Undersong] ignoring \(identity.title): an ad is (or just was) playing")
             return
@@ -2377,6 +2396,13 @@ final class LyricsSession {
     /// Finds lyrics from a video or song title. Mashup titles preload every song they
     /// name, so the lyrics switch as soon as the singing moves to the next one.
     func useTitle(_ raw: String, url: URL? = nil) async {
+        // Captions name nothing: the title only labels the card.
+        if isCaptions {
+            if phase == .transcribing, let song, song.artist == "Live captions" {
+                self.song = SongIdentity(title: MediaTitleParser.parse(raw).candidates.first?.title ?? raw, artist: song.artist)
+            }
+            return
+        }
         let parsed = MediaTitleParser.parse(raw)
         print("[Undersong] title hint \"\(raw)\" → \(parsed.isMashup ? "mashup \(parsed.mashupSongs)" : "\(parsed.candidates.map(\.title))")")
         // A mashup's title often names only its singers ("90s Romantic Mashup | Udit Narayan X
@@ -3374,6 +3400,7 @@ final class LyricsSession {
     private var remixReturnKey: String?
 
     private func identifyByWords(force: Bool = false) async {
+        guard !isCaptions else { return }
         let now = SessionClock.now
         // A remix's own part, between lines of the song the title named: not another song.
         if remixReturnKey != nil, isRemixVideo, !force { return }
