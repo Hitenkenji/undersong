@@ -557,6 +557,15 @@ const OPEN_MODEL_GUIDE = [
   'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
 ].join("\n");
 
+/** Open models, translating live captions of speech. */
+const OPEN_SPEECH_GUIDE = [
+  "- Translate the idea, not each word, in plain natural English (or the target language) as a listener would say it.",
+  "- Urdu and Hindi speech: 'farmaya' = said (respectfully, of the Prophet ﷺ or a scholar), 'Huzoor' in a talk on the deen " +
+    "usually means the Prophet ﷺ, 'Allah Ta'ala' = Allah, 'sawab' = reward, 'gunah' = sin.",
+  "- Do not explain, do not add quotation marks.",
+  'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
+].join("\n");
+
 const AI_SCHEMA = {
   type: "object",
   required: ["lines"],
@@ -583,7 +592,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
   const batches: number[][] = [];
   for (let i = 0; i < indices.length; i += 16) batches.push(indices.slice(i, i + 16));
 
-  const system = systemPrompt(req) + "\n" + OPEN_MODEL_GUIDE;
+  const system = systemPrompt(req) + "\n" + (req.speech ? OPEN_SPEECH_GUIDE : OPEN_MODEL_GUIDE);
   let neurons = 0;
   const runBatch = async (batch: number[]): Promise<TranslatedLine[]> => {
     const user = numbered(req, batch);
