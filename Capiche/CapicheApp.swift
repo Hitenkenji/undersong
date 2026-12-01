@@ -23,7 +23,15 @@ struct CapicheApp: App {
         WindowGroup {
             Group {
                 if let session {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.environment["UNDERSONG_QURAN_FONTS"] == "1" {
+                        QuranFontPreview()
+                    } else {
+                        CapicheHome().environment(session)
+                    }
+                    #else
                     CapicheHome().environment(session)
+                    #endif
                 } else {
                     GlowBackground()
                 }
@@ -46,6 +54,10 @@ struct CapicheApp: App {
                 if SimulatedPlay.isOn {
                     settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
                 }
+                // Test plays in each Quran font: UNDERSONG_QURAN_FONT=pdmsSaleem and so on.
+                if let font = ProcessInfo.processInfo.environment["UNDERSONG_QURAN_FONT"].flatMap(QuranFont.init(rawValue:)) {
+                    settings.quranFont = font
+                }
                 #endif
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
@@ -64,3 +76,44 @@ struct CapicheApp: App {
         .modelContainer(for: SavedSong.self)
     }
 }
+
+#if DEBUG
+/// Every Quran font with the text made for it (UNDERSONG_QURAN_FONTS=1), to check on a
+/// screenshot that the marks, the ayah signs and the numbers all draw.
+struct QuranFontPreview: View {
+    @State private var samples: [(QuranFont, [String])] = []
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(samples, id: \.0) { font, ayahs in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(font.title).font(.caption.weight(.semibold)).foregroundStyle(Theme.softInk)
+                        ForEach(ayahs, id: \.self) { ayah in
+                            Text(ayah)
+                                .font(.custom(font.fontName, size: 24))
+                                .lineSpacing(12)
+                                .foregroundStyle(Theme.ink)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .environment(\.layoutDirection, .rightToLeft)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(Theme.midnight)
+        .task {
+            let library = QuranLibrary()
+            var all: [(QuranFont, [String])] = []
+            for font in QuranFont.allCases {
+                // Al-Fatiha's opening, and an ayah with a sajda and pause marks (Al-Alaq 19).
+                let fatiha = await library.ayahs(surah: 1, font: font)?.prefix(2) ?? []
+                let alaq = await library.ayahs(surah: 96, font: font)?.suffix(1) ?? []
+                all.append((font, Array(fatiha) + Array(alaq)))
+            }
+            samples = all
+        }
+    }
+}
+#endif
