@@ -942,7 +942,36 @@ final class LyricsSession {
             self.listenMapTitle = title
             self.listenAlignerLocked = false
             print("[Undersong] video map for the video on screen (\(video.id)): \(map.cues.count) cues, LRCLIB \(map.recordID); finding where it is from what's heard")
+            await self.useListenMapCopy()
         }
+    }
+
+    private var listenMapCopiesTried = Set<String>()
+
+    /// The map's times are in one LRCLIB copy of the song: when another copy of the same
+    /// song is showing (a remembered one), switch to the map's, on the same line.
+    private func useListenMapCopy() async {
+        guard let map = listenAligner?.map, let shown = lyrics, shown.recordID != map.recordID, let song, phase == .following,
+              listenMapCopiesTried.insert("\(lastScreenTitle ?? "")|\(map.recordID)").inserted,
+              let copy = try? await LRCLIBClient().lyrics(recordID: map.recordID), copy.isSynced,
+              self.song?.stableKey == song.stableKey, listenAligner?.map.recordID == map.recordID else { return }
+        // The same song: most of the map's copy's lines are lines showing now.
+        let showing = Set(shown.lines.map { TextNormalizer.normalize($0.text) }.filter { !$0.isEmpty })
+        let theirs = copy.lines.map { TextNormalizer.normalize($0.text) }.filter { !$0.isEmpty }
+        let shared = theirs.filter { showing.contains($0) }.count
+        guard !theirs.isEmpty, Double(shared) / Double(theirs.count) >= 0.6 else {
+            print("[Undersong] video map: its LRCLIB \(map.recordID) isn't the song showing (\(shared) of \(theirs.count) lines shared): not used")
+            listenAligner = nil
+            return
+        }
+        // Same place: the line showing, found by its text in the map's copy.
+        let now = SessionClock.now
+        var songTime: TimeInterval?
+        if let line = currentLine, let index = copy.lines.firstIndex(where: { TextNormalizer.normalize($0.text) == TextNormalizer.normalize(line.text) }) {
+            songTime = copy.lines[index].start
+        }
+        print("[Undersong] video map: switching to its LRCLIB \(map.recordID) (\(shared) of \(theirs.count) lines shared with LRCLIB \(shown.recordID.map(String.init) ?? "-"))")
+        await present(copy, for: song, songTime: songTime.map { $0 + (SessionClock.now - now) }, sourceName: "LRCLIB")
     }
 
     /// The map in use for the video on screen, when it's for the lyrics showing and placed.
@@ -954,7 +983,9 @@ final class LyricsSession {
 
     /// The song was heard at `lyricTime` (in the lyrics' own time) at `clock`.
     private func noteHeard(lyricTime: TimeInterval, at clock: TimeInterval, weight: Double = 1) {
-        guard listenAligner != nil, listenMapTitle == lastScreenTitle, lyrics?.recordID == listenAligner?.map.recordID else { return }
+        guard listenAligner != nil, listenMapTitle == lastScreenTitle else { return }
+        // Another copy showing (the song was found after the map): switch, then listen on.
+        guard lyrics?.recordID == listenAligner?.map.recordID else { Task { await useListenMapCopy() }; return }
         let before = listenAligner?.offset
         listenAligner?.add(lyricTime: lyricTime, atClock: clock, weight: weight)
         logListenAligner(before: before, at: clock)
