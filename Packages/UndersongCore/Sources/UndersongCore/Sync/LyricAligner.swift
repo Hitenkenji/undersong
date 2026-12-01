@@ -82,8 +82,10 @@ public struct LyricAligner: Sendable {
 
     /// Aligns a recent window of heard words (ideally ~10 s) against the full lyrics.
     /// `near` biases ties toward a lyric position (the current line) so repeated choruses
-    /// resolve to the expected repetition. Returns nil when nothing meaningful matched.
-    public func align(_ heard: [HeardWord], near: Int? = nil) -> AlignmentResult? {
+    /// resolve to the expected repetition. `rate` is the version's speed against the lyrics
+    /// (0.87 for a slowed upload): heard seconds after a line's first word are that many
+    /// seconds of song. Returns nil when nothing meaningful matched.
+    public func align(_ heard: [HeardWord], near: Int? = nil, rate: Double = 1) -> AlignmentResult? {
         let h: [(String, TimeInterval)] = heard.flatMap { w in TextNormalizer.tokens(w.text).map { ($0, w.time) } }
         guard !h.isEmpty, !tokens.isEmpty else { return nil }
 
@@ -120,14 +122,14 @@ public struct LyricAligner: Sendable {
         var last: (Int, Int)?
         // Matched words whose lyric time is exact (a line's first word), newest first:
         // lyric time minus the time it was heard.
-        var anchors: [(heard: TimeInterval, offset: TimeInterval)] = []
+        var anchors: [(heard: TimeInterval, lyric: TimeInterval)] = []
         while i > 0, j > 0, score[idx(i, j)] > 0 {
             switch trace[idx(i, j)] {
             case 1:
                 if TextNormalizer.similarity(h[i - 1].0, tokens[j - 1].text) >= fuzzyThreshold {
                     matched += 1
                     if last == nil { last = (i - 1, j - 1) }
-                    if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t - h[i - 1].1)) }
+                    if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t)) }
                 }
                 i -= 1; j -= 1
             case 2: i -= 1
@@ -142,9 +144,10 @@ public struct LyricAligner: Sendable {
         // the position comes from those: up to the three newest within 12 s of the last word.
         var lyricTime = token.time
         var exactTime = token.exact
-        let near = anchors.filter { h[hi].1 - $0.heard <= 12 }.prefix(3).map(\.offset).sorted()
-        if !token.exact, !near.isEmpty {
-            lyricTime = h[hi].1 + near[near.count / 2]
+        // Where each anchor puts the last word: its line start plus the heard time since, at the version's speed.
+        let placed = anchors.filter { h[hi].1 - $0.heard <= 12 }.prefix(3).map { $0.lyric + (h[hi].1 - $0.heard) * rate }.sorted()
+        if !token.exact, !placed.isEmpty {
+            lyricTime = placed[placed.count / 2]
             exactTime = true
         }
         return AlignmentResult(lineIndex: token.line,

@@ -1548,7 +1548,8 @@ final class LyricsSession {
         guard Self.distinctWords(heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }) >= 5 else { return }
         let roman = heard.map { HeardWord(text: Transliterator.romanize($0.text, language: language, style: .casual).text, time: $0.time) }
         let aligner = LyricAligner(lyrics: tracker.lyrics)
-        let best = [aligner.align(heard), aligner.align(roman), aligner.align(inLyricsScript(heard))].compactMap { $0 }.max { $0.confidence < $1.confidence }
+        let rate = tracker.rate
+        let best = [aligner.align(heard, rate: rate), aligner.align(roman, rate: rate), aligner.align(inLyricsScript(heard), rate: rate)].compactMap { $0 }.max { $0.confidence < $1.confidence }
         guard let best, best.matchedWords >= 5, best.confidence >= 0.55, let lyricTime = best.lyricTime else {
             if now - lastPlaceLog > 10 {
                 lastPlaceLog = now
@@ -1798,7 +1799,8 @@ final class LyricsSession {
         let aligner = LyricAligner(lyrics: tracker.lyrics)
         // A chorus sung again matches each of its places: prefer the one near the line showing.
         let near = tracker.position(atClock: now)?.lineIndex
-        guard let best = [aligner.align(heard, near: near), aligner.align(roman, near: near), aligner.align(inLyricsScript(heard), near: near)]
+        let rate = tracker.rate
+        guard let best = [aligner.align(heard, near: near, rate: rate), aligner.align(roman, near: near, rate: rate), aligner.align(inLyricsScript(heard), near: near, rate: rate)]
                 .compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
               best.matchedWords >= 6, best.confidence >= 0.65, let matchedAt = best.lyricTime,
               let clockSays = tracker.lyricTime(atClock: best.heardAt) else {

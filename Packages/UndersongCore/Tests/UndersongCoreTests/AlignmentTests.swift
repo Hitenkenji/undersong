@@ -62,6 +62,16 @@ final class AlignmentTests: XCTestCase {
         XCTAssertEqual(r?.lyricTime ?? 0, 27, accuracy: 0.05)
     }
 
+    func testASlowedUploadsLaterWordsAreScaledBySpeed() {
+        // Slowed to 0.8x: "meri" (line 3's first word, song 25 s) heard at clock 105, the last
+        // word 2.5 s later is only 2 s of song on: 27 s, not 27.5 s.
+        let aligner = LyricAligner(lyrics: original)
+        let words = heard("chain bhi mera dard bhi", from: 100, step: 0.5) + heard("meri aashiqui ab tum hi ho", from: 105, step: 0.5)
+        let r = aligner.align(words, rate: 0.8)
+        XCTAssertEqual(r?.heardAt ?? 0, 107.5, accuracy: 0.001)
+        XCTAssertEqual(r?.lyricTime ?? 0, 27, accuracy: 0.05)
+    }
+
     func testStaysLockedWhenInTime() {
         var tracker = LyricsTracker(lyrics: original)
         tracker.seed(songTime: 20, atClock: 0)

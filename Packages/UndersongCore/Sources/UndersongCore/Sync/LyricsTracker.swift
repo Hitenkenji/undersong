@@ -88,7 +88,7 @@ public struct LyricsTracker: Sendable {
     /// How well a window of heard words matches these lyrics, without changing state.
     /// Used by `MedleyTracker` to decide which song of a mashup is playing.
     public func score(_ heard: [HeardWord]) -> AlignmentResult? {
-        aligner.align(heard, near: lastAlignment?.lineIndex)
+        aligner.align(heard, near: lastAlignment?.lineIndex, rate: rate)
     }
 
     /// Forget a mismatch verdict, e.g. when a mashup comes back to this song.
@@ -149,7 +149,7 @@ public struct LyricsTracker: Sendable {
     @discardableResult
     public mutating func ingest(_ heard: [HeardWord]) -> Status {
         let near = lastAlignment?.lineIndex
-        guard let result = aligner.align(heard, near: near), result.confidence >= mismatchThreshold else {
+        guard let result = aligner.align(heard, near: near, rate: rate), result.confidence >= mismatchThreshold else {
             // Only count a window as a miss if there was a decent amount of speech in it.
             let wordCount = heard.reduce(0) { $0 + TextNormalizer.tokens($1.text).count }
             if wordCount >= 4 {
