@@ -1343,7 +1343,11 @@ final class LyricsSession {
             let level = AudioListener.level(of: buffer)
             Task { @MainActor in self?.heardLevel(level) }
         }
-        singing.onWords = { [weak self] words in
+        singing.onWords = { [weak self] heard in
+            // The online words' times run a little early: measured against LRCLIB line
+            // starts on a slowed upload (0.2 to 0.35 s) and against listeners' taps (0.56 s,
+            // taps come late). Moved to when the word is sung.
+            let words = heard.map { HeardWord(text: $0.text, time: $0.time + Self.cloudWordLag) }
             Task { @MainActor in
                 guard let self else { return }
                 self.cloudWords += words
@@ -1498,6 +1502,8 @@ final class LyricsSession {
     /// Published line times mark the start of the first syllable; showing the line any
     /// later reads as late (Shan's test). Kept at zero, as a single place to tune.
     static let displayDelay: TimeInterval = 0
+    /// How much later a word is sung than its online transcript's time says.
+    nonisolated static let cloudWordLag: TimeInterval = 0.3
 
     /// The group of an earlier match that is the same song under another spelling, or
     /// this one's own.
