@@ -11,6 +11,7 @@ import Foundation
 ///   UNDERSONG_SIM_TITLE   the video's title, as YouTube shows it under the player
 ///   UNDERSONG_SIM_CHANNEL the channel's handle, e.g. @farooqgotaudio (optional)
 ///   UNDERSONG_SIM_START   seconds of the file to skip (optional)
+///   UNDERSONG_SIM_MODE    captions to caption the sound instead of following it as a song
 ///   UNDERSONG_SIM_ONLINE  0 to test with Recognise singing online off (it is on by default)
 ///   UNDERSONG_SIM_SHAZAM_ALL 1 to match song recognition every 4 s for the whole play and
 ///                         log "sim shazam: title | isrc | offset Y at T s" (for remix maps)
@@ -31,6 +32,8 @@ enum SimulatedPlay {
     #if DEBUG
     static let environment = ProcessInfo.processInfo.environment
     static var isOn: Bool { environment["UNDERSONG_SIM_AUDIO"] != nil }
+    /// UNDERSONG_SIM_MODE=captions: the test sound is captioned, not followed as a song.
+    static var captions: Bool { environment["UNDERSONG_SIM_MODE"] == "captions" }
     static var watchID: String? { environment["UNDERSONG_WATCH_ID"].flatMap { $0.isEmpty ? nil : $0 } }
     static var watchSeconds: Double? { environment["UNDERSONG_WATCH_SECONDS"].flatMap(Double.init) }
     static var watchStart: Double { environment["UNDERSONG_WATCH_START"].flatMap(Double.init) ?? 0 }
@@ -43,6 +46,7 @@ enum SimulatedPlay {
     #else
     static let isOn = false
     static let watchID: String? = nil
+    static let captions = false
     #endif
 
     #if DEBUG

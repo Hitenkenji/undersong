@@ -706,7 +706,7 @@ final class LyricsSession {
     func start(captions: Bool = false) async {
         guard !isActive else { return }
         reset()
-        isCaptions = captions
+        isCaptions = captions || (SimulatedPlay.isOn && SimulatedPlay.captions)
         // Listen offers to start screen reading when it isn't running: go by whether the
         // extension is really there, not by a flag a stopped broadcast left behind.
         isScreenReading = SharedStore.screenReadingAlive
