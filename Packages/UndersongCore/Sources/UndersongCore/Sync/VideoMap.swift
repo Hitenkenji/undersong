@@ -90,17 +90,23 @@ public enum TimingQuality {
     /// Taps closer than this to the one before are a double tap.
     public static let doubleTap: TimeInterval = 0.35
 
-    /// Sorted by video time, without double taps (the first of a pair is kept), a line
-    /// tapped twice in a row, or "no singing" twice in a row.
+    /// Sorted by video time (taps at the same moment keep their order), without slips:
+    /// of two taps closer than `doubleTap` the later one stays (a correction: "no singing"
+    /// then the line, or a redo after going back); the same line tapped again within
+    /// 1.5 s, or "no singing" twice in a row, keeps the first. A line sung twice in a row
+    /// (a remix repeating its hook) stays twice.
     public static func clean(_ cues: [VideoMap.Cue]) -> [VideoMap.Cue] {
+        let ordered = cues.enumerated().sorted { ($0.element.video, $0.offset) < ($1.element.video, $1.offset) }.map(\.element)
         var out: [VideoMap.Cue] = []
-        for cue in cues.sorted(by: { $0.video < $1.video }) {
+        for cue in ordered {
             if let last = out.last {
-                if cue.video - last.video < doubleTap { continue }
-                if cue.lyricTime == last.lyricTime { continue }
+                if cue.isBeat && last.isBeat { continue }
+                if cue.lyricTime == last.lyricTime, cue.video - last.video < 1.5 { continue }
+                if cue.video - last.video < doubleTap { out[out.count - 1] = cue; continue }
             }
             out.append(cue)
         }
+        // A pile-up of taps at one moment (a slip): only the last of them stays.
         return out
     }
 

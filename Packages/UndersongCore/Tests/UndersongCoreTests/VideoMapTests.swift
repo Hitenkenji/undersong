@@ -68,7 +68,16 @@ final class TimingQualityTests: XCTestCase {
                                     .init(video: 9, lyricTime: 14), .init(video: 10, lyricTime: 14),
                                     .init(video: 13, lyricTime: -1), .init(video: 14, lyricTime: -1), .init(video: 2, lyricTime: 6)]
         let clean = TimingQuality.clean(cues)
-        XCTAssertEqual(clean.map(\.video), [2, 5, 9, 13])
+        // 5.2 replaces 5 (the later of a double tap), 10 repeats 9's line within 1.5 s, 14 is a second "no singing".
+        XCTAssertEqual(clean.map(\.video), [2, 5.2, 9, 13])
+    }
+
+    func testABeatCorrectedToALineKeepsTheLineAndAPileUpKeepsTheLast() {
+        let cues: [VideoMap.Cue] = [.init(video: 0.58, lyricTime: 10), .init(video: 0.58, lyricTime: 14), .init(video: 0.58, lyricTime: 18),
+                                    .init(video: 159.36, lyricTime: -1), .init(video: 159.63, lyricTime: 359.38),
+                                    .init(video: 170, lyricTime: 360), .init(video: 175, lyricTime: 360)]
+        let clean = TimingQuality.clean(cues)
+        XCTAssertEqual(clean.map(\.lyricTime), [18, 359.38, 360, 360], "the hook sung twice in a row stays twice")
     }
 
     func testCarefulTimingIsPlausible() {
