@@ -74,7 +74,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
-        let clip: [Int16]? = lock.withLock {
+        let clip: (samples: [Int16], held: Int)? = lock.withLock {
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
             let keep = Int(clipSeconds * Self.sampleRate)
@@ -84,13 +84,40 @@ final class CloudSinging: @unchecked Sendable {
             guard !inFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
             inFlight = true
             lastSent = now
+            if failures > 0 {
+                unsent = 0
+                return (Array(samples.suffix(keep)), 0)
+            }
             // Everything since the last clip, when the last one took a while to come back:
             // otherwise the words said meanwhile are never heard (up to two clips' worth).
-            let take = failures > 0 ? keep : min(samples.count, max(keep, unsent))
-            unsent = 0
-            return Array(samples.suffix(take))
+            let take = min(samples.count, max(keep, unsent))
+            // Cut at the quietest moment of its last 30%, so a word (or an ayah and the
+            // translation read after it) isn't split between two clips: what follows the cut
+            // starts the next one.
+            let cut = Self.quietestPoint(in: samples, from: samples.count - take * 3 / 10)
+            unsent = samples.count - cut
+            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut)
         }
-        if let clip { send(clip, endingAt: now) }
+        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate) }
+    }
+
+    /// The middle of the quietest 30 ms from `start` to the end of `samples` (the end itself
+    /// when there's less than that).
+    static func quietestPoint(in samples: [Int16], from start: Int) -> Int {
+        let frame = Int(sampleRate * 0.03)
+        guard start >= 0, start + frame < samples.count else { return samples.count }
+        var best = Int.max, bestAt = samples.count
+        var i = start
+        while i + frame <= samples.count {
+            var energy = 0
+            for k in i..<(i + frame) {
+                let x = Int(samples[k])
+                energy += x * x
+            }
+            if energy < best { best = energy; bestAt = i + frame / 2 }
+            i += frame / 2
+        }
+        return bestAt
     }
 
     private func send(_ clip: [Int16], endingAt end: TimeInterval) {

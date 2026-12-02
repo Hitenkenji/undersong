@@ -54,6 +54,13 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(QuranIndex.withoutOpenings(heard("قل أعوذ برب الفلق")).count, 4, "أعوذ in a surah stays")
     }
 
+    func testAnOpeningCutOffAtTheWindowsStartIsLeftOutToo() {
+        let words = QuranIndex.withoutOpenings(heard("بالله من الشيطان الرجيم الرحمن علم القرآن"))
+        XCTAssertEqual(words.map(\.text), ["الرحمن", "علم", "القرآن"])
+        XCTAssertEqual(QuranIndex.withoutOpenings(heard("الحمد لله رب العالمين الرحمن الرحيم")).count, 6,
+                       "two of the basmala's words in Al-Fatiha stay")
+    }
+
     func testALongSurahIsLinedUpOnlyWhereTheHeardWordsAre() {
         // 60 ayahs of 15 words: long enough to be lined up only around the heard words.
         let long = (1...60).map { a in QuranIndex.Ayah(surah: 2, ayah: a, text: (1...15).map { "w\(a)x\($0)" }.joined(separator: " ")) }

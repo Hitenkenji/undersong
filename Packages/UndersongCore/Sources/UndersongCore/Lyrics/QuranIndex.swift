@@ -177,7 +177,9 @@ public struct QuranIndex: Sendable {
     /// so a recitation's opening words don't pull every surah toward Al-Fatiha.
     static let openings: [[String]] = ["أعوذ بالله من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map(TextNormalizer.tokens)
 
-    /// The heard words without the ta'awwudh and basmala (one word in them may be misheard).
+    /// The heard words without the ta'awwudh and basmala (one word in them may be misheard),
+    /// and without three or more of their words in a row (a window of heard words that
+    /// begins partway through one: "بالله من الشيطان الرجيم" isn't An-Nahl 98).
     public static func withoutOpenings(_ heard: [HeardWord]) -> [HeardWord] {
         let keys = heard.map { TextNormalizer.tokens($0.text).joined(separator: " ") }
         var drop = Set<Int>()
@@ -190,6 +192,15 @@ public struct QuranIndex: Sendable {
                     i += pattern.count
                 } else {
                     i += 1
+                }
+            }
+        }
+        for pattern in openings {
+            for i in keys.indices where !drop.contains(i) {
+                for p in pattern.indices where keys[i] == pattern[p] {
+                    var run = 0
+                    while i + run < keys.count, p + run < pattern.count, keys[i + run] == pattern[p + run] { run += 1 }
+                    if run >= 3 { drop.formUnion(i..<(i + run)) }
                 }
             }
         }

@@ -801,10 +801,12 @@ final class LyricsSession {
     private var lastQuranCheck: TimeInterval = 0
     /// Since when clear speech hasn't fit the surah being followed.
     private var quranMissSince: TimeInterval?
-    /// The recitation last left, for a minute and a half: the same surah heard again from
+    /// The recitation last left, for two minutes: the same surah heard again from
     /// the next ayah or so means something was said between ayahs (a translation read
     /// after each, or a talk going through the surah).
     private var quranLeft: (surah: Int, ayah: Int, heardAt: TimeInterval, at: TimeInterval)?
+    /// How long after leaving a surah its next ayahs bring it back.
+    static let quranResumeWindow: TimeInterval = 120
     /// How long other speech lasted between ayahs of the surah followed, the last few times.
     private var quranInterludes: [TimeInterval] = []
     /// The ayah the card last showed, for a simulated play's log.
@@ -833,11 +835,11 @@ final class LyricsSession {
             guard phase == .transcribing else { return }
             // The surah just left, its next ayahs heard among other speech (a translation
             // read after each ayah): back to it.
-            if let left = quranLeft, now - left.at < 90, let end = cloudWords.last?.time {
+            if let left = quranLeft, now - left.at < Self.quranResumeWindow, let end = cloudWords.last?.time {
                 // The newest words first, so the speech before them doesn't dilute the ayah.
                 for span in [5.0, 9, 14] {
                     let since = cloudWords.filter { $0.time > left.heardAt + 1 && $0.time >= end - span }
-                    if let m = index.match(since, surah: left.surah, around: left.ayah), m.ayah > left.ayah, m.ayah <= left.ayah + 3 {
+                    if let m = index.match(since, surah: left.surah, around: left.ayah), m.ayah > left.ayah {
                         showQuran(m, at: now)
                         return
                     }
@@ -927,9 +929,10 @@ final class LyricsSession {
         // captions of it stay in the transcript, after the ayahs heard before.
         let heardAt = cloudWords.last?.time ?? now
         var interlude: TimeInterval?
-        if quranFollow == nil, let left = quranLeft, left.surah == m.surah, now - left.at < 90,
-           (left.ayah...(left.ayah + 3)).contains(m.ayah) {
-            interlude = max(0, heardAt - left.heardAt - 3)
+        if quranFollow == nil, let left = quranLeft, left.surah == m.surah, now - left.at < Self.quranResumeWindow,
+           ((left.ayah + 1)...(left.ayah + 6)).contains(m.ayah) {
+            // Ayahs may have gone unheard between: the time between, shared among them.
+            interlude = max(0, heardAt - left.heardAt - 3) / Double(m.ayah - left.ayah)
             print("[Undersong] quran: surah \(m.surah) again from ayah \(m.ayah) after ayah \(left.ayah)")
         } else if quranFollow?.surah != m.surah {
             quranInterludes = []
