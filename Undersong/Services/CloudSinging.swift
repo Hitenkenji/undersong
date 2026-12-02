@@ -40,6 +40,8 @@ final class CloudSinging: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Int16] = []
     private var samplesEndClock: TimeInterval = 0
+    /// Samples heard since the last clip was cut.
+    private var unsent = 0
     private var lastSent: TimeInterval = 0
     private var inFlight = false
     private var converter: AVAudioConverter?
@@ -52,7 +54,10 @@ final class CloudSinging: @unchecked Sendable {
         appendLock.lock()
         defer { appendLock.unlock() }
         guard isWanted else {
-            lock.withLock { samples.removeAll(keepingCapacity: true) }
+            lock.withLock {
+                samples.removeAll(keepingCapacity: true)
+                unsent = 0
+            }
             return
         }
         if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
@@ -71,6 +76,7 @@ final class CloudSinging: @unchecked Sendable {
         let now = SessionClock.now
         let clip: [Int16]? = lock.withLock {
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+            unsent += Int(out.frameLength)
             let keep = Int(clipSeconds * Self.sampleRate)
             if samples.count > keep * 2 { samples.removeFirst(samples.count - keep * 2) }
             samplesEndClock = now
@@ -78,7 +84,11 @@ final class CloudSinging: @unchecked Sendable {
             guard !inFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
             inFlight = true
             lastSent = now
-            return Array(samples.suffix(keep))
+            // Everything since the last clip, when the last one took a while to come back:
+            // otherwise the words said meanwhile are never heard (up to two clips' worth).
+            let take = failures > 0 ? keep : min(samples.count, max(keep, unsent))
+            unsent = 0
+            return Array(samples.suffix(take))
         }
         if let clip { send(clip, endingAt: now) }
     }
