@@ -47,8 +47,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Audio is processed on your iPhone and never stored."
-        NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text on your iPhone, so it can line up lyrics or translate songs that have none."
+        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Nothing it hears is recorded or kept."
+        NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text, so it can line up lyrics or translate songs that have none."
         NSAppleMusicUsageDescription: "UnderSong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
         CFBundleURLTypes:
           - CFBundleURLName: com.undersong.app
@@ -99,8 +99,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "Capiche listens to what's being said around you so it can write it out and translate it. Audio is processed as you listen and never stored."
-        NSSpeechRecognitionUsageDescription: "Capiche turns the speech it hears into text on your iPhone so it can show and translate it."
+        NSMicrophoneUsageDescription: "Capiche listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche's server to be written out, and are never kept."
+        NSSpeechRecognitionUsageDescription: "Capiche turns the speech it hears into text so it can show and translate it."
         # Quran fonts (Capiche/Resources/Fonts): the King Fahd Complex's Uthmani Hafs and
         # Nastaleeq, Amiri Quran and Scheherazade New (SIL OFL), PDMS Saleem (IndoPak).
         UIAppFonts:

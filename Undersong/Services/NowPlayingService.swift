@@ -1,3 +1,4 @@
+import AVFoundation
 import MediaPlayer
 import UndersongCore
 
@@ -14,6 +15,14 @@ enum NowPlayingService {
         await withCheckedContinuation { cont in
             MPMediaLibrary.requestAuthorization { cont.resume(returning: $0 == .authorized) }
         }
+    }
+
+    /// Asked only when it's needed: the song plays through headphones, so the mic can't hear
+    /// it and Apple Music is the one way to follow it.
+    static var shouldAsk: Bool {
+        guard MPMediaLibrary.authorizationStatus() == .notDetermined else { return false }
+        let headphones: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .usbAudio]
+        return AVAudioSession.sharedInstance().currentRoute.outputs.contains { headphones.contains($0.portType) }
     }
 
     static func appleMusic() -> Snapshot? {

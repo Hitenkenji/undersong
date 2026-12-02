@@ -54,32 +54,46 @@ private struct LanguagesStep: View {
 
     var body: some View {
         @Bindable var settings = settings
-        VStack(alignment: .leading, spacing: 20) {
-            Spacer().frame(height: 40)
-            Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
-            Text("Pick the languages of your music. UnderSong listens for these first.")
-                .foregroundStyle(Theme.softInk)
-            FlowChips(all: SongLanguage.allCases.filter { $0 != settings.targetLanguage },
-                      selected: settings.listeningLanguages) { lang in
-                if let i = settings.listeningLanguages.firstIndex(of: lang) {
-                    settings.listeningLanguages.remove(at: i)
-                } else {
-                    settings.listeningLanguages.append(lang)
+        // Every language doesn't fit on one screen: the list scrolls, Continue stays put.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
+                Text("Pick the languages of your music. UnderSong listens for these first.")
+                    .foregroundStyle(Theme.softInk)
+                HStack {
+                    Text("Translate into").font(.headline).foregroundStyle(Theme.ink)
+                    Spacer()
+                    Picker("Translate into", selection: $settings.targetLanguage) {
+                        ForEach(SongLanguage.allCases) { lang in
+                            Text(lang.nativeName == lang.displayName ? lang.displayName : "\(lang.displayName) · \(lang.nativeName)").tag(lang)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                }
+                FlowChips(all: SongLanguage.allCases.filter { $0 != settings.targetLanguage },
+                          selected: settings.listeningLanguages) { lang in
+                    if let i = settings.listeningLanguages.firstIndex(of: lang) {
+                        settings.listeningLanguages.remove(at: i)
+                    } else {
+                        settings.listeningLanguages.append(lang)
+                    }
                 }
             }
-            Text("Translate into").font(.headline).foregroundStyle(Theme.ink).padding(.top, 8)
-            Picker("Translate into", selection: $settings.targetLanguage) {
-                ForEach(SongLanguage.allCases) { Text("\($0.displayName) · \($0.nativeName)").tag($0) }
-            }
-            .pickerStyle(.menu)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            Spacer()
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+        }
+        .scrollIndicators(.hidden)
+        .safeAreaInset(edge: .bottom) {
             Button("Continue", action: onNext).buttonStyle(PrimaryButtonStyle())
                 .disabled(settings.listeningLanguages.isEmpty)
-            Spacer().frame(height: 60)
+                .padding(.horizontal, 28)
+                .padding(.top, 12)
+                // Clear of the page dots below it.
+                .padding(.bottom, 48)
         }
-        .padding(.horizontal, 28)
     }
 }
 
@@ -185,17 +199,17 @@ private struct MicrophoneStep: View {
             Text("UnderSong listens to the music").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 14) {
                 point("waveform", "It hears the song through the microphone to find it and keep the words in time.")
-                point("lock.shield", "Audio is processed on your iPhone and never stored or uploaded.")
+                point("lock.shield", "Nothing it hears is recorded or kept. To name a song, Shazam gets a fingerprint of the sound, not the sound itself.")
                 point("stop.circle", "It only listens while you ask it to, and stops when the music stops.")
                 point("headphones", "With headphones the mic can't hear the song. Use Apple Music or paste the lyrics instead.")
             }
             Spacer()
             Button(asked ? "Continue" : "Allow microphone") {
                 if asked { onNext(); return }
+                // Just the microphone here. Speech recognition is asked the first time UnderSong
+                // listens, and Apple Music only when a song plays through headphones.
                 Task {
                     _ = await AudioListener.requestPermission()
-                    _ = await LiveTranscriber.requestPermission()
-                    _ = await NowPlayingService.requestPermission()
                     asked = true
                     onNext()
                 }

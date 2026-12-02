@@ -12,166 +12,186 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
-                Section("Languages") {
-                    Picker("Translate into", selection: $settings.targetLanguage) {
-                        ForEach(SongLanguage.allCases) { Text($0.displayName).tag($0) }
-                    }
-                    NavigationLink {
-                        LanguageListEditor()
-                    } label: {
-                        LabeledContent("Music I listen to", value: settings.listeningLanguages.map(\.displayName).joined(separator: ", "))
-                    }
-                }
-
-                Section {
-                    Toggle("Original lyrics", isOn: $settings.showOriginal)
-                    Toggle("Translation", isOn: $settings.showTranslation)
-                    Toggle("Karaoke (sing-along spelling)", isOn: $settings.showKaraoke)
-                    Picker("Spelling style", selection: $settings.romanizationStyle) {
-                        Text("Casual (dil, mohabbat)").tag(RomanizationStyle.casual)
-                        Text("Learner (with accents)").tag(RomanizationStyle.scholarly)
-                    }
-                    Toggle("Slow mode: show lines early", isOn: $settings.slowMode)
-                    VStack(alignment: .leading) {
-                        Text("Text size")
-                        Slider(value: $settings.textScale, in: 0.8...1.5, step: 0.05)
-                    }
-                } header: {
-                    Text("Lyrics card")
-                }
-
-                Section {
-                    Picker("Shape", selection: $settings.pipLayout) {
-                        ForEach(PiPLayout.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Look", selection: $settings.cardStyle) {
-                        ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Color")
-                            Spacer()
-                            Text(settings.pipColor.title).foregroundStyle(.secondary)
+                // Frosted rows like the cards on every other screen, not iOS's near-black ones.
+                Group {
+                    Section("Languages") {
+                        Picker("Translate into", selection: $settings.targetLanguage) {
+                            ForEach(SongLanguage.allCases) { Text($0.displayName).tag($0) }
                         }
-                        PiPColorPicker(selection: $settings.pipColor)
-                    }
-                    VStack(alignment: .leading) {
-                        Text("Background")
-                        Slider(value: $settings.pipBackground, in: 0...1) {
-                            Text("Background")
-                        } minimumValueLabel: {
-                            Text("Subtle").font(.caption)
-                        } maximumValueLabel: {
-                            Text("Bold").font(.caption)
+                        NavigationLink {
+                            LanguageListEditor()
+                        } label: {
+                            LabeledContent("Music I listen to", value: settings.listeningLanguages.map(\.displayName).joined(separator: ", "))
                         }
                     }
-                    VStack(alignment: .leading) {
-                        Text("Text size")
-                        Slider(value: $settings.pipTextScale, in: 0.8...1.6, step: 0.1) {
+
+                    Section {
+                        Toggle("Original lyrics", isOn: $settings.showOriginal)
+                        Toggle("Translation", isOn: $settings.showTranslation)
+                        Toggle("Karaoke (sing-along spelling)", isOn: $settings.showKaraoke)
+                        Picker("Spelling style", selection: $settings.romanizationStyle) {
+                            Text("Casual (dil, mohabbat)").tag(RomanizationStyle.casual)
+                            Text("Learner (with accents)").tag(RomanizationStyle.scholarly)
+                        }
+                        Toggle("Show each line a moment early", isOn: $settings.slowMode)
+                        VStack(alignment: .leading) {
                             Text("Text size")
-                        } minimumValueLabel: {
-                            Image(systemName: "textformat.size.smaller")
-                        } maximumValueLabel: {
-                            Image(systemName: "textformat.size.larger")
-                        }
-                    }
-                    Toggle("Lock Screen and Dynamic Island", isOn: $settings.liveActivityEnabled)
-                } header: {
-                    Text("Floating window")
-                } footer: {
-                    Text("The floating window works over YouTube and any other app. The Video colours match YouTube's dark and light themes. Compact strip shows just the current line in a thin bar. iPhone's Picture in Picture can't be see-through, so turn the background down for plain black behind the words, and pinch the window or swipe it to the edge to hide it. In Safari, the UnderSong extension gives you a truly transparent overlay.")
-                }
-
-                Section {
-                    ForEach(settings.listeningLanguages.filter { DisplayScript.options(for: $0.script, language: $0).count > 1 }, id: \.self) { language in
-                        Picker(language.displayName, selection: Binding(
-                            get: { settings.displayScript(for: language) },
-                            set: { settings.setDisplayScript($0, for: language) })) {
-                            ForEach(DisplayScript.options(for: language.script, language: language)) { option in
-                                Text(option == .original ? "As written" : option.label).tag(option)
+                            Slider(value: $settings.textScale, in: 0.8...1.5, step: 0.05) {
+                                Text("Text size")
+                            } minimumValueLabel: {
+                                Image(systemName: "textformat.size.smaller")
+                            } maximumValueLabel: {
+                                Image(systemName: "textformat.size.larger")
                             }
                         }
+                    } header: {
+                        Text("Lyrics card")
+                    } footer: {
+                        Text("Showing lines early gives you time to read a line before it's sung.")
                     }
-                } header: {
-                    Text("Show lyrics in")
-                } footer: {
-                    Text("For example, show Hindi songs in Urdu letters, or Urdu songs in Hindi letters. The words stay the same, so meaning and rhyme don't change. You can also switch from the lyrics card.")
-                }
 
-                Section {
-                    Toggle("Use community lyrics (LRCLIB)", isOn: $settings.useCommunityLyrics)
-                } header: {
-                    Text("Lyrics sources")
-                } footer: {
-                    Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
-                }
-
-                Section {
-                    Toggle("Share what works", isOn: $settings.shareWhatWorks)
-                } footer: {
-                    Text("Once a video's lyrics are confirmed, UnderSong remembers the song, which copy of its lyrics fit, and how its timing lines up, so the next play is instant. When on, this is shared with anyone who plays the same video or song, and you get theirs. Only the video's title, the song's name and the timing are shared, never lyrics, audio or anything about you.")
-                }
-
-                Section {
-                    NavigationLink {
-                        CaptionsHowToScreen()
-                    } label: {
-                        Label("Turn on closed captions", systemImage: "captions.bubble")
+                    Section {
+                        Picker("Shape", selection: $settings.pipLayout) {
+                            ForEach(PiPLayout.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Picker("Look", selection: $settings.cardStyle) {
+                            ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Color")
+                                Spacer()
+                                Text(settings.pipColor.title).foregroundStyle(.secondary)
+                            }
+                            PiPColorPicker(selection: $settings.pipColor)
+                        }
+                        VStack(alignment: .leading) {
+                            Text("Background")
+                            Slider(value: $settings.pipBackground, in: 0...1) {
+                                Text("Background")
+                            } minimumValueLabel: {
+                                Text("Subtle").font(.caption)
+                            } maximumValueLabel: {
+                                Text("Bold").font(.caption)
+                            }
+                        }
+                        VStack(alignment: .leading) {
+                            Text("Text size")
+                            Slider(value: $settings.pipTextScale, in: 0.8...1.6, step: 0.1) {
+                                Text("Text size")
+                            } minimumValueLabel: {
+                                Image(systemName: "textformat.size.smaller")
+                            } maximumValueLabel: {
+                                Image(systemName: "textformat.size.larger")
+                            }
+                        }
+                        Toggle("Lock Screen and Dynamic Island", isOn: $settings.liveActivityEnabled)
+                    } header: {
+                        Text("Floating window")
+                    } footer: {
+                        Text("Shows the lyrics over YouTube and other apps. Pinch it smaller or swipe it to the edge to tuck it away. In Safari, the UnderSong extension gives a see-through overlay instead.")
                     }
-                    Toggle("Remind me when a video has captions", isOn: Binding(get: { !settings.captionsTipOff },
-                                                                               set: { settings.captionsTipOff = !$0 }))
-                    Toggle("Read Hindi, Urdu and other captions online", isOn: $settings.readCaptionsOnline)
-                    Toggle("Start screen reading with Listen", isOn: $settings.startScreenReadingWithListen)
-                } header: {
-                    Text("Captions")
-                } footer: {
-                    Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, UnderSong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to UnderSong's server to be read by Google's text reader. Pictures aren't kept.")
-                }
 
-                Section {
-                    Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
-                } footer: {
-                    Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: audio stays on your iPhone.")
-                }
-
-                Section("UnderSong Pro") {
-                    LabeledContent("Plan", value: planLabel)
-                    if store.entitlement.isPro {
-                        Button("Manage subscription") { manageSubscriptions = true }
-                    } else {
-                        Button("See Pro plans") { session.showPaywall = true }
+                    Section {
+                        ForEach(settings.listeningLanguages.filter { DisplayScript.options(for: $0.script, language: $0).count > 1 }, id: \.self) { language in
+                            Picker(language.displayName, selection: Binding(
+                                get: { settings.displayScript(for: language) },
+                                set: { settings.setDisplayScript($0, for: language) })) {
+                                ForEach(DisplayScript.options(for: language.script, language: language)) { option in
+                                    Text(option == .original ? "As written" : option.label).tag(option)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Show lyrics in")
+                    } footer: {
+                        Text("\"As written\" keeps each song's own alphabet. Or show Hindi songs in Urdu letters, Urdu songs in Hindi letters, and so on: the words stay the same, only the letters change. You can also switch from the lyrics card.")
                     }
-                    Button("Restore purchases") { Task { await store.restore() } }
-                }
 
-                Section("Privacy") {
-                    Label("Audio is processed on this iPhone and never stored.", systemImage: "lock.shield")
-                    Label("Your library and translations stay on this device.", systemImage: "iphone")
-                    Link("Privacy policy", destination: URL(string: "https://undersong.app/privacy")!)
-                }
+                    Section {
+                        Toggle("Use community lyrics (LRCLIB)", isOn: $settings.useCommunityLyrics)
+                    } header: {
+                        Text("Lyrics sources")
+                    } footer: {
+                        Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
+                    }
 
-                #if DEBUG
-                Section {
-                    Toggle("Send test logs", isOn: Binding(
-                        get: { TestLog.isOn },
-                        set: { UserDefaults.standard.set(!$0, forKey: TestLog.offKey) }))
-                } header: {
-                    Text("Test build")
-                } footer: {
-                    Text("Sends what UnderSong decided on each play (the title it read, the lyrics it chose, how the timing went, your ratings) so problems can be fixed. No audio and no lyrics. Only in test builds, never in the App Store version.")
-                }
-                #endif
+                    Section {
+                        Toggle("Share what works", isOn: $settings.shareWhatWorks)
+                    } footer: {
+                        Text("Once a video's lyrics are confirmed, UnderSong remembers the song, which copy of its lyrics fit, and how its timing lines up, so the next play is instant. When on, this is shared with anyone who plays the same video or song, and you get theirs. Only the video's title, the song's name and the timing are shared, never lyrics, audio or anything about you.")
+                    }
 
-                Section {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Section {
+                        NavigationLink {
+                            CaptionsHowToScreen()
+                        } label: {
+                            Label("Turn on closed captions", systemImage: "captions.bubble")
+                        }
+                        Toggle("Remind me when a video has captions", isOn: Binding(get: { !settings.captionsTipOff },
+                                                                                   set: { settings.captionsTipOff = !$0 }))
+                        Toggle("Read Hindi, Urdu and other captions online", isOn: $settings.readCaptionsOnline)
+                        Toggle("Start screen reading with Listen", isOn: $settings.startScreenReadingWithListen)
+                    } header: {
+                        Text("Captions")
+                    } footer: {
+                        Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, UnderSong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to UnderSong's server to be read by Google's text reader. Pictures aren't kept.")
+                    }
+
+                    Section {
+                        Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
+                    } footer: {
+                        Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: no clips leave your iPhone.")
+                    }
+
+                    Section("UnderSong Pro") {
+                        LabeledContent("Plan", value: planLabel)
+                        if store.entitlement.isPro {
+                            Button("Manage subscription") { manageSubscriptions = true }
+                        } else {
+                            Button("See Pro plans") { session.showPaywall = true }
+                        }
+                        Button("Restore purchases") { Task { await store.restore() } }
+                    }
+
+                    Section("Privacy") {
+                        Label("Nothing UnderSong hears is recorded or kept.", systemImage: "lock.shield")
+                        Label("Your library and translations stay on this device.", systemImage: "iphone")
+                        Link("Privacy policy", destination: URL(string: "https://undersong.app/privacy")!)
+                    }
+
+                    #if DEBUG
+                    Section {
+                        Toggle("Send test logs", isOn: Binding(
+                            get: { TestLog.isOn },
+                            set: { UserDefaults.standard.set(!$0, forKey: TestLog.offKey) }))
+                    } header: {
+                        Text("Test build")
+                    } footer: {
+                        Text("Sends what UnderSong decided on each play (the title it read, the lyrics it chose, how the timing went, your ratings) so problems can be fixed. No audio and no lyrics. Only in test builds, never in the App Store version.")
+                    }
+                    #endif
+
+                    Section {
+                        LabeledContent("Version", value: Self.version)
+                    }
                 }
+                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
             }
             .scrollContentBackground(.hidden)
             .background(GlowBackground())
             .navigationTitle("Settings")
             .manageSubscriptionsSheet(isPresented: $manageSubscriptions)
         }
+    }
+
+    /// "1.0 (2)": with the build, which testers report bugs against.
+    private static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? ""
+        guard let build = info["CFBundleVersion"] as? String, !build.isEmpty else { return short }
+        return "\(short) (\(build))"
     }
 
     private var planLabel: String {

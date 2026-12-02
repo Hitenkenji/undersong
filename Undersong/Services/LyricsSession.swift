@@ -769,6 +769,9 @@ final class LyricsSession {
             return
         }
         // Apple Music knows the exact song and position, even with headphones or on a call.
+        if !SimulatedPlay.isOn, embeddedVideo == nil, NowPlayingService.shouldAsk {
+            _ = await NowPlayingService.requestPermission()
+        }
         await syncWithAppleMusic()
     }
 
