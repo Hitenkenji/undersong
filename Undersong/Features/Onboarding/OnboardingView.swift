@@ -54,24 +54,27 @@ private struct LanguagesStep: View {
 
     var body: some View {
         @Bindable var settings = settings
-        // Every language doesn't fit on one screen: the list scrolls, Continue stays put.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
-                Text("Pick the languages of your music. UnderSong listens for these first.")
-                    .foregroundStyle(Theme.softInk)
-                HStack {
-                    Text("Translate into").font(.headline).foregroundStyle(Theme.ink)
-                    Spacer()
-                    Picker("Translate into", selection: $settings.targetLanguage) {
-                        ForEach(SongLanguage.allCases) { lang in
-                            Text(lang.nativeName == lang.displayName ? lang.displayName : "\(lang.displayName) · \(lang.nativeName)").tag(lang)
-                        }
+        // Every language doesn't fit on one screen: the chips scroll between the heading and
+        // Continue, which stays put (laid out like the captions page, whose Continue works:
+        // a page that is itself a scroll view didn't turn when Continue was tapped).
+        VStack(alignment: .leading, spacing: 16) {
+            Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
+                .padding(.top, 24)
+            Text("Pick the languages of your music. UnderSong listens for these first.")
+                .foregroundStyle(Theme.softInk)
+            HStack {
+                Text("Translate into").font(.headline).foregroundStyle(Theme.ink)
+                Spacer()
+                Picker("Translate into", selection: $settings.targetLanguage) {
+                    ForEach(SongLanguage.allCases) { lang in
+                        Text(lang.nativeName == lang.displayName ? lang.displayName : "\(lang.displayName) · \(lang.nativeName)").tag(lang)
                     }
-                    .pickerStyle(.menu)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
                 }
+                .pickerStyle(.menu)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            ScrollView {
                 FlowChips(all: SongLanguage.allCases.filter { $0 != settings.targetLanguage },
                           selected: settings.listeningLanguages) { lang in
                     if let i = settings.listeningLanguages.firstIndex(of: lang) {
@@ -80,20 +83,19 @@ private struct LanguagesStep: View {
                         settings.listeningLanguages.append(lang)
                     }
                 }
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 24)
-            .padding(.bottom, 16)
-        }
-        .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom) {
+            .scrollIndicators(.hidden)
+            // The list fades out above Continue rather than running under it.
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.92),
+                                       .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            }
             Button("Continue", action: onNext).buttonStyle(PrimaryButtonStyle())
                 .disabled(settings.listeningLanguages.isEmpty)
-                .padding(.horizontal, 28)
-                .padding(.top, 12)
-                // Clear of the page dots below it.
-                .padding(.bottom, 48)
+            Spacer().frame(height: 60)
         }
+        .padding(.horizontal, 28)
     }
 }
 
