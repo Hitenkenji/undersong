@@ -831,6 +831,18 @@ final class LyricsSession {
         let heard = cloud.isEmpty ? transcriber.window(seconds: 20) : cloud
         guard var follow = quranFollow else {
             guard phase == .transcribing else { return }
+            // The surah just left, its next ayahs heard among other speech (a translation
+            // read after each ayah): back to it.
+            if let left = quranLeft, now - left.at < 90, let end = cloudWords.last?.time {
+                // The newest words first, so the speech before them doesn't dilute the ayah.
+                for span in [5.0, 9, 14] {
+                    let since = cloudWords.filter { $0.time > left.heardAt + 1 && $0.time >= end - span }
+                    if let m = index.match(since, surah: left.surah, around: left.ayah), m.ayah > left.ayah, m.ayah <= left.ayah + 3 {
+                        showQuran(m, at: now)
+                        return
+                    }
+                }
+            }
             // The last 10 s first, when nearly all of it is one passage: the recitation shows
             // as soon as a few words of it are in. Then the last 20 s, more loosely.
             // Only when most of what's heard is words of the Quran: lining words up is
@@ -889,8 +901,10 @@ final class LyricsSession {
         let since = quranMissSince ?? now
         quranMissSince = since
         // With a translation after each ayah, the next ayah comes after about as long as
-        // the translations have taken.
-        let patience = follow.waitsBetweenAyahs ? min(40, max(12, (quranInterludes.max() ?? 20) * 1.5)) : 8
+        // the translations have taken. Words like the Quran's that don't fit (a slow
+        // reciter, misheard) are still the recitation: only other speech ends it soon.
+        var patience = follow.waitsBetweenAyahs ? min(40, max(12, (quranInterludes.max() ?? 20) * 1.5)) : 8
+        if index.quranicShare(recent) >= 0.6 { patience = max(patience, 25) }
         if now - since > patience { leaveQuran(since: since) }
     }
 

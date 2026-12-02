@@ -158,6 +158,20 @@ public struct QuranIndex: Sendable {
         return votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(top).map(\.key)
     }
 
+    /// The heard words' place in one surah around `ayah` (one before, six after), counting
+    /// only the words of the Quran among them: a recitation picked up again with other
+    /// speech around it (a translation read after each ayah, a talk going through it).
+    public func match(_ heard: [HeardWord], surah: Int, around ayah: Int,
+                      minimumWords: Int = 3, minimumConfidence: Double = 0.6) -> Match? {
+        let words = Self.folded(heard.filter { quranicShare([$0]) > 0 })
+        let lo = max(1, ayah - 1)
+        guard !words.isEmpty, let lyrics = matchLyrics(surah: surah, ayahs: lo...(ayah + 6)),
+              let r = LyricAligner(lyrics: lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
+              r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
+        return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
+                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex)
+    }
+
     /// What reciters say before a surah, which isn't part of it: the ta'awwudh and the
     /// basmala (Al-Fatiha's first ayah, and in An-Naml 30). Left out when finding the surah,
     /// so a recitation's opening words don't pull every surah toward Al-Fatiha.

@@ -103,6 +103,17 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertNil(rahman.match(quick, minimumWords: 4, minimumConfidence: 0.6))
     }
 
+    func testARecitationIsPickedUpAgainAmongOtherSpeech() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayah 2's meaning read in Urdu, then ayah 3.
+        let m = alAla.match(heard("جس نے پیدا کیا پھر ٹھیک بنایا والذی قدر فهدی"), surah: 87, around: 2)
+        XCTAssertEqual(m?.ayah, 3)
+        XCTAssertNil(alAla.match(heard("جس نے پیدا کیا پھر ٹھیک بنایا"), surah: 87, around: 2))
+    }
+
     func testTheArticleIsFoldedAway() {
         XCTAssertEqual(QuranIndex.fold("الرحمن علم القرآن"), QuranIndex.fold("رحمن علم قرآن"))
         XCTAssertEqual(QuranIndex.fold("الله"), "الله", "a short word keeps its letters")
