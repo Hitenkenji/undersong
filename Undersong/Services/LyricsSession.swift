@@ -912,7 +912,12 @@ final class LyricsSession {
             quranInterludes = []
         }
         quranLeft = nil
-        if quranFollow == nil, phase == .transcribing { captionsBeforeQuran = lyrics }
+        if quranFollow == nil, phase == .transcribing {
+            captionsBeforeQuran = lyrics
+        } else if let current = quranFollow, current.surah != m.surah {
+            // Another surah (the next rak'ah of a prayer): the one before joins the transcript.
+            captionsBeforeQuran = captionsWithRecited()
+        }
         print("[Undersong] quran: surah \(m.surah), ayah \(m.ayah) (\(m.matchedWords) words, \(Int(m.confidence * 100))%)"
               + (SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : ""))
         // The same surah from another place: it stays on screen, with the ayahs heard so far
@@ -975,14 +980,11 @@ final class LyricsSession {
         Task { await fillQuran(surah: follow.surah) }
     }
 
-    /// The recitation is over: back to captions, with the ayahs heard in the transcript and
-    /// what's been said since it ended.
-    private func leaveQuran(since: TimeInterval) {
-        guard let follow = quranFollow else { return }
-        print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions")
+    /// The captions written before the recitation, then the ayahs heard of the surah being
+    /// followed, with the few between them that were recited but not caught.
+    private func captionsWithRecited() -> Lyrics {
         let surahLines = lyrics?.lines ?? []
         var captions = captionsBeforeQuran ?? Lyrics(lines: [], language: spokenLanguage ?? settings.listeningLanguages.first, source: .audio)
-        // The ayahs heard, with the few between them that were recited but not caught.
         var recited: [Int] = []
         for ayah in Set(quranHeard).sorted() {
             if let previous = recited.last, ayah - previous > 1, ayah - previous <= 4 { recited += (previous + 1)..<ayah }
@@ -993,6 +995,15 @@ final class LyricsSession {
             captions.lines.append(LyricLine(id: captions.lines.count, start: nil, text: line.text, translation: line.translation,
                                             transliteration: line.transliteration, source: .audio))
         }
+        return captions
+    }
+
+    /// The recitation is over: back to captions, with the ayahs heard in the transcript and
+    /// what's been said since it ended.
+    private func leaveQuran(since: TimeInterval) {
+        guard let follow = quranFollow else { return }
+        print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions")
+        let captions = captionsWithRecited()
         quranLeft = (follow.surah, follow.ayah, follow.heardAt, SessionClock.now)
         quranFollow = nil
         quranHeard = []
