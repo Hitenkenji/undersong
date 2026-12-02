@@ -76,9 +76,18 @@ public struct QuranIndex: Sendable {
             var w = word
             if w.count > 3, w.hasSuffix("اه") { w.removeLast() }
             if w.count > 2, w.hasSuffix("ی") { w.removeLast(); w.append("ا") }
-            if w.count >= 5, w.hasPrefix("ال") { w.removeFirst(2) }
+            if w.count >= 6, w.hasPrefix("وال") || w.hasPrefix("فال") { w.removeFirst(3) }
+            else if w.count >= 5, w.hasPrefix("ال") { w.removeFirst(2) }
             return w
         }
+    }
+
+    /// Lines heard words up with folded ayahs. Folded words are short, so one letter
+    /// misheard in a three-letter word ("شجو" for شجر) still counts as a near match.
+    public static func aligner(_ lyrics: Lyrics) -> LyricAligner {
+        var aligner = LyricAligner(lyrics: lyrics)
+        aligner.fuzzyThreshold = 0.66
+        return aligner
     }
 
     /// A pause this long between heard words (a reciter's breath between ayahs, a clip that
@@ -166,7 +175,7 @@ public struct QuranIndex: Sendable {
         let words = Self.folded(heard.filter { quranicShare([$0]) > 0 })
         let lo = max(1, ayah - 1)
         guard !words.isEmpty, let lyrics = matchLyrics(surah: surah, ayahs: lo...(ayah + 6)),
-              let r = LyricAligner(lyrics: lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
+              let r = Self.aligner(lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
               r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
         return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
                      firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex)
@@ -215,7 +224,7 @@ public struct QuranIndex: Sendable {
         for surah in candidateSurahs(for: heard) {
             let range = region(of: surah, for: heard)
             guard let lyrics = matchLyrics(surah: surah, ayahs: range),
-                  let r = LyricAligner(lyrics: lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
+                  let r = Self.aligner(lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }
             let first = range.lowerBound
             let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,

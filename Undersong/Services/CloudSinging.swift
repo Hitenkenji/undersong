@@ -32,6 +32,9 @@ final class CloudSinging: @unchecked Sendable {
     private var lastProbe: TimeInterval = -1000
     /// Whether a clip that reads like the prompt's word list is dropped (see `repeatsPrompt`).
     var checksPromptEcho = true
+    /// Captions: whether text heard in another language is mostly words of the Quran. Such a
+    /// clip is heard again as Arabic (a recitation written in Urdu letters, or half lost).
+    var looksQuranic: (@Sendable (String) -> Bool)?
     static let probeEvery: TimeInterval = 15
 
     static let sampleRate = 16_000.0
@@ -101,12 +104,13 @@ final class CloudSinging: @unchecked Sendable {
         if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate) }
     }
 
-    /// The middle of the quietest 30 ms from `start` to the end of `samples` (the end itself
-    /// when there's less than that).
+    /// The middle of the quietest 150 ms from `start` to the end of `samples` (the end itself
+    /// when there's less than that). A pause between words lasts that long; the hush of a
+    /// consonant inside a word doesn't, so a clip isn't cut mid-word.
     static func quietestPoint(in samples: [Int16], from start: Int) -> Int {
-        let frame = Int(sampleRate * 0.03)
-        guard start >= 0, start + frame < samples.count else { return samples.count }
-        var best = Int.max, bestAt = samples.count
+        let frame = Int(sampleRate * 0.03), span = 5
+        guard start >= 0, start + frame * span < samples.count else { return samples.count }
+        var energies: [Int] = []
         var i = start
         while i + frame <= samples.count {
             var energy = 0
@@ -114,10 +118,16 @@ final class CloudSinging: @unchecked Sendable {
                 let x = Int(samples[k])
                 energy += x * x
             }
-            if energy < best { best = energy; bestAt = i + frame / 2 }
-            i += frame / 2
+            energies.append(energy)
+            i += frame
         }
-        return bestAt
+        var sum = energies.prefix(span).reduce(0, +)
+        var best = sum, bestFirst = 0
+        for first in 1..<max(1, energies.count - span + 1) {
+            sum += energies[first + span - 1] - energies[first - 1]
+            if sum < best { best = sum; bestFirst = first }
+        }
+        return start + bestFirst * frame + span * frame / 2
     }
 
     private func send(_ clip: [Int16], endingAt end: TimeInterval) {
@@ -134,6 +144,10 @@ final class CloudSinging: @unchecked Sendable {
         if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { return }
+        // The same clip heard as Arabic, without the hints in the spoken language.
+        var arabic = components
+        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" } + [URLQueryItem(name: "language", value: "ar")]
+        let arabicURL = language == "ar" ? nil : arabic.url
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
@@ -171,8 +185,23 @@ final class CloudSinging: @unchecked Sendable {
                 return
             }
             self?.lock.withLock { self?.failures = 0 }
-            let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var used = body
+            var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // A recitation heard in another language (Urdu letters, or half of it lost): heard
+            // again as Arabic, and that's what's used.
+            if let arabicURL, !text.isEmpty, self?.looksQuranic?(text) == true {
+                var again = request
+                again.url = arabicURL
+                if let (data, response) = try? await URLSession.shared.data(for: again),
+                   (response as? HTTPURLResponse)?.statusCode == 200,
+                   let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty {
+                    print("[Undersong] singing online: heard again as Arabic: \(arabicText.prefix(80))")
+                    used = heard
+                    text = arabicText
+                }
+            }
             // Sent with no language: Whisper said which one it heard.
             if auto, self?.probesLanguage == true,
                let heard = body["language"] as? String, !text.isEmpty {
@@ -181,12 +210,12 @@ final class CloudSinging: @unchecked Sendable {
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
             let echo = self?.checksPromptEcho ?? true
-            if Self.isMadeUp(text) || Self.isOnlyMusicTag(text) || (echo && Self.repeatsPrompt(text, prompt: prompt))
+            if Self.isMadeUp(text) || Self.isOnlyMusicTag(text) || Self.mixesScripts(text) || (echo && Self.repeatsPrompt(text, prompt: prompt))
                 || Self.loopsOverQuiet(text, level: rms) {
                 print("[Undersong] singing online: ignored a made-up phrase")
                 return
             }
-            let words = Self.words(in: body, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+            let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
             if !words.isEmpty { self?.onWords?(words) }
         }
     }
@@ -248,7 +277,18 @@ final class CloudSinging: @unchecked Sendable {
     /// "(موسيقى)". As a word in a sentence it's real and stays.
     static func isOnlyMusicTag(_ text: String) -> Bool {
         let words = TextNormalizer.tokens(text)
-        return !words.isEmpty && words.count <= 2 && words.allSatisfy { ["موسیقی", "music", "musique", "musica", "संगीत"].contains($0) }
+        return !words.isEmpty && words.count <= 2
+            && words.allSatisfy { ["موسیقی", "music", "musique", "musica", "संगीत", "شکرا", "شکریه"].contains($0) }
+    }
+
+    /// A word written half in Arabic letters and half in Latin ones ("الصلاةittية"): Whisper
+    /// making something up over a pause.
+    static func mixesScripts(_ text: String) -> Bool {
+        text.split(separator: " ").contains { word in
+            let scalars = word.unicodeScalars
+            return scalars.contains { (0x0600...0x06FF).contains($0.value) }
+                && scalars.contains { (0x41...0x5A).contains($0.value) || (0x61...0x7A).contains($0.value) }
+        }
     }
 
     /// The phrases with letter shapes and marks folded ("شكراً" as "شكرا").

@@ -820,6 +820,14 @@ final class LyricsSession {
             let index = await quranLibrary.matchIndex()
             self?.quranIndex = index
             self?.quranLoading = false
+            // A clip heard in Urdu (or English) that's mostly the Quran's words: a
+            // recitation, heard again as Arabic.
+            if let index {
+                self?.singing.looksQuranic = { text in
+                    let words = [HeardWord(text: text, time: 0)]
+                    return QuranIndex.fold(text).split(separator: " ").count >= 3 && index.quranicShare(words) >= 0.65
+                }
+            }
         }
     }
 
@@ -867,7 +875,7 @@ final class LyricsSession {
         // Around the ayah being recited: a few before (a repeat), more after.
         let lo = max(1, follow.ayah - 3)
         if let near = index.matchLyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
-           var r = LyricAligner(lyrics: near).align(QuranIndex.folded(recent), near: follow.ayah - lo, skipAfterPause: QuranIndex.pause),
+           var r = QuranIndex.aligner(near).align(QuranIndex.folded(recent), near: follow.ayah - lo, skipAfterPause: QuranIndex.pause),
            r.matchedWords >= 3, r.confidence >= 0.45 {
             r.lineIndex += lo - 1
             r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
