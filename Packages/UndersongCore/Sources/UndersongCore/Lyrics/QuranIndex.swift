@@ -28,6 +28,8 @@ public struct QuranIndex: Sendable {
         public let firstAyah: Int
         /// The last heard word's place in its ayah (0-based).
         public var word: Int = 0
+        /// When the last matched word was heard.
+        public var heardAt: TimeInterval?
     }
 
     /// Ayahs of each surah, in order (index 0 is ayah 1).
@@ -154,6 +156,22 @@ public struct QuranIndex: Sendable {
         return Double(words.filter { wordSurahs[$0] != nil }.count) / Double(words.count)
     }
 
+    /// The words of one clip that are being recited: all of them when most are the Quran's
+    /// (a recitation, a word or two misheard), otherwise only runs of `run` or more of the
+    /// Quran's words in a row (an ayah heard in the same clip as a translation of it).
+    public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
+        let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
+        let quranic = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 }.allSatisfy { wordSurahs[$0] != nil } }
+        if words.count >= 3, Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count) { return words }
+        var out: [HeardWord] = []
+        var start = 0
+        for i in 0...words.count where i == words.count || !quranic[i] {
+            if i - start >= run { out += words[start..<i] }
+            start = i + 1
+        }
+        return out
+    }
+
     /// The surahs the heard words most likely come from: each word votes for the surahs it
     /// appears in, a word found in few surahs counting more than one found everywhere.
     public func candidateSurahs(for heard: [HeardWord], top: Int = 3) -> [Int] {
@@ -178,7 +196,7 @@ public struct QuranIndex: Sendable {
               let r = Self.aligner(lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
               r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
         return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
-                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex)
+                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt)
     }
 
     /// What reciters say before a surah, which isn't part of it: the ta'awwudh and the
@@ -228,7 +246,7 @@ public struct QuranIndex: Sendable {
                   r.confidence >= minimumConfidence else { continue }
             let first = range.lowerBound
             let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,
-                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex)
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex, heardAt: r.heardAt)
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
             }

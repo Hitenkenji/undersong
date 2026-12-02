@@ -32,9 +32,18 @@ final class CloudSinging: @unchecked Sendable {
     private var lastProbe: TimeInterval = -1000
     /// Whether a clip that reads like the prompt's word list is dropped (see `repeatsPrompt`).
     var checksPromptEcho = true
-    /// Captions: whether text heard in another language is mostly words of the Quran. Such a
-    /// clip is heard again as Arabic (a recitation written in Urdu letters, or half lost).
-    var looksQuranic: (@Sendable (String) -> Bool)?
+    /// Captions: whether text heard in another language may be a recitation (words of the
+    /// Quran written in Urdu letters, or half lost). Such a clip is heard again as Arabic.
+    /// Given whether a recitation was heard lately (`recitationNearby`).
+    var looksQuranic: (@Sendable (String, Bool) -> Bool)?
+    /// Set by the session: a recitation's opening or ayahs were heard lately, so a clip with
+    /// fewer of the Quran's words may be its next ayah.
+    var recitationNearby = false
+    /// Whether the clip heard again as Arabic is recited all through: then it's the one
+    /// shown. Otherwise (an ayah and a translation of it in one clip) the clip as first heard
+    /// is shown, and the Arabic goes to `onArabic`, only to find the ayah in it.
+    var isRecitation: (@Sendable (String) -> Bool)?
+    var onArabic: (@Sendable ([HeardWord]) -> Void)?
     static let probeEvery: TimeInterval = 15
 
     static let sampleRate = 16_000.0
@@ -190,16 +199,23 @@ final class CloudSinging: @unchecked Sendable {
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
             // A recitation heard in another language (Urdu letters, or half of it lost): heard
             // again as Arabic, and that's what's used.
-            if let arabicURL, !text.isEmpty, self?.looksQuranic?(text) == true {
+            if let arabicURL, !text.isEmpty, self?.looksQuranic?(text, self?.recitationNearby ?? false) == true {
                 var again = request
                 again.url = arabicURL
                 if let (data, response) = try? await URLSession.shared.data(for: again),
                    (response as? HTTPURLResponse)?.statusCode == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty {
-                    print("[Undersong] singing online: heard again as Arabic: \(arabicText.prefix(80))")
-                    used = heard
-                    text = arabicText
+                   let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty,
+                   !Self.isMadeUp(arabicText), !Self.mixesScripts(arabicText) {
+                    if self?.isRecitation?(arabicText) ?? true {
+                        print("[Undersong] singing online: heard again as Arabic: \(arabicText.prefix(80))")
+                        used = heard
+                        text = arabicText
+                    } else {
+                        print("[Undersong] singing online: heard again as Arabic, partly recited: \(arabicText.prefix(80))")
+                        let words = Self.words(in: heard, text: arabicText, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+                        if !words.isEmpty { self?.onArabic?(words) }
+                    }
                 }
             }
             // Sent with no language: Whisper said which one it heard.

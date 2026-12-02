@@ -121,6 +121,34 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertNil(alAla.match(heard("جس نے پیدا کیا پھر ٹھیک بنایا"), surah: 87, around: 2))
     }
 
+    func testOnlyTheRecitedWordsOfAClipAreKept() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayah 2, then its meaning in Urdu, in one clip: the ayah's words.
+        XCTAssertEqual(alAla.recitedWords(heard("الذی خلق فسوا جس نے پیدا کیا پھر ٹھیک بنایا")).map(\.text), ["الذی", "خلق", "فسوا"])
+        // A recited clip with a word misheard: all of it.
+        XCTAssertEqual(alAla.recitedWords(heard("والذی قدر فہدا اخرج")).count, 4)
+        // Two of the Quran's words in a row among other speech: not enough.
+        XCTAssertTrue(alAla.recitedWords(heard("آج ہم بات کریں گے قل هو کہ زندگی میں")).isEmpty)
+    }
+
+    func testASpacedRecitationIsFoundFromItsAyahsAlone() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayahs 1 and 2, each with a translation after it that was left out: 15 s apart.
+        let words = [("سبح", 10.0), ("اسم", 10.6), ("ربك", 11.2), ("الذي", 25.0), ("خلق", 25.6), ("فسوى", 26.2)]
+            .map { HeardWord(text: $0.0, time: $0.1) }
+        let m = alAla.match(words, minimumWords: 5, minimumConfidence: 0.7)
+        XCTAssertEqual(m?.surah, 87)
+        XCTAssertEqual(m?.ayah, 2)
+        XCTAssertEqual(m?.firstAyah, 1)
+        XCTAssertEqual(m?.heardAt, 26.2)
+    }
+
     func testTheArticleIsFoldedAway() {
         XCTAssertEqual(QuranIndex.fold("الرحمن علم القرآن"), QuranIndex.fold("رحمن علم قرآن"))
         XCTAssertEqual(QuranIndex.fold("الله"), "الله", "a short word keeps its letters")

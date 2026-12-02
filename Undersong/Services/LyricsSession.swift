@@ -811,6 +811,13 @@ final class LyricsSession {
     private var quranInterludes: [TimeInterval] = []
     /// The ayah the card last showed, for a simulated play's log.
     private var loggedCardAyah = 0
+    /// Words recited lately, for two minutes: whole recited clips, and the ayah in a clip
+    /// that also holds other speech (a translation read after each ayah).
+    private var recitedWords: [HeardWord] = []
+    /// When other speech was heard (a clip that isn't a recitation), for two minutes.
+    private var otherSpeechAt: [TimeInterval] = []
+    /// When a clip was last heard as a recitation.
+    private var recitedAt: TimeInterval?
 
     /// Captions in Capiche, which carries the Quran's text: get it ready to follow.
     private func loadQuran() {
@@ -821,11 +828,24 @@ final class LyricsSession {
             self?.quranIndex = index
             self?.quranLoading = false
             // A clip heard in Urdu (or English) that's mostly the Quran's words: a
-            // recitation, heard again as Arabic.
+            // recitation, heard again as Arabic. Just after a recitation's opening, or
+            // between its ayahs, one with some of them in it too: its next ayah, with a
+            // translation of it in the same clip.
             if let index {
-                self?.singing.looksQuranic = { text in
+                self?.singing.looksQuranic = { text, nearby in
                     let words = [HeardWord(text: text, time: 0)]
-                    return QuranIndex.fold(text).split(separator: " ").count >= 3 && index.quranicShare(words) >= 0.65
+                    let count = QuranIndex.fold(text).split(separator: " ").count
+                    let share = index.quranicShare(words)
+                    return count >= 3 && share >= 0.65 || nearby && count >= 2 && share >= 0.3
+                }
+                // Heard again as Arabic, it's shown when it's an ayah (or the opening) all
+                // through. Speech that isn't, heard as Arabic, can come out as an Arabic
+                // sentence of words that are all in the Quran.
+                self?.singing.isRecitation = { text in
+                    let words = text.split(separator: " ").enumerated().map { HeardWord(text: String($0.element), time: Double($0.offset) * 0.4) }
+                    guard words.count >= 3, index.quranicShare(words) >= 0.65 else { return false }
+                    return QuranIndex.withoutOpenings(words).count <= words.count - 3
+                        || index.match(words, minimumWords: 3, minimumConfidence: 0.6) != nil
                 }
             }
         }
@@ -836,6 +856,8 @@ final class LyricsSession {
     /// mushaf's own script with a trusted translation; the captions come back when it ends.
     private func followQuran(at now: TimeInterval) {
         guard let index = quranIndex else { return }
+        singing.recitationNearby = quranFollow != nil || quranLeft.map { now - $0.at < Self.quranResumeWindow } == true
+            || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
         // Whisper hears Arabic well; without it, the phone's own recogniser.
         let cloud = cloudWords.filter { $0.time >= now - 20 }
         let heard = cloud.isEmpty ? transcriber.window(seconds: 20) : cloud
@@ -843,10 +865,14 @@ final class LyricsSession {
             guard phase == .transcribing else { return }
             // The surah just left, its next ayahs heard among other speech (a translation
             // read after each ayah): back to it.
-            if let left = quranLeft, now - left.at < Self.quranResumeWindow, let end = cloudWords.last?.time {
-                // The newest words first, so the speech before them doesn't dilute the ayah.
-                for span in [5.0, 9, 14] {
-                    let since = cloudWords.filter { $0.time > left.heardAt + 1 && $0.time >= end - span }
+            if let left = quranLeft, now - left.at < Self.quranResumeWindow {
+                // The ayahs heard since on their own, then the newest words first, so the
+                // speech before them doesn't dilute the ayah.
+                var tries = [recitedWords.filter { $0.time > left.heardAt + 1 && $0.time >= now - 30 }]
+                if let end = cloudWords.last?.time {
+                    tries += [5.0, 9, 14].map { span in cloudWords.filter { $0.time > left.heardAt + 1 && $0.time >= end - span } }
+                }
+                for since in tries where !since.isEmpty {
                     if let m = index.match(since, surah: left.surah, around: left.ayah), m.ayah > left.ayah {
                         showQuran(m, at: now)
                         return
@@ -863,10 +889,17 @@ final class LyricsSession {
             // A slow recitation (a few words, then a long pause): the last minute, when
             // nearly all of it is the Quran's words.
             let minute = cloud.isEmpty ? [] : cloudWords.filter { $0.time >= now - 60 }
-            guard let m = quick ?? (Self.distinctWords(heard) >= 5 && index.quranicShare(heard) >= 0.5 ? index.match(heard) : nil)
+            if let m = quick ?? (Self.distinctWords(heard) >= 5 && index.quranicShare(heard) >= 0.5 ? index.match(heard) : nil)
                 ?? (Self.distinctWords(minute) >= 5 && index.quranicShare(minute) >= 0.6
-                    ? index.match(minute, minimumWords: 4, minimumConfidence: 0.6) : nil) else { return }
-            showQuran(m, at: now)
+                    ? index.match(minute, minimumWords: 4, minimumConfidence: 0.6) : nil) {
+                showQuran(m, at: now)
+                return
+            }
+            // A recitation with other speech after each ayah (a translation read out), its
+            // ayahs short: the words recited over the last minute and a half, on their own.
+            let spaced = recitedWords.filter { $0.time >= now - 90 }
+            guard Self.distinctWords(spaced) >= 5, let m = index.match(spaced, minimumWords: 5, minimumConfidence: 0.7) else { return }
+            showQuran(m, at: now, interludes: interludes(in: spaced))
             return
         }
         // The last 12 s; half a minute when the reciter is slow and pauses long.
@@ -881,23 +914,17 @@ final class LyricsSession {
             r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
             quranMissSince = nil
             guard r.heardAt >= follow.heardAt else { return }
-            // Other speech between the last ayah heard and this one (a translation read out
-            // after each ayah).
-            if r.lineIndex + 1 > follow.ayah {
-                let ayahStart = r.heardAt - Double(r.wordIndex + 1) * follow.secondsPerWord
-                let between = cloudWords.filter { $0.time > follow.heardAt + 0.5 && $0.time < ayahStart }
-                let foreign = between.filter { index.quranicShare([$0]) == 0 }
-                if ayahStart - follow.heardAt > 4, Self.distinctWords(foreign) >= 4, Double(foreign.count) >= 0.6 * Double(between.count) {
-                    noteInterlude(ayahStart - follow.heardAt, in: &follow)
-                }
-            }
-            if r.lineIndex + 1 != follow.ayah {
-                print("[Undersong] quran: \(follow.surah):\(r.lineIndex + 1)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
-            }
-            follow.heard(ayah: r.lineIndex + 1, word: r.wordIndex, at: r.heardAt)
-            quranFollow = follow
-            let first = min(r.firstLineIndex ?? r.lineIndex, r.lineIndex)
-            for ayah in (first + 1)...(r.lineIndex + 1) where !quranHeard.contains(ayah) { quranHeard.append(ayah) }
+            advance(&follow, ayah: r.lineIndex + 1, word: r.wordIndex, firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1,
+                    heardAt: r.heardAt, index: index)
+            return
+        }
+        // Other speech after each ayah (a translation read out): the Quran's words heard
+        // since the last ayah, on their own, further on in the surah.
+        let ayahs = recitedWords.filter { $0.time > follow.heardAt + 0.5 && $0.time >= now - 30 }
+        if !ayahs.isEmpty, let m = index.match(ayahs, surah: follow.surah, around: follow.ayah), m.ayah > follow.ayah,
+           let at = m.heardAt {
+            quranMissSince = nil
+            advance(&follow, ayah: m.ayah, word: m.word, firstAyah: m.firstAyah, heardAt: at, index: index)
             return
         }
         // Clear speech that isn't here: another surah or another part of this one, or the
@@ -913,9 +940,47 @@ final class LyricsSession {
         // With a translation after each ayah, the next ayah comes after about as long as
         // the translations have taken. Words like the Quran's that don't fit (a slow
         // reciter, misheard) are still the recitation: only other speech ends it soon.
-        var patience = follow.waitsBetweenAyahs ? min(40, max(12, (quranInterludes.max() ?? 20) * 1.5)) : 8
-        if index.quranicShare(recent) >= 0.6 { patience = max(patience, 25) }
+        // An ayah may go unheard among them, so twice that and more.
+        var patience = follow.waitsBetweenAyahs ? min(45, max(15, (quranInterludes.max() ?? 20) * 2.2)) : 8
+        if index.quranicShare(recent) >= 0.6 || recitedAt.map({ now - $0 < 8 }) == true { patience = max(patience, 25) }
         if now - since > patience { leaveQuran(since: since) }
+    }
+
+    /// The reciter heard at `ayah` (1-based) and `word` in it, at `heardAt`: the card moves on.
+    private func advance(_ follow: inout QuranFollow, ayah: Int, word: Int, firstAyah: Int, heardAt: TimeInterval, index: QuranIndex) {
+        // Other speech between the last ayah heard and this one (a translation read out
+        // after each ayah).
+        if ayah > follow.ayah {
+            let ayahStart = heardAt - Double(word + 1) * follow.secondsPerWord
+            let between = cloudWords.filter { $0.time > follow.heardAt + 0.5 && $0.time < ayahStart }
+            let foreign = between.filter { index.quranicShare([$0]) == 0 }
+            if ayahStart - follow.heardAt > 4, Self.distinctWords(foreign) >= 4, Double(foreign.count) >= 0.6 * Double(between.count) {
+                noteInterlude(ayahStart - follow.heardAt, in: &follow)
+            }
+        }
+        if ayah != follow.ayah {
+            print("[Undersong] quran: \(follow.surah):\(ayah)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
+        }
+        follow.heard(ayah: ayah, word: word, at: heardAt)
+        quranFollow = follow
+        for a in min(firstAyah, ayah)...ayah where !quranHeard.contains(a) { quranHeard.append(a) }
+    }
+
+    /// Words heard recited, kept two minutes: a recitation with other speech between its
+    /// ayahs is found from them on their own.
+    private func noteRecited(_ words: [HeardWord]) {
+        let now = SessionClock.now
+        recitedWords = (recitedWords + words).filter { $0.time >= now - 120 }.sorted { $0.time < $1.time }
+        recitedAt = now
+    }
+
+    /// The gaps of other speech between recited words (a translation read after each ayah).
+    private func interludes(in words: [HeardWord]) -> [TimeInterval] {
+        var gaps: [TimeInterval] = []
+        for (a, b) in zip(words, words.dropFirst()) where b.time - a.time > 4 {
+            if otherSpeechAt.contains(where: { $0 > a.time && $0 < b.time }) { gaps.append(b.time - a.time) }
+        }
+        return gaps
     }
 
     /// Other speech came between two ayahs, for `gap` seconds. Twice in a row, each short
@@ -930,12 +995,12 @@ final class LyricsSession {
         follow.waitsBetweenAyahs = waits
     }
 
-    private func showQuran(_ m: QuranIndex.Match, at now: TimeInterval) {
+    private func showQuran(_ m: QuranIndex.Match, at now: TimeInterval, interludes seeded: [TimeInterval] = []) {
         guard let plain = quranIndex?.lyrics(surah: m.surah) else { return }
         // The surah just left, heard again from the next ayah or two: what came between was
         // said between ayahs (a translation read after each, or a talk on them). The
         // captions of it stay in the transcript, after the ayahs heard before.
-        let heardAt = cloudWords.last?.time ?? now
+        let heardAt = m.heardAt ?? cloudWords.last?.time ?? now
         var interlude: TimeInterval?
         if quranFollow == nil, let left = quranLeft, left.surah == m.surah, now - left.at < Self.quranResumeWindow,
            ((left.ayah + 1)...(left.ayah + 6)).contains(m.ayah) {
@@ -963,6 +1028,13 @@ final class LyricsSession {
                                  wordCounts: plain.lines.map { max(1, TextNormalizer.tokens($0.text).count) })
         follow.waitsBetweenAyahs = waits
         if let interlude { noteInterlude(interlude, in: &follow) }
+        // Found from ayahs with other speech between them: the card waits at each ayah's end.
+        if !sameSurah, !seeded.isEmpty {
+            quranInterludes = Array(seeded.suffix(3))
+            follow.waitsBetweenAyahs = seeded.suffix(2).allSatisfy { $0 <= 30 }
+            print("[Undersong] quran: other speech between the ayahs heard (" + seeded.map { "\(Int($0)) s" }.joined(separator: ", ") + ")"
+                  + (follow.waitsBetweenAyahs ? ": waiting at each ayah's end" : ""))
+        }
         quranFollow = follow
         quranHeard = earlier + Array(min(m.firstAyah, m.ayah)...m.ayah).filter { !earlier.contains($0) }
         quranMissSince = nil
@@ -1036,7 +1108,8 @@ final class LyricsSession {
     /// what's been said since it ended.
     private func leaveQuran(since: TimeInterval) {
         guard let follow = quranFollow else { return }
-        print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions")
+        print("[Undersong] quran: surah \(follow.surah) is no longer being recited: back to captions"
+              + (SimulatedPlay.isOn ? String(format: " at %.1f s (missed since %.1f s ago)", SimulatedPlay.elapsed, SessionClock.now - since) : ""))
         let captions = captionsWithRecited()
         quranLeft = (follow.surah, follow.ayah, follow.heardAt, SessionClock.now)
         quranFollow = nil
@@ -1651,6 +1724,15 @@ final class LyricsSession {
             let level = AudioListener.level(of: buffer)
             Task { @MainActor in self?.heardLevel(level) }
         }
+        // A clip with an ayah and other speech in it, heard again as Arabic: the ayah.
+        singing.onArabic = { [weak self] heard in
+            let words = heard.map { HeardWord(text: $0.text, time: $0.time + Self.cloudWordLag) }
+            Task { @MainActor in
+                guard let self, let index = self.quranIndex else { return }
+                let recited = index.recitedWords(words)
+                if !recited.isEmpty { self.noteRecited(recited) }
+            }
+        }
         singing.onLanguage = { [weak self] code, probability in
             Task { @MainActor in self?.heardLanguage(code, probability: probability) }
         }
@@ -1668,6 +1750,16 @@ final class LyricsSession {
                 // The ta'awwudh or basmala: a recitation may be starting.
                 if self.isCaptions, self.quranFollow == nil, QuranIndex.withoutOpenings(words).count <= words.count - 4 {
                     self.openingHeardAt = SessionClock.now
+                }
+                if self.isCaptions, let index = self.quranIndex {
+                    // A recited clip, or other speech (a translation between ayahs).
+                    let recited = index.recitedWords(words, run: .max)
+                    if !recited.isEmpty {
+                        self.noteRecited(recited)
+                    } else if Self.isMeaningful(words.map(\.text).joined(separator: " ")) {
+                        self.otherSpeechAt.append(words.first?.time ?? SessionClock.now)
+                        self.otherSpeechAt.removeAll { $0 < SessionClock.now - 120 }
+                    }
                 }
                 await self.identifyByWords(force: true)
                 // Over loud beats (remixes) the phone's own speech recognition hears little:
@@ -3616,7 +3708,12 @@ final class LyricsSession {
         }
         // Captions: the language as it's spoken (Urdu written in Urdu letters, not heard as
         // Hindi and converted, which garbles its spelling), Arabic while the Quran is recited.
-        if isCaptions { language = quranFollow != nil ? .arabic : spokenLanguage ?? settings.listeningLanguages.first }
+        // With a translation read after each ayah, the language it's read in: each ayah is
+        // heard again as Arabic, and the translations stay readable for the transcript.
+        if isCaptions {
+            let spoken = spokenLanguage ?? settings.listeningLanguages.first
+            language = quranFollow.map { !$0.waitsBetweenAyahs || spoken == .arabic } == true ? .arabic : spoken
+        }
         singing.probesLanguage = isCaptions && quranFollow == nil
         // A recitation's words are the surah's own: a clip that reads like its word list is
         // the recitation, not the prompt read back.
@@ -5186,6 +5283,10 @@ final class LyricsSession {
         quranMissSince = nil
         quranLeft = nil
         quranInterludes = []
+        recitedWords = []
+        otherSpeechAt = []
+        recitedAt = nil
+        singing.recitationNearby = false
         Theme.quranFont = nil
         candidateLyrics = [:]
         pendingVerification = nil
