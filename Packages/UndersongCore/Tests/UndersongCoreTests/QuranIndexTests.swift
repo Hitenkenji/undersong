@@ -128,8 +128,8 @@ final class QuranIndexTests: XCTestCase {
         } + index.surahs[112]!)
         // Ayah 2, then its meaning in Urdu, in one clip: the ayah's words.
         XCTAssertEqual(alAla.recitedWords(heard("الذی خلق فسوا جس نے پیدا کیا پھر ٹھیک بنایا")).map(\.text), ["الذی", "خلق", "فسوا"])
-        // A recited clip with a word misheard: all of it.
-        XCTAssertEqual(alAla.recitedWords(heard("والذی قدر فہدا اخرج")).count, 4)
+        // A recited clip, two ayahs in it, as Whisper spells them: all of it.
+        XCTAssertEqual(alAla.recitedWords(heard("والذی قدر فہدا والذی اخرج المرعی")).count, 6)
         // Two of the Quran's words in a row among other speech: not enough.
         XCTAssertTrue(alAla.recitedWords(heard("آج ہم بات کریں گے قل هو کہ زندگی میں")).isEmpty)
         // Three of the Quran's words, but not in its order: a talk's.
@@ -137,6 +137,8 @@ final class QuranIndexTests: XCTestCase {
             QuranIndex.Ayah(surah: 36, ayah: $0.offset + 1, text: $0.element)
         })
         XCTAssertTrue(words.recitedWords(heard("تو نبی علیہ السلام نے کہا کہ")).isEmpty)
+        // A talk's phrase before an ayah in a clip that's mostly the Quran's words: the ayah.
+        XCTAssertEqual(words.recitedWords(heard("تو نبی علیہ السلام سلام قولا من رب"), run: .max).map(\.text), ["سلام", "قولا", "من", "رب"])
         XCTAssertEqual(words.recitedWords(heard("پھر اس نے سلام قولا من رب کہا")).count, 4)
     }
 

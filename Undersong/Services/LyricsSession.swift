@@ -880,6 +880,13 @@ final class LyricsSession {
                         return
                     }
                 }
+                // Two words of the next ayah or the one after, recited just as written
+                // ("فجعله غثاء"): a short ayah half heard.
+                if let m = index.match(tries[0], surah: left.surah, around: left.ayah, minimumWords: 2, minimumConfidence: 0.9),
+                   m.ayah > left.ayah, m.ayah <= left.ayah + 2 {
+                    showQuran(m, at: now)
+                    return
+                }
             }
             // The last 10 s first, when nearly all of it is one passage: the recitation shows
             // as soon as a few words of it are in. Then the last 20 s, more loosely.
@@ -958,8 +965,11 @@ final class LyricsSession {
         // Other speech after each ayah (a translation read out): the Quran's words heard
         // since the last ayah, on their own, further on in the surah.
         let ayahs = follow.waitsBetweenAyahs ? recitedWords.filter { $0.time > follow.heardAt + 0.5 && $0.time >= now - 30 } : []
-        if !ayahs.isEmpty, let m = index.match(ayahs, surah: follow.surah, around: follow.ayah),
-           m.ayah > follow.ayah, m.ayah <= follow.ayah + 3, let at = m.heardAt {
+        let further: QuranIndex.Match? = ayahs.isEmpty ? nil : index.match(ayahs, surah: follow.surah, around: follow.ayah).flatMap { $0.ayah <= follow.ayah + 3 ? $0 : nil }
+            // Two words of the next ayah or the one after, recited just as written.
+            ?? index.match(ayahs, surah: follow.surah, around: follow.ayah, minimumWords: 2, minimumConfidence: 0.9)
+                .flatMap { $0.ayah <= follow.ayah + 2 ? $0 : nil }
+        if let m = further, m.ayah > follow.ayah, let at = m.heardAt {
             quranMissSince = nil
             advance(&follow, ayah: m.ayah, word: m.word, firstAyah: m.firstAyah, heardAt: at, index: index)
             return
@@ -977,8 +987,8 @@ final class LyricsSession {
         // With a translation after each ayah, the next ayah comes after about as long as
         // the translations have taken. Words like the Quran's that don't fit (a slow
         // reciter, misheard) are still the recitation: only other speech ends it soon.
-        // An ayah may go unheard among them, so twice that and more.
-        var patience = follow.waitsBetweenAyahs ? min(45, max(15, (quranInterludes.max() ?? 20) * 2.2)) : 8
+        // An ayah may go unheard among them, so three times that.
+        var patience = follow.waitsBetweenAyahs ? min(50, max(15, (quranInterludes.max() ?? 20) * 3)) : 8
         if index.quranicShare(recent) >= 0.45 || recitedAt.map({ now - $0 < 8 }) == true { patience = max(patience, 25) }
         if now - since > patience { leaveQuran(since: since) }
     }
@@ -1007,7 +1017,12 @@ final class LyricsSession {
     /// ayahs is found from them on their own.
     private func noteRecited(_ words: [HeardWord]) {
         let now = SessionClock.now
-        recitedWords = (recitedWords + words).filter { $0.time >= now - 120 }.sorted { $0.time < $1.time }
+        // A clip heard twice (in its own language, then again as Arabic): its words once.
+        let new = words.filter { word in
+            let key = QuranIndex.fold(word.text)
+            return !recitedWords.contains { abs($0.time - word.time) < 1.5 && QuranIndex.fold($0.text) == key }
+        }
+        recitedWords = (recitedWords + new).filter { $0.time >= now - 120 }.sorted { $0.time < $1.time }
         recitedAt = now
     }
 

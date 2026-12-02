@@ -162,24 +162,28 @@ public struct QuranIndex: Sendable {
         return Double(words.filter { wordSurahs[$0] != nil }.count) / Double(words.count)
     }
 
-    /// The words of one clip that are being recited: all of them when most are the Quran's
-    /// (a recitation, a word or two misheard), otherwise only runs of `run` or more of the
-    /// Quran's words in a row (an ayah heard in the same clip as a translation of it), with
-    /// two of them in the Quran's own order. A talk's "نبی علیہ السلام" is three of the
-    /// Quran's words, but not as the Quran puts them.
+    /// The words of one clip that are being recited: runs of the Quran's words in the
+    /// Quran's own order. A talk's "نبی علیہ السلام" is three of the Quran's
+    /// words, but not as the Quran puts them, so it's left out even when the rest of the
+    /// clip is an ayah. When most of the clip is the Quran's words (a recitation, a word or
+    /// two misheard), a run of two is enough; otherwise (an ayah heard in the same clip as
+    /// a translation of it) a run of `run` or more. `run: .max`: recited clips only.
     public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
         let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
         let folded = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 } }
         let quranic = folded.map { $0.allSatisfy { wordSurahs[$0] != nil } }
-        if words.count >= 3, Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count) { return words }
+        let mostly = words.count >= 3 && Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count)
+        let shortest = mostly ? 2 : run
+        guard shortest < Int.max else { return [] }
         var out: [HeardWord] = []
         var start = 0
         for i in 0...words.count where i == words.count || !quranic[i] {
-            let inOrder = start + 1 < i && (start..<(i - 1)).contains { k in
+            // From the first word that's followed as in the Quran to the last that follows one.
+            let linked = (start..<max(start, i - 1)).filter { k in
                 let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
                 return a.count + b.count >= 6 && pairs.contains(a + " " + b)
             }
-            if i - start >= run, inOrder { out += words[start..<i] }
+            if let first = linked.first, let last = linked.last, last + 2 - first >= shortest { out += words[first...(last + 1)] }
             start = i + 1
         }
         return out
