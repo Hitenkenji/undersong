@@ -103,10 +103,10 @@ final class CloudSinging: @unchecked Sendable {
             // Everything since the last clip, when the last one took a while to come back:
             // otherwise the words said meanwhile are never heard (up to two clips' worth).
             let take = min(samples.count, max(keep, unsent))
-            // Cut at the quietest moment of its last 30%, so a word (or an ayah and the
+            // Cut at the quietest moment of its last 45%, so a word (or an ayah and the
             // translation read after it) isn't split between two clips: what follows the cut
-            // starts the next one.
-            let cut = Self.quietestPoint(in: samples, from: samples.count - take * 3 / 10)
+            // starts the next one. Quick speech can go a second and more without a pause.
+            let cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
             unsent = samples.count - cut
             return (Array(samples[(samples.count - take)..<cut]), samples.count - cut)
         }

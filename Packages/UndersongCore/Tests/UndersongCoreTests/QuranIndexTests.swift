@@ -132,6 +132,12 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(alAla.recitedWords(heard("والذی قدر فہدا اخرج")).count, 4)
         // Two of the Quran's words in a row among other speech: not enough.
         XCTAssertTrue(alAla.recitedWords(heard("آج ہم بات کریں گے قل هو کہ زندگی میں")).isEmpty)
+        // Three of the Quran's words, but not in its order: a talk's.
+        let words = QuranIndex(ayahs: ["سلام قولا من رب رحيم", "عن النبإ العظيم", "ما عليه من حسابهم"].enumerated().map {
+            QuranIndex.Ayah(surah: 36, ayah: $0.offset + 1, text: $0.element)
+        })
+        XCTAssertTrue(words.recitedWords(heard("تو نبی علیہ السلام نے کہا کہ")).isEmpty)
+        XCTAssertEqual(words.recitedWords(heard("پھر اس نے سلام قولا من رب کہا")).count, 4)
     }
 
     func testASpacedRecitationIsFoundFromItsAyahsAlone() {

@@ -40,6 +40,8 @@ public struct QuranIndex: Sendable {
     private let ayahWords: [Int: [Set<String>]]
     /// Words in each surah: a long one is lined up only around where the heard words are.
     private let surahLength: [Int: Int]
+    /// Every two words that follow each other in the Quran, folded ("خلق فسوا").
+    private let pairs: Set<String>
 
     /// Lining heard words up word by word costs heard × surah words: past this many, only
     /// the stretch of the surah the heard words point to is lined up.
@@ -57,13 +59,17 @@ public struct QuranIndex: Sendable {
         wordSurahs = words
         var perAyah: [Int: [Set<String>]] = [:]
         var lengths: [Int: Int] = [:]
+        var pairs = Set<String>()
         for (surah, list) in bySurah {
             let tokens = list.map { Self.foldedTokens($0.text) }
             perAyah[surah] = tokens.map(Set.init)
             lengths[surah] = tokens.reduce(0) { $0 + $1.count }
+            let all = tokens.flatMap { $0 }
+            for (a, b) in zip(all, all.dropFirst()) { pairs.insert(a + " " + b) }
         }
         ayahWords = perAyah
         surahLength = lengths
+        self.pairs = pairs
     }
 
     /// Speech recognition writes a Quranic word's ending as it sounds: "فسواه", "المرعاة",
@@ -158,15 +164,22 @@ public struct QuranIndex: Sendable {
 
     /// The words of one clip that are being recited: all of them when most are the Quran's
     /// (a recitation, a word or two misheard), otherwise only runs of `run` or more of the
-    /// Quran's words in a row (an ayah heard in the same clip as a translation of it).
+    /// Quran's words in a row (an ayah heard in the same clip as a translation of it), with
+    /// two of them in the Quran's own order. A talk's "نبی علیہ السلام" is three of the
+    /// Quran's words, but not as the Quran puts them.
     public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
         let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
-        let quranic = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 }.allSatisfy { wordSurahs[$0] != nil } }
+        let folded = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 } }
+        let quranic = folded.map { $0.allSatisfy { wordSurahs[$0] != nil } }
         if words.count >= 3, Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count) { return words }
         var out: [HeardWord] = []
         var start = 0
         for i in 0...words.count where i == words.count || !quranic[i] {
-            if i - start >= run { out += words[start..<i] }
+            let inOrder = start + 1 < i && (start..<(i - 1)).contains { k in
+                let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
+                return a.count + b.count >= 6 && pairs.contains(a + " " + b)
+            }
+            if i - start >= run, inOrder { out += words[start..<i] }
             start = i + 1
         }
         return out
