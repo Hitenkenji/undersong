@@ -35,13 +35,16 @@ struct OnboardingView: View {
                 .shadow(color: Theme.rose.opacity(0.6), radius: 30)
             Text("UnderSong").font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(Theme.ink)
             Text("Understand every word you sing.")
-                .font(.title3).foregroundStyle(Theme.softInk)
+                .font(.title3).foregroundStyle(Theme.ink.opacity(0.85)).multilineTextAlignment(.center)
             Text("Translations and karaoke for songs in Urdu, Hindi, Spanish, Arabic, Farsi and more, floating over the apps you already use.")
-                .font(.body).foregroundStyle(Theme.softInk).multilineTextAlignment(.center).padding(.horizontal, 32)
+                .font(.body).foregroundStyle(Theme.ink.opacity(0.8)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Get started") { page = 1 }.buttonStyle(PrimaryButtonStyle()).padding(.horizontal, 32)
+            Button("Get started") { page = 1 }.buttonStyle(PrimaryButtonStyle())
             Spacer().frame(height: 60)
         }
+        // The same margins as the screens after it.
+        .padding(.horizontal, 28)
     }
 }
 

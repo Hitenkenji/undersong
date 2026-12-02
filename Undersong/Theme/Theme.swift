@@ -9,7 +9,7 @@ enum Theme {
     static let saffron = Color(red: 1.00, green: 0.66, blue: 0.24)
     static let rose = Color(red: 0.95, green: 0.36, blue: 0.52)
     static let ink = Color(red: 0.97, green: 0.95, blue: 0.92)          // off-white text
-    static let softInk = Color(red: 0.97, green: 0.95, blue: 0.92).opacity(0.62)
+    static let softInk = Color(red: 0.97, green: 0.95, blue: 0.92).opacity(0.72)  // readable over the rose glow
     static let cream = Color(red: 0.99, green: 0.96, blue: 0.90)         // daylight theme
     static let paperInk = Color(red: 0.16, green: 0.13, blue: 0.20)
 
@@ -143,20 +143,24 @@ enum PiPColor: String, CaseIterable, Identifiable, Codable {
 
 struct GlowBackground: View {
     var body: some View {
-        ZStack {
-            Theme.background
-            Circle()
-                .fill(Theme.rose.opacity(0.35))
-                .frame(width: 420)
-                .blur(radius: 120)
-                .offset(x: 140, y: -260)
-            Circle()
-                .fill(Theme.saffron.opacity(0.25))
-                .frame(width: 360)
-                .blur(radius: 110)
-                .offset(x: -160, y: 320)
-        }
-        .ignoresSafeArea()
+        // The glows are drawn over the gradient, not beside it: wider than a small iPhone,
+        // they'd otherwise make the screen they're behind wider than the phone.
+        Theme.background
+            .overlay {
+                ZStack {
+                    Circle()
+                        .fill(Theme.rose.opacity(0.35))
+                        .frame(width: 420)
+                        .blur(radius: 120)
+                        .offset(x: 140, y: -260)
+                    Circle()
+                        .fill(Theme.saffron.opacity(0.25))
+                        .frame(width: 360)
+                        .blur(radius: 110)
+                        .offset(x: -160, y: 320)
+                }
+            }
+            .ignoresSafeArea()
     }
 }
 
