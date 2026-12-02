@@ -203,6 +203,15 @@ public struct QuranIndex: Sendable {
         return out
     }
 
+    /// Whether two of the heard words, one after the other, are found together in only a
+    /// few places in the Quran ("قدر فهدا"): words that tell where they're from.
+    public func hasRarePair(_ heard: [HeardWord], atMost: Int = 2) -> Bool {
+        let words = Self.withoutOpenings(heard).flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 }
+        return zip(words, words.dropFirst()).contains { a, b in
+            a.count + b.count >= 6 && (pairs[a + " " + b] ?? .max) <= atMost
+        }
+    }
+
     /// The surahs the heard words most likely come from: each word votes for the surahs it
     /// appears in, a word found in few surahs counting more than one found everywhere.
     public func candidateSurahs(for heard: [HeardWord], top: Int = 3) -> [Int] {
@@ -267,11 +276,14 @@ public struct QuranIndex: Sendable {
 
     /// Where the heard words are being recited, or nil when they aren't (clearly) Quran.
     public func match(_ heard: [HeardWord], minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
-        let heard = Self.folded(Self.withoutOpenings(heard))
+        // Folding twice isn't always the same as once (ئ comes out as ي, then ی): the
+        // surahs are looked up from the words as heard, folded once like the index's.
+        let raw = Self.withoutOpenings(heard)
+        let heard = Self.folded(raw)
         guard !heard.isEmpty else { return nil }
         var best: Match?
-        for surah in candidateSurahs(for: heard) {
-            let range = region(of: surah, for: heard)
+        for surah in candidateSurahs(for: raw) {
+            let range = region(of: surah, for: raw)
             guard let lyrics = matchLyrics(surah: surah, ayahs: range),
                   let r = Self.aligner(lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }

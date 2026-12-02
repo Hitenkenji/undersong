@@ -904,6 +904,9 @@ final class LyricsSession {
             if Self.distinctWords(heard) >= 5, index.quranicShare(heard) >= 0.5 { windows.append((heard, 5, 0.55)) }
             if Self.distinctWords(minute) >= 5, index.quranicShare(minute) >= 0.6 { windows.append((minute, 4, 0.6)) }
             if Self.distinctWords(spaced) >= 5 { windows.append((spaced, 5, 0.6)) }
+            // One short ayah recited on its own ("والذي قدر فهدى"): three words, all of them
+            // lined up, with two found together in only a few places in the Quran.
+            else if Self.distinctWords(spaced) >= 3, index.hasRarePair(spaced) { windows.append((spaced, 3, 0.9)) }
             if SimulatedPlay.isOn, spaced.count != loggedSpacedCount {
                 loggedSpacedCount = spaced.count
                 let offset = SimulatedPlay.elapsed - SessionClock.now
@@ -959,6 +962,12 @@ final class LyricsSession {
                     first = min(first, ayah)
                 }
             }
+            // Far ahead sooner than any reciter gets there (more than three times the pace so
+            // far): Ar-Rahman's alike ayahs lined up at the wrong place. Back by one or more:
+            // only on clear words, not a look-alike.
+            let skipped = follow.absolute(ayah: ayah, word: r.wordIndex) - follow.absolute(ayah: follow.ayah, word: follow.word)
+            if ayah > follow.ayah + 2, Double(skipped) * follow.secondsPerWord * 0.3 > r.heardAt - follow.heardAt { return }
+            if ayah < follow.ayah, r.matchedWords < 4 || r.confidence < 0.6 { return }
             advance(&follow, ayah: ayah, word: r.wordIndex, firstAyah: first, heardAt: r.heardAt, index: index)
             return
         }
@@ -1002,7 +1011,8 @@ final class LyricsSession {
             let between = cloudWords.filter { $0.time > follow.heardAt + 0.5 && $0.time < ayahStart }
             let foreign = between.filter { index.quranicShare([$0]) == 0 }
             if ayahStart - follow.heardAt > 4, Self.distinctWords(foreign) >= 4, Double(foreign.count) >= 0.6 * Double(between.count) {
-                noteInterlude(ayahStart - follow.heardAt, in: &follow)
+                // Ayahs unheard between: the time shared among them.
+                noteInterlude((ayahStart - follow.heardAt) / Double(ayah - follow.ayah), in: &follow)
             }
         }
         if ayah != follow.ayah {
@@ -1040,7 +1050,11 @@ final class LyricsSession {
     /// waits at each ayah's end through them instead of going back to captions.
     private func noteInterlude(_ gap: TimeInterval, in follow: inout QuranFollow) {
         quranInterludes = Array((quranInterludes + [gap]).suffix(3))
-        let waits = quranInterludes.count >= 2 && quranInterludes.suffix(2).allSatisfy { $0 <= 30 }
+        // Once waiting, one long gap (an ayah unheard, a longer explanation) doesn't end it:
+        // two long ones in a row do.
+        let last = quranInterludes.suffix(2)
+        let waits = follow.waitsBetweenAyahs ? !(last.count == 2 && last.allSatisfy { $0 > 45 })
+            : quranInterludes.count >= 2 && last.allSatisfy { $0 <= 30 }
         if waits != follow.waitsBetweenAyahs {
             print("[Undersong] quran: \(Int(gap)) s of other speech between ayahs: " + (waits ? "waiting at each ayah's end" : "no longer waiting"))
         }

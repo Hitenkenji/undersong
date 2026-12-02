@@ -144,6 +144,8 @@ final class QuranIndexTests: XCTestCase {
         // together only there.
         XCTAssertEqual(alAla.recitedWords(heard("فجعله غثاء"), run: .max).count, 2)
         XCTAssertEqual(alAla.recitedWords(heard("قدر فہدا پلانا اتنا اہم کام ہے")).map(\.text), ["قدر", "فہدا"])
+        XCTAssertTrue(alAla.hasRarePair(heard("والذی قدر فہدا")))
+        XCTAssertFalse(index.hasRarePair(heard("من شر من شر")), "a pair found in many places")
     }
 
     func testASpacedRecitationIsFoundFromItsAyahsAlone() {
