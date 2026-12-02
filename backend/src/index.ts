@@ -141,7 +141,7 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
   return [
     `You translate live captions from ${from} into ${to}: speech (a talk, lecture, sermon, nasheed, recitation or video) ` +
       "written down by speech recognition as it was said. For each numbered line:",
-    '- "meaning": a faithful, natural translation of what was said (not word-for-word).',
+    '- "meaning": a faithful, natural translation of everything that was said, every clause of it, leaving nothing out (not word-for-word).',
     '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
       "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
       "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
