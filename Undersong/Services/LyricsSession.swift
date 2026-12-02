@@ -1653,7 +1653,11 @@ final class LyricsSession {
                 self.cloudWords += words
                 self.cloudClips.append((words.map(\.text).joined(separator: " "), words.first?.time ?? SessionClock.now))
                 self.cloudClips.removeAll { $0.time < SessionClock.now - 60 }
-                self.cloudWords.removeAll { $0.time < SessionClock.now - 30 }
+                self.cloudWords.removeAll { $0.time < SessionClock.now - 60 }
+                // The ta'awwudh or basmala: a recitation may be starting.
+                if self.isCaptions, self.quranFollow == nil, QuranIndex.withoutOpenings(words).count <= words.count - 4 {
+                    self.openingHeardAt = SessionClock.now
+                }
                 await self.identifyByWords(force: true)
                 // Over loud beats (remixes) the phone's own speech recognition hears little:
                 // the online words are then the only ones, so they make the lines too.
@@ -4685,6 +4689,8 @@ final class LyricsSession {
     /// listener's first language), and the last few languages it heard.
     private var spokenLanguage: SongLanguage?
     private var heardLanguages: [SongLanguage] = []
+    /// When the ta'awwudh or basmala was last heard in captions.
+    private var openingHeardAt: TimeInterval?
 
     /// Whisper heard the captions' clip in `code` ("ur"): a video in another language than
     /// expected is written out in its own language from then on (an English talk for a
@@ -4708,7 +4714,9 @@ final class LyricsSession {
         heardLanguages = Array((heardLanguages + [heard]).suffix(2))
         let current = spokenLanguage ?? listens.first
         guard heard != current else { return }
-        let sure = (probability ?? 0) >= 0.85
+        // Arabic just after a recitation's opening words: a recitation, not a guess.
+        let opened = heard == .arabic && openingHeardAt.map { SessionClock.now - $0 < 60 } == true
+        let sure = (probability ?? 0) >= 0.85 || opened
         guard sure || heardLanguages.count == 2 && heardLanguages.allSatisfy({ $0 == heard }) else { return }
         print("[Undersong] captions: the video is in \(heard.rawValue), not \(current?.rawValue ?? "?")")
         spokenLanguage = heard
@@ -5159,6 +5167,7 @@ final class LyricsSession {
         religiousTalk = false
         spokenLanguage = nil
         heardLanguages = []
+        openingHeardAt = nil
         livePreview = nil
         quranFollow = nil
         quranHeard = []
