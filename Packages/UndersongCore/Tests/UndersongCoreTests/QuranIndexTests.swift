@@ -86,6 +86,28 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(QuranIndex.fold("فسواه المرعاة تنسا"), QuranIndex.fold("فسوى المرعى تنسى"))
     }
 
+    func testASlowRecitationIsFoundFromAFewWordsBetweenLongPauses() {
+        // Ar-Rahman recited slowly: a few words per clip, misheard ones among them, and
+        // the ayahs between never heard.
+        let rahman = QuranIndex(ayahs: ["الرحمن", "علم القرآن", "خلق الإنسان", "علمه البيان", "الشمس والقمر بحسبان",
+                                        "والنجم والشجر يسجدان", "والسماء رفعها ووضع الميزان", "ألا تطغوا في الميزان"].enumerated().map {
+            QuranIndex.Ayah(surah: 55, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs.values.flatMap { $0 })
+        let words = [("رحمن", 50.0), ("علم", 50.6), ("القرآن", 51.2), ("والنجم", 80.0), ("والشجو", 80.6), ("يسمى", 81.2),
+                     ("لا", 108.0), ("تطغوا", 108.6), ("في", 109.2), ("النار", 109.8)].map { HeardWord(text: $0.0, time: $0.1) }
+        let m = rahman.match(words, minimumWords: 4, minimumConfidence: 0.6)
+        XCTAssertEqual(m?.surah, 55)
+        XCTAssertEqual(m?.ayah, 8)
+        // The same words said without pauses are a talk's, not a recitation skipping ayahs.
+        let quick = words.enumerated().map { HeardWord(text: $0.element.text, time: Double($0.offset) * 0.6) }
+        XCTAssertNil(rahman.match(quick, minimumWords: 4, minimumConfidence: 0.6))
+    }
+
+    func testTheArticleIsFoldedAway() {
+        XCTAssertEqual(QuranIndex.fold("الرحمن علم القرآن"), QuranIndex.fold("رحمن علم قرآن"))
+        XCTAssertEqual(QuranIndex.fold("الله"), "الله", "a short word keeps its letters")
+    }
+
     func testSpeechThatIsntQuranMatchesNothing() {
         XCTAssertNil(index.match(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")))
     }

@@ -65,8 +65,9 @@ public struct QuranIndex: Sendable {
     }
 
     /// Speech recognition writes a Quranic word's ending as it sounds: "فسواه", "المرعاة",
-    /// "تنسا" for فسوى, المرعى, تنسى. Both the text and the heard words are folded alike
-    /// (a final ى or ي read as ا, a final اه or اة as ا) before they're compared, on top of
+    /// "تنسا" for فسوى, المرعى, تنسى, and often drops or adds the article ("رحمن" for
+    /// الرحمن). Both the text and the heard words are folded alike (a final ى or ي read as
+    /// ا, a final اه or اة as ا, a leading ال left off) before they're compared, on top of
     /// `TextNormalizer`'s folding of letter shapes.
     public static func fold(_ text: String) -> String { foldedTokens(text).joined(separator: " ") }
 
@@ -75,9 +76,14 @@ public struct QuranIndex: Sendable {
             var w = word
             if w.count > 3, w.hasSuffix("اه") { w.removeLast() }
             if w.count > 2, w.hasSuffix("ی") { w.removeLast(); w.append("ا") }
+            if w.count >= 5, w.hasPrefix("ال") { w.removeFirst(2) }
             return w
         }
     }
+
+    /// A pause this long between heard words (a reciter's breath between ayahs, a clip that
+    /// heard nothing) lets the words after it match further on in the surah.
+    public static let pause: TimeInterval = 2.5
 
     /// Heard words folded the same way, for comparing with `matchLyrics`.
     public static func folded(_ heard: [HeardWord]) -> [HeardWord] {
@@ -184,7 +190,7 @@ public struct QuranIndex: Sendable {
         for surah in candidateSurahs(for: heard) {
             let range = region(of: surah, for: heard)
             guard let lyrics = matchLyrics(surah: surah, ayahs: range),
-                  let r = LyricAligner(lyrics: lyrics).align(heard), r.matchedWords >= minimumWords,
+                  let r = LyricAligner(lyrics: lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
                   r.confidence >= minimumConfidence else { continue }
             let first = range.lowerBound
             let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,

@@ -189,7 +189,11 @@ final class CloudSinging: @unchecked Sendable {
     static let madeUpPhrases = ["ご視聴ありがとうございました", "ご覧いただきありがとうございます", "チャンネル登録",
                                 "thank you for watching", "thanks for watching", "please subscribe", "subscribe to",
                                 "subtitles by", "amara.org", "字幕", "спасибо за просмотр", "продолжение следует",
-                                "देखने के लिए धन्यवाद", "सब्सक्राइब"]
+                                "देखने के लिए धन्यवाद", "सब्सक्राइब",
+                                // Arabic and Urdu: "subscribe to the channel", "thanks for watching",
+                                // and a subtitler's credit Whisper learnt from films.
+                                "اشتركوا في القناة", "اشترك في القناة", "الاشتراك في القناة", "شكرا للمشاهدة",
+                                "شكرا على المشاهدة", "نانسي قنقر", "سبسکرائب", "سبسکرائیب"]
 
     /// One or two words over and over ("झाल झाल झाल झाल") from a quiet clip: the engine
     /// looping on nothing. A loud clip can really be a chorus ("haare haare haare").
@@ -220,9 +224,12 @@ final class CloudSinging: @unchecked Sendable {
         return !words.isEmpty && words.count <= 2 && words.allSatisfy { ["موسیقی", "music", "musique", "musica", "संगीत"].contains($0) }
     }
 
+    /// The phrases with letter shapes and marks folded ("شكراً" as "شكرا").
+    private static let madeUpFolded = madeUpPhrases.map(TextNormalizer.normalize).filter { !$0.isEmpty }
+
     static func isMadeUp(_ text: String) -> Bool {
-        let t = text.lowercased()
-        return madeUpPhrases.contains { t.contains($0) }
+        let t = text.lowercased(), folded = TextNormalizer.normalize(text)
+        return madeUpPhrases.contains { t.contains($0) } || madeUpFolded.contains { folded.contains($0) }
     }
 
     /// The heard words with their times: Whisper's own word times when it gave them, else

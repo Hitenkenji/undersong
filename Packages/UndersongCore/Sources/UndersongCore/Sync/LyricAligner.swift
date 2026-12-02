@@ -92,8 +92,12 @@ public struct LyricAligner: Sendable {
     /// `near` biases ties toward a lyric position (the current line) so repeated choruses
     /// resolve to the expected repetition. `rate` is the version's speed against the lyrics
     /// (0.87 for a slowed upload): heard seconds after a line's first word are that many
-    /// seconds of song. Returns nil when nothing meaningful matched.
-    public func align(_ heard: [HeardWord], near: Int? = nil, rate: Double = 1) -> AlignmentResult? {
+    /// seconds of song. `skipAfterPause`: after a silence that long between two heard
+    /// words (a reciter's pause, a clip that heard nothing), the next word may match up to
+    /// `maxSkip` lyric words further on at no cost: the words between went unheard.
+    /// Returns nil when nothing meaningful matched.
+    public func align(_ heard: [HeardWord], near: Int? = nil, rate: Double = 1,
+                      skipAfterPause: TimeInterval? = nil, maxSkip: Int = 60) -> AlignmentResult? {
         let h: [(String, TimeInterval)] = heard.flatMap { w in TextNormalizer.tokens(w.text).map { ($0, w.time) } }
         guard !h.isEmpty, !tokens.isEmpty else { return nil }
 
@@ -101,14 +105,27 @@ public struct LyricAligner: Sendable {
         let match = 3, partial = 1, mismatch = -2, gap = -1
         var score = [Int](repeating: 0, count: (rows + 1) * (cols + 1))
         var trace = [UInt8](repeating: 0, count: (rows + 1) * (cols + 1)) // 0 stop, 1 diag, 2 up, 3 left
+        // For a diagonal step after a pause: the lyric column it came from, when not j - 1.
+        var skippedFrom: [Int: Int] = [:]
         @inline(__always) func idx(_ i: Int, _ j: Int) -> Int { i * (cols + 1) + j }
 
+        // A pause just before one of the last three heard words: the next one that matches
+        // may be further on (the first after a pause is often misheard).
+        let pauseBefore: [Bool] = (0..<rows).map { i in i > 0 && skipAfterPause.map { h[i].1 - h[i - 1].1 >= $0 } == true }
         var best = 0, bestI = 0, bestJ = 0, bestDistance = Int.max
         for i in 1...rows {
+            let afterPause = (max(0, i - 3)..<i).contains { pauseBefore[$0] }
             for j in 1...cols {
                 let sim = TextNormalizer.similarity(h[i - 1].0, tokens[j - 1].text)
                 let s = sim >= 0.999 ? match : (sim >= fuzzyThreshold ? partial : mismatch)
-                let diag = score[idx(i - 1, j - 1)] + s
+                var from = j - 1, base = score[idx(i - 1, j - 1)]
+                if afterPause, s > 0 {
+                    for k in max(0, j - 1 - maxSkip)..<(j - 1) where score[idx(i - 1, k)] > base {
+                        base = score[idx(i - 1, k)]
+                        from = k
+                    }
+                }
+                let diag = base + s
                 let up = score[idx(i - 1, j)] + gap
                 let left = score[idx(i, j - 1)] + gap
                 var v = 0, t: UInt8 = 0
@@ -117,6 +134,7 @@ public struct LyricAligner: Sendable {
                 if left > v { v = left; t = 3 }
                 score[idx(i, j)] = v
                 trace[idx(i, j)] = t
+                if t == 1, from != j - 1 { skippedFrom[idx(i, j)] = from }
                 let distance = near.map { abs(tokens[j - 1].line - $0) } ?? 0
                 if v > best || (v == best && v > 0 && distance < bestDistance) {
                     best = v; bestI = i; bestJ = j; bestDistance = distance
@@ -153,7 +171,8 @@ public struct LyricAligner: Sendable {
                     perLine[tokens[j - 1].line, default: 0] += 1
                     if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t)) }
                 }
-                i -= 1; j -= 1
+                let from = skippedFrom[idx(i, j)] ?? j - 1
+                i -= 1; j = from
             case 2: i -= 1
             case 3: j -= 1
             default: i = 0

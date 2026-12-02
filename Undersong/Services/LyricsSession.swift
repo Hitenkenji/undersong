@@ -807,6 +807,8 @@ final class LyricsSession {
     private var quranLeft: (surah: Int, ayah: Int, heardAt: TimeInterval, at: TimeInterval)?
     /// How long other speech lasted between ayahs of the surah followed, the last few times.
     private var quranInterludes: [TimeInterval] = []
+    /// The ayah the card last showed, for a simulated play's log.
+    private var loggedCardAyah = 0
 
     /// Captions in Capiche, which carries the Quran's text: get it ready to follow.
     private func loadQuran() {
@@ -836,15 +838,22 @@ final class LyricsSession {
             let last = heard.filter { $0.time >= now - 10 }
             let quick = Self.distinctWords(last) >= 4 && index.quranicShare(last) >= 0.6
                 ? index.match(last, minimumWords: 4, minimumConfidence: 0.7) : nil
-            guard let m = quick ?? (Self.distinctWords(heard) >= 5 && index.quranicShare(heard) >= 0.5 ? index.match(heard) : nil) else { return }
+            // A slow recitation (a few words, then a long pause): the last minute, when
+            // nearly all of it is the Quran's words.
+            let minute = cloud.isEmpty ? [] : cloudWords.filter { $0.time >= now - 60 }
+            guard let m = quick ?? (Self.distinctWords(heard) >= 5 && index.quranicShare(heard) >= 0.5 ? index.match(heard) : nil)
+                ?? (Self.distinctWords(minute) >= 5 && index.quranicShare(minute) >= 0.6
+                    ? index.match(minute, minimumWords: 4, minimumConfidence: 0.6) : nil) else { return }
             showQuran(m, at: now)
             return
         }
-        let recent = heard.filter { $0.time >= now - 12 }
+        // The last 12 s; half a minute when the reciter is slow and pauses long.
+        let last12 = heard.filter { $0.time >= now - 12 }
+        let recent = Self.distinctWords(last12) >= 4 || cloud.isEmpty ? last12 : cloudWords.filter { $0.time >= now - 30 }
         // Around the ayah being recited: a few before (a repeat), more after.
         let lo = max(1, follow.ayah - 3)
         if let near = index.matchLyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
-           var r = LyricAligner(lyrics: near).align(QuranIndex.folded(recent), near: follow.ayah - lo),
+           var r = LyricAligner(lyrics: near).align(QuranIndex.folded(recent), near: follow.ayah - lo, skipAfterPause: QuranIndex.pause),
            r.matchedWords >= 3, r.confidence >= 0.45 {
             r.lineIndex += lo - 1
             r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
@@ -4965,6 +4974,10 @@ final class LyricsSession {
         if phase == .following, let follow = quranFollow {
             // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
             let place = follow.predicted(at: now)
+            if SimulatedPlay.isOn, place.ayah != loggedCardAyah {
+                loggedCardAyah = place.ayah
+                print(String(format: "[Undersong] quran card: ayah %d at %.1f s", place.ayah, SimulatedPlay.elapsed))
+            }
             let progress = min(1, Double(place.word + 1) / Double(follow.wordCounts[safe: place.ayah - 1] ?? 1))
             let words = max(1, lyrics?.lines[safe: place.ayah - 1]?.words.count ?? 1)
             position = .init(lineIndex: place.ayah - 1, lineProgress: progress,
