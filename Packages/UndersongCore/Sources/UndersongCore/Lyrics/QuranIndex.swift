@@ -177,13 +177,19 @@ public struct QuranIndex: Sendable {
         guard shortest < Int.max else { return [] }
         var out: [HeardWord] = []
         var start = 0
+        // Words k and k + 1 follow each other as in the Quran (two short ones, "من رب", only
+        // next to longer ones that do).
+        func follows(_ k: Int, short: Bool) -> Bool {
+            let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
+            return (short || a.count + b.count >= 6) && pairs.contains(a + " " + b)
+        }
         for i in 0...words.count where i == words.count || !quranic[i] {
-            // From the first word that's followed as in the Quran to the last that follows one.
-            let linked = (start..<max(start, i - 1)).filter { k in
-                let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
-                return a.count + b.count >= 6 && pairs.contains(a + " " + b)
+            let linked = (start..<max(start, i - 1)).filter { follows($0, short: false) }
+            if var first = linked.first, var last = linked.last.map({ $0 + 1 }) {
+                while first > start, follows(first - 1, short: true) { first -= 1 }
+                while last + 1 < i, follows(last, short: true) { last += 1 }
+                if last + 1 - first >= shortest { out += words[first...last] }
             }
-            if let first = linked.first, let last = linked.last, last + 2 - first >= shortest { out += words[first...(last + 1)] }
             start = i + 1
         }
         return out
