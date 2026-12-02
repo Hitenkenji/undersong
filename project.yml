@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""            # set your Apple team ID here or in Xcode > Signing
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
     UNDERSONG_API_TOKEN: ""         # must match the Worker's APP_TOKEN secret
     UNDERSONG_TESTER: ""            # "1" on builds installed for testers: Pro features unlocked
