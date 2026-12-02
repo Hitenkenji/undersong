@@ -118,7 +118,8 @@ struct LyricsCardView: View {
                 .accessibilityLabel("Lyrics and translation sources")
                 .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
             }
-            if let note = session.syncNote {
+            // One note at a time: the status line above says more.
+            if let note = session.syncNote, cardStatus == nil {
                 Label(note, systemImage: "scissors")
                     .font(.caption)
                     .foregroundStyle(Theme.softInk)
@@ -170,74 +171,76 @@ struct LyricsCardView: View {
         .transition(.opacity)
     }
 
+    /// The song's name gets the width: the choices about it are in one menu, and where the
+    /// words come from goes on a line of its own.
     private var header: some View {
-        HStack(spacing: 10) {
-            AsyncImage(url: session.artworkURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
-                    .overlay(Image(systemName: session.isCaptions ? "captions.bubble" : "music.note").foregroundStyle(Theme.ink))
-            }
-            .frame(width: 40, height: 40)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.shownTitle ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
-                Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
-                if let video = session.videoCredit {
-                    Text(video).font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                AsyncImage(url: session.artworkURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
+                        .overlay(Image(systemName: session.isCaptions ? "captions.bubble" : "music.note").foregroundStyle(Theme.ink))
                 }
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.shownTitle ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
+                    if let video = session.videoCredit {
+                        Text(video).font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8)).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if hasSongMenu { songMenu }
             }
-            Spacer()
-            if session.song != nil, !session.isCaptions { wrongSongMenu }
-            if session.scriptOptions.count > 1 { scriptMenu }
             if let credit = session.lyricsCredit { SourceBadge(label: credit) }
         }
     }
 
-    /// "Wrong song?": pick another song it could be, or translate what's sung instead.
-    private var wrongSongMenu: some View {
+    private var offersOtherSongs: Bool { session.song != nil && !session.isCaptions }
+    private var hasSongMenu: Bool { offersOtherSongs || session.scriptOptions.count > 1 || session.currentLine != nil }
+
+    /// Share the line as a picture; "Wrong song?" (pick another song it could be, or
+    /// translate what's sung instead); and the script to show the lyrics in: Hindi in Urdu
+    /// letters, and so on, remembered per song language.
+    private var songMenu: some View {
         Menu {
-            let options = session.alternativeSongs
-            if !options.isEmpty {
-                Section("Is it one of these?") {
-                    ForEach(options, id: \.stableKey) { option in
+            if let line = session.currentLine {
+                Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = line }
+            }
+            if offersOtherSongs {
+                Section("Wrong song?") {
+                    ForEach(session.alternativeSongs, id: \.stableKey) { option in
                         Button { Task { await session.choose(option) } } label: {
                             Text(option.artist.isEmpty ? option.title : "\(option.title) · \(option.artist)")
                         }
                     }
+                    Button { session.translateWhatsSung() } label: {
+                        Label("Translate what's sung instead", systemImage: "waveform.and.mic")
+                    }
                 }
             }
-            Button { session.translateWhatsSung() } label: {
-                Label("Translate what's sung instead", systemImage: "waveform.and.mic")
+            if session.scriptOptions.count > 1 {
+                Section("Show lyrics in") {
+                    Picker("Show lyrics in", selection: Binding(get: { session.displayScript },
+                                                                set: { session.setDisplayScript($0) })) {
+                        ForEach(session.scriptOptions) { option in
+                            Text(option == .original ? "Original script" : option.label).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
             }
         } label: {
-            Image(systemName: "questionmark.circle")
-                .font(.subheadline.weight(.semibold))
-                .padding(8)
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.bold))
+                .frame(width: 34, height: 34)
                 .background(.white.opacity(0.1), in: Circle())
                 .foregroundStyle(Theme.softInk)
+                .contentShape(Circle())
         }
-        .accessibilityLabel("Wrong song?")
-    }
-
-    /// Show the original lyrics in another script: Hindi in Urdu letters, and so on.
-    /// Remembered per song language, so every Hindi song follows the same choice.
-    private var scriptMenu: some View {
-        Menu {
-            Picker("Show lyrics in", selection: Binding(get: { session.displayScript },
-                                                        set: { session.setDisplayScript($0) })) {
-                ForEach(session.scriptOptions) { option in
-                    Text(option == .original ? "Original script" : option.label).tag(option)
-                }
-            }
-        } label: {
-            Image(systemName: "character.book.closed")
-                .font(.subheadline.weight(.semibold))
-                .padding(8)
-                .background(.white.opacity(0.1), in: Circle())
-                .foregroundStyle(session.displayScript == .original ? AnyShapeStyle(Theme.softInk) : AnyShapeStyle(Theme.accent))
-        }
-        .accessibilityLabel("Lyrics script")
+        .accessibilityLabel("More: share, wrong song, lyrics script")
     }
 
     /// "Words early / late?" fine-tuning, remembered per song.

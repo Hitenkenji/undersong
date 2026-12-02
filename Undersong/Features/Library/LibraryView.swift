@@ -36,6 +36,8 @@ struct LibraryView: View {
             }
             .background(GlowBackground())
             .navigationTitle("Library")
+            // Small titles on every tab, as on Listen and Watch.
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if songs.contains(where: \.isFavorite) {
                     Button { favouritesOnly.toggle() } label: {

@@ -118,16 +118,27 @@ struct WatchView: View {
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Theme.softInk).padding(.horizontal)
             }
-            List(results) { video in
-                Button { Task { await play(video) } } label: { row(video) }
-                    .listRowBackground(Color.clear)
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            if results.isEmpty, message == nil {
-                Text("Videos play here in YouTube's own player, with the lyrics in time underneath.")
-                    .font(.footnote).foregroundStyle(Theme.softInk).multilineTextAlignment(.center).padding()
+            if results.isEmpty {
+                // Nothing searched yet: what this is for, near the search field rather than at
+                // the bottom of an empty list.
+                if message == nil {
+                    VStack(spacing: 12) {
+                        Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 44)).foregroundStyle(Theme.accent)
+                        Text("Watch with the lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+                        Text("Search for a song or paste a YouTube link. It plays here in YouTube's own player, with the lyrics in time underneath.")
+                            .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 32)
+                    .padding(.top, 48)
+                }
                 Spacer()
+            } else {
+                List(results) { video in
+                    Button { Task { await play(video) } } label: { row(video) }
+                        .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .padding(.top, 8)

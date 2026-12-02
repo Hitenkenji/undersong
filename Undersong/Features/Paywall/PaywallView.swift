@@ -17,11 +17,6 @@ struct PaywallView: View {
             GlowBackground()
             ScrollView {
                 VStack(spacing: 22) {
-                    HStack {
-                        Spacer()
-                        Button(reason == .onboarding ? "Maybe later" : "Not now") { dismiss() }
-                            .font(.subheadline).foregroundStyle(Theme.softInk)
-                    }
                     Image(systemName: "waveform.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
                     Text(headline).font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
                     Text(subhead).font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
@@ -64,7 +59,21 @@ struct PaywallView: View {
                         Text(error).font(.caption).foregroundStyle(Theme.saffron)
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
+            }
+            // "Not now" stays at the top, and what scrolls up fades out under it instead of
+            // running into the sheet's rounded edge.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button(reason == .onboarding ? "Maybe later" : "Not now") { dismiss() }
+                        .font(.subheadline).foregroundStyle(Theme.softInk)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
+                .background(LinearGradient(colors: [Theme.midnight, Theme.midnight.opacity(0)], startPoint: .center, endPoint: .bottom))
             }
         }
         .task { if store.products.isEmpty { await store.loadProducts() } }
@@ -105,17 +114,22 @@ struct PaywallView: View {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.softInk))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(plan == .yearly ? "Yearly" : "Monthly").font(.headline).foregroundStyle(Theme.ink)
+                    HStack(spacing: 8) {
+                        Text(plan == .yearly ? "Yearly" : "Monthly").font(.headline).foregroundStyle(Theme.ink)
+                        if plan == .yearly {
+                            Text("SAVE 42%").font(.caption2.weight(.heavy))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.midnight)
+                                .fixedSize()
+                        }
+                    }
                     Text(plan == .yearly ? perMonth(product) : "Billed monthly").font(.caption).foregroundStyle(Theme.softInk)
+                        .lineLimit(1).minimumScaleFactor(0.85)
                 }
-                Spacer()
-                if plan == .yearly {
-                    Text("BEST VALUE · SAVE 42%").font(.caption2.weight(.heavy))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.midnight)
-                }
+                Spacer(minLength: 8)
                 Text(product?.displayPrice ?? (plan == .yearly ? "$34.99" : "$4.99"))
                     .font(.headline).foregroundStyle(Theme.ink)
+                    .fixedSize()
             }
             .padding(16)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))

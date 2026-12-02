@@ -36,7 +36,7 @@ final class LyricsSession {
     private(set) var level: Float = 0
     private(set) var isTranslating = false
     private(set) var translationError: String?
-    /// One-line status such as "Skipped ahead: this looks like a shorter edit".
+    /// One-line status such as "Skipped ahead: a shorter edit of the song".
     private(set) var syncNote: String?
     /// Set while iOS has the microphone for something else, usually a phone or FaceTime call.
     /// Lyrics keep running on their timing (and Apple Music) and listening resumes by itself.
@@ -489,7 +489,7 @@ final class LyricsSession {
         case .following:
             if playbackStop == .ended { return "Song ended" }
             if isRemixVideo, songUnplaced || isMusicBreak, let since = shownSince, SessionClock.now - since > 15 {
-                return "Remix: the lyrics follow the singing. In Full lyrics, double-tap the line being sung to line them up"
+                return "Remix: if the lyrics drift, double-tap the line being sung in Full lyrics"
             }
             if playbackStop == .paused { return "Paused: the lyrics carry on with the music" }
             if pendingVerification != nil { return "Checking it's the right song…" }
@@ -500,7 +500,7 @@ final class LyricsSession {
                 return "Tap the video once to show its time, so UnderSong can line up the lyrics"
             }
             if hasUntimedLyrics, position == nil {
-                return "These lyrics have no timing: open Full lyrics to read along, and double-tap the line being sung"
+                return "No timing for these lyrics: in Full lyrics, double-tap the line being sung"
             }
             if captionsTip { return Self.captionsTipText }
             return nil   // the lyrics (or the "finding your place" wave) say enough
@@ -2150,8 +2150,15 @@ final class LyricsSession {
     /// and what recognition heard lately. The song showing is left out.
     var alternativeSongs: [SongIdentity] {
         var out: [SongIdentity] = []
+        let now = SessionClock.now
+        let shown = song.map(Self.songGroup)
+        // Not the song shown under another name, and not one whose words were found not to
+        // fit what's sung.
         func add(_ identity: SongIdentity) {
-            guard identity.stableKey != song?.stableKey, !out.contains(where: { $0.stableKey == identity.stableKey }) else { return }
+            let group = Self.songGroup(identity)
+            guard identity.stableKey != song?.stableKey, group != shown,
+                  rejectedGroups[group].map({ now - $0 >= 300 }) ?? true,
+                  !out.contains(where: { $0.stableKey == identity.stableKey }) else { return }
             out.append(identity)
         }
         if let title = lastScreenTitle, Self.looksLikeSongTitle(title) {
@@ -4926,16 +4933,42 @@ final class LyricsSession {
         if !later.isEmpty, song?.stableKey == key { await translate(lines: later) }
     }
 
+    /// The English each line already has, by its exact words.
+    private static func knownTranslations(in copies: [Lyrics]) -> [String: String] {
+        var out: [String: String] = [:]
+        for copy in copies {
+            for line in copy.lines where !line.text.isEmpty && out[line.text] == nil {
+                if let translation = line.translation { out[line.text] = translation }
+            }
+        }
+        return out
+    }
+
     private func translate(lines requested: [Int]) async {
         guard let lyrics, let song else { return }
         // The lyrics may have been swapped for another copy (with fewer lines) since these
         // line numbers were picked.
-        let indices = requested.filter { lyrics.lines.indices.contains($0) }
+        var indices = requested.filter { lyrics.lines.indices.contains($0) }
         guard !indices.isEmpty else { return }
         let target = settings.targetLanguage
         if lyrics.language == target { return }
         let key = song.stableKey
         let source = lyrics.source
+        // The same words read the same everywhere: a heard line the song already has (sung
+        // again, or a remix singing the original's words) takes the English it has instead
+        // of a new wording.
+        if source == .audio {
+            let known = Self.knownTranslations(in: [lyrics] + lyricsToSnapTo)
+            let reused = indices.filter { lyrics.lines[$0].translation == nil && known[lyrics.lines[$0].text] != nil }
+            if !reused.isEmpty, var current = self.lyrics, current.source == .audio, self.song?.stableKey == key {
+                for i in reused where current.lines.indices.contains(i) && current.lines[i].text == lyrics.lines[i].text {
+                    current.lines[i].translation = known[lyrics.lines[i].text]
+                }
+                self.lyrics = current
+                indices.removeAll { reused.contains($0) }
+                guard !indices.isEmpty else { return }
+            }
+        }
         isTranslating = true
         defer { isTranslating = false }
         let originalTexts = indices.map { lyrics.lines[$0].text }
@@ -4990,6 +5023,20 @@ final class LyricsSession {
             if source != .audio {
                 songLyrics[key] = current
                 medley.updateAnnotations(songKey: key, from: current)
+            } else if let originalKey = remixReturnKey, var original = songLyrics[originalKey] {
+                // A remix line found in the original's lyrics: the original gets the same
+                // English, so it doesn't change wording when the lyrics come back.
+                var changed = false
+                for t in translated where t.index < indices.count {
+                    for j in original.lines.indices where original.lines[j].translation == nil && original.lines[j].text == originalTexts[t.index] {
+                        original.lines[j].translation = t.meaning
+                        changed = true
+                    }
+                }
+                if changed {
+                    songLyrics[originalKey] = original
+                    medley.updateAnnotations(songKey: originalKey, from: original)
+                }
             }
             translationError = nil
             save(current, for: song)
@@ -5128,7 +5175,7 @@ final class LyricsSession {
                 songStartedAt = now
                 showSong(to, note: true)
             case .jumped(_, let by) where phase == .following:
-                syncNote = by > 0 ? "Skipped ahead: this looks like a shorter edit" : "Jumped back: a repeated part"
+                syncNote = by > 0 ? "Skipped ahead: a shorter edit of the song" : "Jumped back: a part sung again"
             case .unknownSegment where phase == .following && isTitleSongShown:
                 // A title on screen (or shared) named this song: the intro's backing vocals
                 // or a few unclear words don't outweigh it.

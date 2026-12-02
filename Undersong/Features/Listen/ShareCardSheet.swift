@@ -40,9 +40,11 @@ struct ShareCardSheet: View {
             GlowBackground()
             VStack(spacing: 18) {
                 Spacer()
+                // A smaller gap than the lyrics card's: two lines of Urdu read as one line
+                // wrapped, not two lines far apart.
                 Text(line.text)
                     .font(Theme.lyricFont(script, size: 30, weight: .semibold))
-                    .lineSpacing(Theme.lineSpacing(script, size: 30))
+                    .lineSpacing(Theme.lineSpacing(script, size: 30) * 0.4)
                     .foregroundStyle(Theme.ink)
                 if let t = line.transliteration, t != line.text {
                     Text(t).font(.system(size: 17, weight: .medium, design: .rounded)).foregroundStyle(Theme.accent)

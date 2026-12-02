@@ -182,6 +182,7 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(GlowBackground())
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .manageSubscriptionsSheet(isPresented: $manageSubscriptions)
         }
     }

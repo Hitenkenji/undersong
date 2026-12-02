@@ -120,6 +120,13 @@ struct KaraokeFullView: View {
                 .accessibilityLabel("Close")
             }
             .padding()
+            // Lines scrolling up fade out under the buttons instead of running into them.
+            .background(alignment: .top) {
+                LinearGradient(colors: [Theme.midnight, Theme.midnight.opacity(0.85), Theme.midnight.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+            }
     }
 
     private var header: some View {
