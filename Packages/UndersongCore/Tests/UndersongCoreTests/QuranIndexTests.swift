@@ -140,6 +140,10 @@ final class QuranIndexTests: XCTestCase {
         // A talk's phrase before an ayah in a clip that's mostly the Quran's words: the ayah.
         XCTAssertEqual(words.recitedWords(heard("تو نبی علیہ السلام سلام قولا من رب"), run: .max).map(\.text), ["سلام", "قولا", "من", "رب"])
         XCTAssertEqual(words.recitedWords(heard("پھر اس نے سلام قولا من رب کہا")).count, 4)
+        // A short ayah on its own, and half of one before other speech: two words found
+        // together only there.
+        XCTAssertEqual(alAla.recitedWords(heard("فجعله غثاء"), run: .max).count, 2)
+        XCTAssertEqual(alAla.recitedWords(heard("قدر فہدا پلانا اتنا اہم کام ہے")).map(\.text), ["قدر", "فہدا"])
     }
 
     func testASpacedRecitationIsFoundFromItsAyahsAlone() {

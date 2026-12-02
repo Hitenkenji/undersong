@@ -40,8 +40,9 @@ public struct QuranIndex: Sendable {
     private let ayahWords: [Int: [Set<String>]]
     /// Words in each surah: a long one is lined up only around where the heard words are.
     private let surahLength: [Int: Int]
-    /// Every two words that follow each other in the Quran, folded ("خلق فسوا").
-    private let pairs: Set<String>
+    /// Every two words that follow each other in the Quran, folded ("خلق فسوا"), and how
+    /// often they do.
+    private let pairs: [String: Int]
 
     /// Lining heard words up word by word costs heard × surah words: past this many, only
     /// the stretch of the surah the heard words point to is lined up.
@@ -59,13 +60,13 @@ public struct QuranIndex: Sendable {
         wordSurahs = words
         var perAyah: [Int: [Set<String>]] = [:]
         var lengths: [Int: Int] = [:]
-        var pairs = Set<String>()
+        var pairs: [String: Int] = [:]
         for (surah, list) in bySurah {
             let tokens = list.map { Self.foldedTokens($0.text) }
             perAyah[surah] = tokens.map(Set.init)
             lengths[surah] = tokens.reduce(0) { $0 + $1.count }
             let all = tokens.flatMap { $0 }
-            for (a, b) in zip(all, all.dropFirst()) { pairs.insert(a + " " + b) }
+            for (a, b) in zip(all, all.dropFirst()) { pairs[a + " " + b, default: 0] += 1 }
         }
         ayahWords = perAyah
         surahLength = lengths
@@ -167,28 +168,35 @@ public struct QuranIndex: Sendable {
     /// words, but not as the Quran puts them, so it's left out even when the rest of the
     /// clip is an ayah. When most of the clip is the Quran's words (a recitation, a word or
     /// two misheard), a run of two is enough; otherwise (an ayah heard in the same clip as
-    /// a translation of it) a run of `run` or more. `run: .max`: recited clips only.
+    /// a translation of it) a run of `run` or more, or two words rarely found together.
+    /// `run: .max`: recited clips only.
     public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
         let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
         let folded = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 } }
         let quranic = folded.map { $0.allSatisfy { wordSurahs[$0] != nil } }
         let mostly = words.count >= 3 && Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count)
         let shortest = mostly ? 2 : run
-        guard shortest < Int.max else { return [] }
         var out: [HeardWord] = []
         var start = 0
         // Words k and k + 1 follow each other as in the Quran (two short ones, "من رب", only
         // next to longer ones that do).
         func follows(_ k: Int, short: Bool) -> Bool {
             let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
-            return (short || a.count + b.count >= 6) && pairs.contains(a + " " + b)
+            return (short || a.count + b.count >= 6) && pairs[a + " " + b] != nil
+        }
+        // Two words found together in only a few places ("ونیسرک لیسرا"): a short ayah, or
+        // one half heard. "رسول الله", said in every talk, is in the Quran too often to tell.
+        func rare(_ k: Int) -> Bool {
+            let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
+            return a.count + b.count >= 6 && (pairs[a + " " + b] ?? .max) <= 3
         }
         for i in 0...words.count where i == words.count || !quranic[i] {
             let linked = (start..<max(start, i - 1)).filter { follows($0, short: false) }
             if var first = linked.first, var last = linked.last.map({ $0 + 1 }) {
                 while first > start, follows(first - 1, short: true) { first -= 1 }
                 while last + 1 < i, follows(last, short: true) { last += 1 }
-                if last + 1 - first >= shortest { out += words[first...last] }
+                let short = last == first + 1 && rare(first) && (run < .max || words.count == 2)
+                if last + 1 - first >= shortest || short { out += words[first...last] }
             }
             start = i + 1
         }
