@@ -244,6 +244,33 @@ public struct QuranIndex: Sendable {
     /// so a recitation's opening words don't pull every surah toward Al-Fatiha.
     static let openings: [[String]] = ["أعوذ بالله من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map(TextNormalizer.tokens)
 
+    /// Blessings said after a name in every talk ("رضی اللہ عنہم", "سبحانہ و تعالیٰ"): their
+    /// words are in the Quran, but said in a talk they aren't a recitation.
+    static let honorifics: [[String]] = [
+        "رضي الله عنه", "رضي الله عنهم", "رضي الله عنها", "رضي الله عنهما", "سبحانه وتعالى",
+        "صلى الله عليه وسلم", "عليه السلام", "عليهم السلام", "جل جلاله",
+    ].map { foldedTokens($0) }
+
+    /// The heard words without the blessings said after names.
+    public static func withoutHonorifics(_ heard: [HeardWord]) -> [HeardWord] {
+        let keys = heard.map { foldedTokens($0.text).joined(separator: " ") }
+        var drop = Set<Int>()
+        for pattern in honorifics where !pattern.isEmpty && keys.count >= pattern.count {
+            for i in 0...(keys.count - pattern.count) where pattern.indices.allSatisfy({ keys[i + $0] == pattern[$0] }) {
+                drop.formUnion(i..<(i + pattern.count))
+            }
+        }
+        return heard.indices.filter { !drop.contains($0) }.map { heard[$0] }
+    }
+
+    /// Whether an ayah's words are said only there in its surah (not a refrain, like
+    /// Ar-Rahman's "فبأي آلاء ربكما تكذبان").
+    public func isUnique(surah: Int, ayah: Int) -> Bool {
+        guard let list = surahs[surah], list.indices.contains(ayah - 1) else { return false }
+        let key = Self.fold(list[ayah - 1].text)
+        return list.filter { Self.fold($0.text) == key }.count == 1
+    }
+
     /// The heard words without the ta'awwudh and basmala (one word in them may be misheard),
     /// and without three or more of their words in a row (a window of heard words that
     /// begins partway through one: "بالله من الشيطان الرجيم" isn't An-Nahl 98).

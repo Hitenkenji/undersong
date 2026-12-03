@@ -14,6 +14,21 @@ final class QuranIndexTests: XCTestCase {
         text.split(separator: " ").enumerated().map { HeardWord(text: String($0.element), time: Double($0.offset) * 0.6) }
     }
 
+    func testBlessingsSaidInATalkArentRecitation() {
+        // Urdu spellings (ی, ہ) as Whisper writes them in an Urdu clip.
+        let words = QuranIndex.withoutHonorifics(heard("صحابہ رضی اللہ عنہم إن الإنسان لفي خسر"))
+        XCTAssertEqual(words.map(\.text), ["صحابہ", "إن", "الإنسان", "لفي", "خسر"])
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("اللہ تعالیٰ نے فرمایا")).count, 4, "Allah alone stays")
+    }
+
+    func testARefrainIsntUnique() {
+        let refrain = QuranIndex(ayahs: ["فبأي آلاء ربكما تكذبان", "خلق الإنسان", "فبأي آلاء ربكما تكذبان"].enumerated()
+            .map { QuranIndex.Ayah(surah: 55, ayah: $0.offset + 1, text: $0.element) })
+        XCTAssertFalse(refrain.isUnique(surah: 55, ayah: 1))
+        XCTAssertTrue(refrain.isUnique(surah: 55, ayah: 2))
+        XCTAssertTrue(index.isUnique(surah: 113, ayah: 2))
+    }
+
     func testFindsTheSurahAndAyahBeingRecited() {
         let m = index.match(heard("قل أعوذ برب الناس ملك الناس إله الناس"))
         XCTAssertEqual(m?.surah, 114)

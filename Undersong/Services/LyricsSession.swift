@@ -917,7 +917,8 @@ final class LyricsSession {
             let minute = cloud.isEmpty ? [] : cloudWords.filter { $0.time >= now - 60 }
             // A recitation with other speech after each ayah (a translation read out), its
             // ayahs short: the words recited over the last minute and a half, on their own.
-            let spaced = recitedWords.filter { $0.time >= now - 90 }
+            // A gap of over 40 s is a talk going on: only the words since it.
+            let spaced = Self.sinceLastGap(recitedWords.filter { $0.time >= now - 90 }, gap: 40)
             var windows: [(words: [HeardWord], minimum: Int, confidence: Double)] = []
             if Self.distinctWords(last) >= 4, index.quranicShare(last) >= 0.6 { windows.append((last, 4, 0.7)) }
             if Self.distinctWords(heard) >= 5, index.quranicShare(heard) >= 0.5 { windows.append((heard, 5, 0.55)) }
@@ -947,8 +948,12 @@ final class LyricsSession {
                 // Ar-Rahman's ayahs are alike and its refrain comes 31 times.
                 if let left = quranLeft, left.surah == m.surah, now - left.at < Self.quranResumeWindow {
                     let since = window.words.filter { $0.time > left.heardAt + 1 }
-                    guard let near = index.match(since, surah: left.surah, around: left.ayah, minimumWords: 3, minimumConfidence: 0.5),
-                          near.ayah >= left.ayah else { continue }
+                    guard let near = index.match(since, surah: left.surah, around: left.ayah, minimumWords: 3, minimumConfidence: 0.5) else { continue }
+                    // Further back than where it was left: only an ayah quoted again word for
+                    // word (a talk going back over it), not a refrain said in many places.
+                    if near.ayah < left.ayah {
+                        guard near.matchedWords >= 4, near.confidence >= 0.9, index.isUnique(surah: near.surah, ayah: near.ayah) else { continue }
+                    }
                     m = near
                 }
                 // Where the reciter was half a minute ago isn't where they are now: an ayah
@@ -1015,6 +1020,10 @@ final class LyricsSession {
                     first = min(first, ayah)
                 }
             }
+            // Into the next ayah on one word of it at the edge of the words heard ("كل ما"
+            // lined up with ayah 9's "ما" while ayah 8 was being recited): not until two of
+            // its words are in (or all of a one-word ayah).
+            if ayah > follow.ayah, r.lastLineWords < min(2, follow.wordCounts[safe: ayah - 1] ?? 2) { return }
             // Far ahead sooner than the reciter gets there (more than twice their pace so far,
             // pauses and all): Ar-Rahman's alike ayahs lined up at the wrong place. More than
             // the next ayah ahead, or back by one or more: only on clear words, not a look-alike.
@@ -1067,9 +1076,9 @@ final class LyricsSession {
 
     /// Other speech after an ayah, before the next ayah shows it's a translation read after
     /// each (and not a talk that quoted one): taken as a short interlude, so the card waits
-    /// through about 25 to 35 s of it (three times this) before the captions come back.
+    /// through about 25 to 30 s of it (three times this) before the captions come back.
     static func unconfirmedInterlude(_ sinceAyah: TimeInterval) -> TimeInterval {
-        min(12, max(8, sinceAyah))
+        min(10, max(8, sinceAyah))
     }
 
     /// The reciter heard at `ayah` (1-based) and `word` in it, at `heardAt`: the card moves on.
@@ -1095,8 +1104,11 @@ final class LyricsSession {
 
     /// Words heard recited, kept two minutes: a recitation with other speech between its
     /// ayahs is found from them on their own.
-    private func noteRecited(_ words: [HeardWord]) {
+    private func noteRecited(_ heard: [HeardWord]) {
         let now = SessionClock.now
+        // "رضی اللہ عنہم" said in a talk isn't a recitation, though its words are the Quran's.
+        let words = QuranIndex.withoutHonorifics(heard)
+        guard !words.isEmpty else { return }
         // A clip heard twice (in its own language, then again as Arabic): its words once.
         let new = words.filter { word in
             let key = QuranIndex.fold(word.text)

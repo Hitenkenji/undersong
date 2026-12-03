@@ -35,6 +35,9 @@ public struct AlignmentResult: Equatable, Sendable {
     /// share of this fit: near 1 when the words could as well be another place, whatever
     /// the lines look like (a hook split into lines differently there).
     public var rivalShare: Double = 0
+    /// How many matched words are in the line of the last one: one word of a new line at
+    /// the window's edge may be a look-alike.
+    public var lastLineWords: Int = 0
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -200,7 +203,8 @@ public struct LyricAligner: Sendable {
                                matchedWords: matched,
                                exactTime: exactTime,
                                firstLineIndex: firstLine,
-                               rivalShare: Double(rival) / Double(best))
+                               rivalShare: Double(rival) / Double(best),
+                               lastLineWords: perLine[token.line] ?? 0)
     }
 }
 
