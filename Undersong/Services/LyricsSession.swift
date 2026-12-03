@@ -929,6 +929,9 @@ final class LyricsSession {
                           near.ayah >= left.ayah else { continue }
                     m = near
                 }
+                // Where the reciter was half a minute ago isn't where they are now: an ayah
+                // heard long before (still in the window), the ones since not heard clearly.
+                if let at = m.heardAt, now - at > 30 { continue }
                 // Its ayahs heard so far with other speech between them: the card waits at
                 // each ayah's end through it.
                 let before = spaced.filter { $0.time <= (m.heardAt ?? now) + 0.5 }
