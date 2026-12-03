@@ -106,7 +106,7 @@ enum QuranFont: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The Quran's text (bundled with Capiche), and its translations and transliteration
+/// The Quran's text (bundled with Capiche) and its transliteration, and its translations
 /// (fetched once per surah, then kept), for following a recitation ayah by ayah.
 actor QuranLibrary {
     struct Surah: Sendable, Decodable {
@@ -165,9 +165,15 @@ actor QuranLibrary {
         return await edition(name, surah: surah)
     }
 
-    /// The surah in Latin letters, as it's recited.
+    /// The surah in Latin letters, as it's recited: written from the Uthmani text on the
+    /// phone, so it's there offline too.
     func transliteration(surah: Int) async -> [String]? {
-        await edition("ara-quran-la", surah: surah)
+        let key = "latin/\(surah)"
+        if let lines = fetched[key] { return lines }
+        guard let lines = load("quran-uthmani")?[surah] else { return nil }
+        let latin = lines.enumerated().map { QuranTransliteration.latin($0.element, surah: surah, ayah: $0.offset + 1) }
+        fetched[key] = latin
+        return latin
     }
 
     static let translationEdition: [SongLanguage: String] = [

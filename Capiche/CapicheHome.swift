@@ -1,6 +1,34 @@
 import SwiftUI
 import UndersongCore
 
+/// While the listening engine is set up on first launch: the home screen's orb, dimmed, in
+/// the same place, so the screen fades in around it instead of the orb jumping up.
+struct CapicheGettingReady: View {
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                GlowBackground()
+                ScrollView {
+                    VStack(spacing: 26) {
+                        Spacer(minLength: 30)
+                        VStack(spacing: 10) {
+                            ListenOrb(level: 0, isListening: false) {}
+                                .disabled(true)
+                                .opacity(0.6)
+                            ProgressView().tint(Theme.softInk)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(20)
+                }
+                .scrollDisabled(true)
+            }
+            .navigationTitle("Capiche")
+            .toolbarTitleDisplayMode(.inline)
+        }
+    }
+}
+
 /// Capiche's one screen: tap to listen, then what's said shows line by line with its
 /// translation, here and in the floating window over any app.
 struct CapicheHome: View {
