@@ -909,8 +909,9 @@ final class LyricsSession {
             if Self.distinctWords(minute) >= 5, index.quranicShare(minute) >= 0.6 { windows.append((minute, 4, 0.6)) }
             if Self.distinctWords(spaced) >= 5 { windows.append((spaced, 5, 0.6)) }
             // One short ayah recited on its own ("والذي قدر فهدى"): three words, all of them
-            // lined up, with two found together in only a few places in the Quran.
-            else if Self.distinctWords(spaced) >= 3, index.hasRarePair(spaced) { windows.append((spaced, 3, 0.9)) }
+            // lined up, with two found together in only a few places in the Quran. Also after
+            // the opening (whose words don't count towards the five).
+            if Self.distinctWords(spaced) >= 3, index.hasRarePair(spaced) { windows.append((spaced, 3, 0.9)) }
             if SimulatedPlay.isOn, spaced.count != loggedSpacedCount {
                 loggedSpacedCount = spaced.count
                 let offset = SimulatedPlay.elapsed - SessionClock.now

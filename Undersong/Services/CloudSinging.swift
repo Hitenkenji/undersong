@@ -198,8 +198,12 @@ final class CloudSinging: @unchecked Sendable {
             var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
             // A recitation heard in another language (Urdu letters, or half of it lost): heard
-            // again as Arabic, and that's what's used.
-            if let arabicURL, !text.isEmpty, self?.looksQuranic?(text, self?.recitationNearby ?? false) == true {
+            // again as Arabic, and that's what's used. Near a recitation, a clip with sound in
+            // it that comes back as a word or two (a short ayah between translations, which
+            // Urdu hearing drops: "سنقرئك فلا تنسى" came back as "لب") is heard again too.
+            let nearby = self?.recitationNearby ?? false
+            let sparse = nearby && clip.count >= 3 * Int(Self.sampleRate) && text.split(separator: " ").count <= 2
+            if let arabicURL, sparse || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
                 var again = request
                 again.url = arabicURL
                 if let (data, response) = try? await URLSession.shared.data(for: again),
