@@ -190,8 +190,12 @@ struct SecondaryButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
+            // One line, shrinking a little rather than wrapping ("Tran-script"), so a row of
+            // these stays even.
             configuration.label
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(Theme.ink)
                 .padding(.vertical, 12)
                 .padding(.horizontal, 18)
