@@ -965,12 +965,13 @@ final class LyricsSession {
                     first = min(first, ayah)
                 }
             }
-            // Far ahead sooner than any reciter gets there (more than three times the pace so
-            // far): Ar-Rahman's alike ayahs lined up at the wrong place. Back by one or more:
-            // only on clear words, not a look-alike.
+            // Far ahead sooner than the reciter gets there (more than twice their pace so far,
+            // pauses and all): Ar-Rahman's alike ayahs lined up at the wrong place. More than
+            // the next ayah ahead, or back by one or more: only on clear words, not a look-alike.
             let skipped = follow.absolute(ayah: ayah, word: r.wordIndex) - follow.absolute(ayah: follow.ayah, word: follow.word)
-            if ayah > follow.ayah + 2, Double(skipped) * follow.secondsPerWord * 0.3 > r.heardAt - follow.heardAt { return }
-            if ayah < follow.ayah, r.matchedWords < 4 || r.confidence < 0.6 { return }
+            let pace = max(follow.secondsPerWord, follow.overallSecondsPerWord ?? 0)
+            if ayah > follow.ayah + 2, Double(skipped) * pace * 0.5 > r.heardAt - follow.heardAt { return }
+            if ayah > follow.ayah + 1 || ayah < follow.ayah, r.matchedWords < 4 || r.confidence < 0.6 { return }
             advance(&follow, ayah: ayah, word: r.wordIndex, firstAyah: first, heardAt: r.heardAt, index: index)
             return
         }

@@ -54,6 +54,14 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(at: 5, holding: true) == (1, 3), "a translation heard since: the end of this ayah")
     }
 
+    func testTheOverallPaceCountsThePauses() {
+        var f = follow()
+        XCTAssertNil(f.overallSecondsPerWord)
+        f.heard(ayah: 3, word: 0, at: 32)   // 8 words in 32 s: 4 s a word, past the per-word cap
+        XCTAssertEqual(f.overallSecondsPerWord ?? 0, 4, accuracy: 0.001)
+        XCTAssertEqual(f.secondsPerWord, 2.5, accuracy: 0.001)
+    }
+
     func testAbsolutePlaces() {
         let f = follow()
         XCTAssertEqual(f.absolute(ayah: 1, word: 0), 0)

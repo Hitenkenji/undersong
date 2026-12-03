@@ -19,6 +19,8 @@ public struct RecitationFollow: Sendable, Equatable {
     /// card waits at the end of the ayah heard until the next one is, and the pace is learnt
     /// within ayahs only.
     public var waitsBetweenAyahs = false
+    /// Where and when the recitation was first heard.
+    public let startAyah: Int, startWord: Int, startedAt: TimeInterval
 
     public init(surah: Int, ayah: Int, word: Int, heardAt: TimeInterval, wordCounts: [Int]) {
         self.surah = surah
@@ -26,6 +28,18 @@ public struct RecitationFollow: Sendable, Equatable {
         self.word = word
         self.heardAt = heardAt
         self.wordCounts = wordCounts.isEmpty ? [1] : wordCounts.map { max(1, $0) }
+        startAyah = ayah
+        startWord = word
+        startedAt = heardAt
+    }
+
+    /// Seconds per word from where the recitation was first heard to the last place heard,
+    /// pauses and all (a slow reciter's can be well over the per-word pace's cap), once it's
+    /// a few words on.
+    public var overallSecondsPerWord: Double? {
+        let words = absolute(ayah: ayah, word: word) - absolute(ayah: startAyah, word: startWord)
+        guard words >= 6, heardAt > startedAt else { return nil }
+        return (heardAt - startedAt) / Double(words)
     }
 
     /// The word's place in the whole surah.
