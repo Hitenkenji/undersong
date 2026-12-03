@@ -1104,6 +1104,12 @@ final class LyricsSession {
                                  wordCounts: plain.lines.map { max(1, TextNormalizer.tokens($0.text).count) })
         follow.waitsBetweenAyahs = waits
         if let interlude { noteInterlude(interlude, in: &follow) }
+        // Left for other speech and back at the next ayah: a translation between ayahs
+        // already, so the card waits through the next one instead of leaving again.
+        if let interlude, interlude <= 30, !follow.waitsBetweenAyahs {
+            follow.waitsBetweenAyahs = true
+            print("[Undersong] quran: \(Int(interlude)) s of other speech before ayah \(m.ayah): waiting at each ayah's end")
+        }
         // Found from ayahs with other speech between them: the card waits at each ayah's end.
         // A long gap may hold an ayah that went unheard, so each counts as half a minute at most.
         if !sameSurah, !seeded.isEmpty {
@@ -5230,8 +5236,9 @@ final class LyricsSession {
             // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
             // Other speech heard since the last ayah (a translation, before it's known to come
             // after every ayah): the reciter has stopped, so the card doesn't run on into the
-            // next ayah while it's read.
-            let held = !follow.waitsBetweenAyahs && otherSpeechAt.contains { $0 > follow.heardAt }
+            // next ayah while it's read. Nor before a second place is heard: the words come
+            // in clips, and a translation may be on its way.
+            let held = !follow.waitsBetweenAyahs && (follow.paceSamples == 0 || otherSpeechAt.contains { $0 > follow.heardAt })
             let place = follow.predicted(at: now, holding: held)
             if SimulatedPlay.isOn, place.ayah != loggedCardAyah {
                 loggedCardAyah = place.ayah
