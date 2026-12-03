@@ -35,10 +35,11 @@ public struct RecitationFollow: Sendable, Equatable {
 
     /// Where the reciter has likely got to by `now`: from the last place heard, at the
     /// reciter's pace, up to 10 s on (6 s before the pace is known), and no further than the
-    /// end of the next ayah (of this one, when something else comes between ayahs).
-    public func predicted(at now: TimeInterval) -> (ayah: Int, word: Int) {
+    /// end of the next ayah (of this one, when something else comes between ayahs, or
+    /// `holding`: something else has been heard since this ayah).
+    public func predicted(at now: TimeInterval, holding: Bool = false) -> (ayah: Int, word: Int) {
         let lead = min(max(0, now - heardAt), paceSamples > 0 ? 10 : 6)
-        let next = waitsBetweenAyahs ? min(ayah, wordCounts.count) : min(ayah + 1, wordCounts.count)
+        let next = waitsBetweenAyahs || holding ? min(ayah, wordCounts.count) : min(ayah + 1, wordCounts.count)
         var target = min(absolute(ayah: ayah, word: word) + Int(lead / secondsPerWord),
                          absolute(ayah: next, word: wordCounts[next - 1] - 1))
         var a = 1

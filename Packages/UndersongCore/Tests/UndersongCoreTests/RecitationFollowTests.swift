@@ -48,6 +48,12 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(f.secondsPerWord, 1, accuracy: 0.001)
     }
 
+    func testOtherSpeechSinceTheAyahHoldsItAtItsEnd() {
+        let f = follow(ayah: 1, word: 3, at: 0)
+        XCTAssertTrue(f.predicted(at: 5) == (2, 2), "the reciter carrying on into the next ayah")
+        XCTAssertTrue(f.predicted(at: 5, holding: true) == (1, 3), "a translation heard since: the end of this ayah")
+    }
+
     func testAbsolutePlaces() {
         let f = follow()
         XCTAssertEqual(f.absolute(ayah: 1, word: 0), 0)

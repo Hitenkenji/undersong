@@ -1002,6 +1002,9 @@ final class LyricsSession {
         // An ayah may go unheard among them, so three times that.
         var patience = follow.waitsBetweenAyahs ? min(50, max(15, (quranInterludes.max() ?? 20) * 3)) : 8
         if index.quranicShare(recent) >= 0.45 || recitedAt.map({ now - $0 < 8 }) == true { patience = max(patience, 25) }
+        // The words come in clips, seconds after they're said: what's been recited since the
+        // last clip hasn't been heard yet (the next ayah, after a short translation).
+        if !cloud.isEmpty, let newest = cloudWords.last?.time { patience += min(10, max(0, now - newest)) }
         if now - since > patience { leaveQuran(since: since) }
     }
 
@@ -5221,7 +5224,11 @@ final class LyricsSession {
         if phase == .following { recordTiming(at: now) }
         if phase == .following, let follow = quranFollow {
             // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
-            let place = follow.predicted(at: now)
+            // Other speech heard since the last ayah (a translation, before it's known to come
+            // after every ayah): the reciter has stopped, so the card doesn't run on into the
+            // next ayah while it's read.
+            let held = !follow.waitsBetweenAyahs && otherSpeechAt.contains { $0 > follow.heardAt }
+            let place = follow.predicted(at: now, holding: held)
             if SimulatedPlay.isOn, place.ayah != loggedCardAyah {
                 loggedCardAyah = place.ayah
                 print(String(format: "[Undersong] quran card: ayah %d at %.1f s", place.ayah, SimulatedPlay.elapsed))
