@@ -953,9 +953,11 @@ final class LyricsSession {
                 var gaps = Self.distinctWords(before) >= 4 && index.match(before, minimumWords: 4, minimumConfidence: 0.6)?.surah == m.surah
                     ? interludes(in: before) : []
                 // Other speech already heard after the ayah it's found at (a translation read
-                // out): the card waits from the start rather than leaving during it.
+                // out): the card waits from the start rather than leaving during it. Not for
+                // long before another ayah confirms it: in a talk that quoted an ayah, the
+                // captions come back within about half a minute.
                 if gaps.isEmpty, let at = m.heardAt, otherSpeechAt.contains(where: { $0 > at + 1 }) {
-                    gaps = [min(30, max(8, now - at))]
+                    gaps = [Self.unconfirmedInterlude(now - at)]
                 }
                 showQuran(m, at: now, interludes: gaps)
                 return
@@ -966,7 +968,7 @@ final class LyricsSession {
         // the card knew to wait: it waits now, rather than leaving during it.
         if !follow.waitsBetweenAyahs, otherSpeechAt.contains(where: { $0 > follow.heardAt + 1 }) {
             follow.waitsBetweenAyahs = true
-            if quranInterludes.isEmpty { quranInterludes = [min(30, max(8, now - follow.heardAt))] }
+            if quranInterludes.isEmpty { quranInterludes = [Self.unconfirmedInterlude(now - follow.heardAt)] }
             quranFollow = follow
             print("[Undersong] quran: other speech after ayah \(follow.ayah): waiting at each ayah's end")
         }
@@ -1038,6 +1040,13 @@ final class LyricsSession {
         // last clip hasn't been heard yet (the next ayah, after a short translation).
         if !cloud.isEmpty, let newest = cloudWords.last?.time { patience += min(10, max(0, now - newest)) }
         if now - since > patience { leaveQuran(since: since) }
+    }
+
+    /// Other speech after an ayah, before the next ayah shows it's a translation read after
+    /// each (and not a talk that quoted one): taken as a short interlude, so the card waits
+    /// through about 25 to 35 s of it (three times this) before the captions come back.
+    static func unconfirmedInterlude(_ sinceAyah: TimeInterval) -> TimeInterval {
+        min(12, max(8, sinceAyah))
     }
 
     /// The reciter heard at `ayah` (1-based) and `word` in it, at `heardAt`: the card moves on.
