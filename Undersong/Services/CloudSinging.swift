@@ -39,6 +39,10 @@ final class CloudSinging: @unchecked Sendable {
     /// Set by the session: a recitation's opening or ayahs were heard lately, so a clip with
     /// fewer of the Quran's words may be its next ayah.
     var recitationNearby = false
+    /// Set by the session while it waits, through a translation, for an ayah of only a few
+    /// words: heard in the translation's language, a clip drops it ("ونيسرك لليسرى" went
+    /// unheard inside a clip of Urdu), so each clip with sound in it is heard as Arabic too.
+    var expectsShortAyah = false
     /// Whether the clip heard again as Arabic is recited all through: then it's the one
     /// shown. Otherwise (an ayah and a translation of it in one clip) the clip as first heard
     /// is shown, and the Arabic goes to `onArabic`, only to find the ayah in it.
@@ -203,7 +207,8 @@ final class CloudSinging: @unchecked Sendable {
             // Urdu hearing drops: "سنقرئك فلا تنسى" came back as "لب") is heard again too.
             let nearby = self?.recitationNearby ?? false
             let sparse = nearby && clip.count >= 3 * Int(Self.sampleRate) && text.split(separator: " ").count <= 2
-            if let arabicURL, sparse || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
+            let shortAyah = (self?.expectsShortAyah ?? false) && !text.isEmpty && clip.count >= 2 * Int(Self.sampleRate)
+            if let arabicURL, sparse || shortAyah || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
                 var again = request
                 again.url = arabicURL
                 if let (data, response) = try? await URLSession.shared.data(for: again),

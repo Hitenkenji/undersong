@@ -312,6 +312,7 @@ struct LyricsCardView: View {
         case .loadingLyrics: "Finding the words…"
         case .transcribing: session.isCaptions ? "Listening… words show here as they're said" : "Waiting for the singing…"
         case .following: "Finding your place in the song…"
+        case .idle where session.isCaptions: "Stopped before anything was said. Tap Listen to start again."
         default: "♪"
         }
     }

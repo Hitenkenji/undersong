@@ -874,6 +874,9 @@ final class LyricsSession {
         guard let index = quranIndex else { return }
         singing.recitationNearby = quranFollow != nil || quranLeft.map { now - $0.at < Self.quranResumeWindow } == true
             || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
+        // Waiting through a translation for a next ayah of three words or fewer: heard as
+        // Urdu, a clip with it in drops it, so the clips are heard as Arabic too.
+        singing.expectsShortAyah = quranFollow.map { $0.waitsBetweenAyahs && ($0.wordCounts[safe: $0.ayah] ?? .max) <= 3 } == true
         // Whisper hears Arabic well; without it, the phone's own recogniser.
         let cloud = cloudWords.filter { $0.time >= now - 20 }
         let heard = cloud.isEmpty ? transcriber.window(seconds: 20) : cloud
@@ -1305,6 +1308,8 @@ final class LyricsSession {
             }
         } else {
             pip.stop()
+            // The preview on the home screen: not still "Listening…".
+            pip.render(session: self, settings: settings)
         }
     }
 
