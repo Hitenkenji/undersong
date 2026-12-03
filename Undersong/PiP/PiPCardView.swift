@@ -29,6 +29,8 @@ struct PiPCardView: View {
     var credit: String?
     /// Captions: the words just said, before their clearer line arrives.
     var preview: String?
+    /// Captions (Capiche): what's said is written out, not a song translated.
+    var captions = false
     let settings: UserSettings
 
     private var scale: CGFloat { settings.pipTextScale }
@@ -195,7 +197,7 @@ struct PiPCardView: View {
         return switch phase {
         case .listening: title.hasSuffix("?") ? "Checking the song…" : title.contains("finding") ? "Finding the song…" : "Listening…"
         case .loadingLyrics: "Finding the words…"
-        case .transcribing: "Translating what it hears…"
+        case .transcribing: captions ? "Listening… words show here as they're said" : "Translating what it hears…"
         case .idle: "Tap ▶ to listen"
         case .following: "Finding your place in the song…"
         default: "♪"

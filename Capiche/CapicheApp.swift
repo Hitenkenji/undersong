@@ -33,7 +33,17 @@ struct CapicheApp: App {
                     CapicheHome().environment(session)
                     #endif
                 } else {
-                    GlowBackground()
+                    // Getting ready (the listening engine is set up on first launch): the orb
+                    // already there, so the screen isn't blank.
+                    ZStack {
+                        GlowBackground()
+                        VStack(spacing: 10) {
+                            ListenOrb(level: 0, isListening: false) {}
+                                .disabled(true)
+                                .opacity(0.6)
+                            ProgressView().tint(Theme.softInk)
+                        }
+                    }
                 }
             }
             .environment(settings)
