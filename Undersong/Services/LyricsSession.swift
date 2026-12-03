@@ -825,6 +825,9 @@ final class LyricsSession {
     private var quranInterludes: [TimeInterval] = []
     /// The ayah the card last showed, for a simulated play's log.
     private var loggedCardAyah = 0
+    /// The words of the followed surah's meaning in the language spoken around it, per ayah.
+    private var quranMeaning: (surah: Int, words: [Set<String>])?
+    private var loggedMeaningAt: TimeInterval = 0
     /// The ayah the Quran card last showed, and the place heard then.
     private var quranCardFloor: (surah: Int, ayah: Int, heardAt: TimeInterval)?
     /// Words recited lately, for two minutes: whole recited clips, and the ayah in a clip
@@ -1054,6 +1057,22 @@ final class LyricsSession {
             showQuran(m, at: now)
             return
         }
+        // Speech that reads as the meaning of the ayahs just recited (a translation read
+        // after each, or after several at once): still the recitation, however long.
+        let share = meaningShare(last12, surah: follow.surah, around: follow.ayah)
+        if SimulatedPlay.isOn, let share, let newest = last12.last?.time, newest != loggedMeaningAt {
+            loggedMeaningAt = newest
+            print("[Undersong] quran: speech after ayah \(follow.ayah) shares \(Int(share * 100))% of its words with the meaning")
+        }
+        if let share, share >= Self.meaningShareNeeded {
+            quranMissSince = nil
+            if !follow.waitsBetweenAyahs {
+                follow.waitsBetweenAyahs = true
+                quranFollow = follow
+                print("[Undersong] quran: a translation after ayah \(follow.ayah): waiting at each ayah's end")
+            }
+            return
+        }
         let since = quranMissSince ?? now
         quranMissSince = since
         // With a translation after each ayah, the next ayah comes after about as long as
@@ -1067,6 +1086,20 @@ final class LyricsSession {
         if !cloud.isEmpty, let newest = cloudWords.last?.time { patience += min(10, max(0, now - newest)) }
         if now - since > patience { leaveQuran(since: since) }
     }
+
+    /// How much of what was said (its words that carry meaning) is in the translations of
+    /// the ayahs around `ayah`: from four before (a translation read after several at once)
+    /// to the next one. Nil without four such words or without the translations.
+    private func meaningShare(_ words: [HeardWord], surah: Int, around ayah: Int) -> Double? {
+        guard let meaning = quranMeaning, meaning.surah == surah, !meaning.words.isEmpty else { return nil }
+        let heard = QuranLibrary.meaningTokens(words.map(\.text).joined(separator: " "))
+        guard heard.count >= 4 else { return nil }
+        let range = max(1, ayah - 4)...max(1, min(meaning.words.count, ayah + 1))
+        let pool = range.reduce(into: Set<String>()) { $0.formUnion(meaning.words[safe: $1 - 1] ?? []) }
+        return Double(heard.filter { pool.contains($0) }.count) / Double(heard.count)
+    }
+
+    static let meaningShareNeeded = 0.4
 
     /// The words after the last silence of more than `gap` seconds between two of them.
     static func sinceLastGap(_ words: [HeardWord], gap: TimeInterval) -> [HeardWord] {
@@ -1224,6 +1257,13 @@ final class LyricsSession {
             }
             Theme.quranFont = font
             lyrics = shown
+        }
+        // The translations read out in videos, in the language spoken around the recitation.
+        if quranMeaning?.surah != surah, let spoken = spokenLanguage ?? settings.listeningLanguages.first, spoken != .arabic {
+            Task { [quranLibrary] in
+                guard let words = await quranLibrary.meaningWords(surah: surah, language: spoken) else { return }
+                if self.quranFollow?.surah == surah { self.quranMeaning = (surah, words) }
+            }
         }
         async let meaning = quranLibrary.translation(surah: surah, into: target)
         async let latin = quranLibrary.transliteration(surah: surah)

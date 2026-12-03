@@ -176,6 +176,44 @@ actor QuranLibrary {
         return latin
     }
 
+    /// The words of the surah's meaning in `language`, per ayah, from the translations
+    /// most often read out in recitation videos (Jalandhari's, Kanzul Iman, Mufti Taqi
+    /// Usmani's, Maududi's in Urdu): speech that shares many of them is a translation being
+    /// read, not a talk. Only the words that carry meaning, not "ہے", "اور", "the".
+    func meaningWords(surah: Int, language: SongLanguage) async -> [Set<String>]? {
+        guard let names = Self.readAloudEditions[language] else { return nil }
+        var perAyah: [Set<String>] = []
+        for name in names {
+            guard let lines = await edition(name, surah: surah) else { continue }
+            if perAyah.isEmpty { perAyah = Array(repeating: [], count: lines.count) }
+            guard lines.count == perAyah.count else { continue }
+            for (i, line) in lines.enumerated() { perAyah[i].formUnion(Self.meaningTokens(line)) }
+        }
+        return perAyah.isEmpty ? nil : perAyah
+    }
+
+    static func meaningTokens(_ text: String) -> Set<String> {
+        Set(TextNormalizer.tokens(text).filter { $0.count >= 3 && !meaningStopwords.contains($0) })
+    }
+
+    static let readAloudEditions: [SongLanguage: [String]] = [
+        .urdu: ["urd-fatehmuhammadja", "urd-ahmedrazakhan", "urd-muhammadtaqiusm", "urd-abulaalamaududi"],
+        .english: ["eng-ummmuhammad", "eng-muftitaqiusmani", "eng-abdullahyusufal"],
+    ]
+
+    /// Words every sentence has, in Urdu and English.
+    static let meaningStopwords: Set<String> = Set([
+        "اور", "ہیں", "تھا", "تھے", "تھی", "جس", "بھی", "کیا", "گیا", "ہوں", "ہوا", "ایک", "لیے", "لئے",
+        "والا", "والے", "والی", "نہیں", "پھر", "اپنے", "اپنی", "اپنا", "کوئی", "کچھ", "ساتھ", "بعد", "پہلے",
+        "طرح", "جائے", "جاتا", "جاتی", "رہا", "رہی", "رہے", "دیا", "لیا", "کرتے", "کرتا", "کرنے", "ہوتا",
+        "ہوتی", "ہوتے", "سکتا", "ایسا", "ایسے", "یعنی", "بلکہ", "لیکن", "اگر", "مگر", "کیونکہ", "وہاں",
+        "یہاں", "جن", "جنہوں", "انہوں", "ان کے", "کرو", "کرے", "کریں", "ہوگا", "ہوگی", "ہونے", "دیتا",
+        "the", "and", "that", "they", "them", "their", "those", "these", "this", "with", "who", "which",
+        "will", "have", "has", "had", "not", "but", "are", "was", "were", "from", "him", "his", "her",
+        "there", "what", "been", "upon", "unto", "shall", "then", "your", "you", "when", "all", "one",
+        "any", "its", "our", "indeed", "verily", "surely", "for", "may", "did", "does", "into", "over",
+    ].flatMap { TextNormalizer.tokens($0) })
+
     static let translationEdition: [SongLanguage: String] = [
         .english: "eng-muftitaqiusmani",
         .urdu: "urd-muhammadtaqiusm",
