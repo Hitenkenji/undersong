@@ -50,6 +50,12 @@ struct CapicheApp: App {
                 settings.hasOnboarded = true
                 // No widget extension here to show a Live Activity.
                 settings.liveActivityEnabled = false
+                // Sharper captions are what Capiche is for (a recitation is followed from them):
+                // on from the start, said on the home screen and in the microphone prompt, and
+                // the listener's choice once they've made one.
+                if SharedStore.defaults.object(forKey: "recogniseSingingOnline") == nil {
+                    settings.recogniseSingingOnline = true
+                }
                 #if DEBUG
                 if SimulatedPlay.isOn {
                     settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
