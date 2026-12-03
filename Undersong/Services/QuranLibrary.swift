@@ -177,7 +177,7 @@ actor QuranLibrary {
     }
 
     /// The words of the surah's meaning in `language`, per ayah, from the translations
-    /// most often read out in recitation videos (Jalandhari's, Kanzul Iman, Mufti Taqi
+    /// most often read out in recitation videos (Jalandhari's, Junagarhi's, Mufti Taqi
     /// Usmani's, Maududi's in Urdu): speech that shares many of them is a translation being
     /// read, not a talk. Only the words that carry meaning, not "ہے", "اور", "the".
     func meaningWords(surah: Int, language: SongLanguage) async -> [Set<String>]? {
@@ -197,7 +197,7 @@ actor QuranLibrary {
     }
 
     static let readAloudEditions: [SongLanguage: [String]] = [
-        .urdu: ["urd-fatehmuhammadja", "urd-ahmedrazakhan", "urd-muhammadtaqiusm", "urd-abulaalamaududi"],
+        .urdu: ["urd-fatehmuhammadja", "urd-muhammadjunagar", "urd-muhammadtaqiusm", "urd-abulaalamaududi"],
         .english: ["eng-ummmuhammad", "eng-muftitaqiusmani", "eng-abdullahyusufal"],
     ]
 

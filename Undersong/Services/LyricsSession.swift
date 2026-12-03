@@ -914,17 +914,20 @@ final class LyricsSession {
             // as soon as a few words of it are in. Then the last 20 s, more loosely.
             // Only when most of what's heard is words of the Quran: lining words up is
             // costly, and a talk in Urdu or English isn't a recitation.
-            let last = heard.filter { $0.time >= now - 10 }
+            // Without the blessings said after names and the closing said after a recitation
+            // ("الحمد لله رب العالمين"): said in a talk, they aren't the Quran being recited.
+            let plain = QuranIndex.withoutHonorifics(heard)
+            let last = plain.filter { $0.time >= now - 10 }
             // A slow recitation (a few words, then a long pause): the last minute, when
             // nearly all of it is the Quran's words.
-            let minute = cloud.isEmpty ? [] : cloudWords.filter { $0.time >= now - 60 }
+            let minute = cloud.isEmpty ? [] : QuranIndex.withoutHonorifics(cloudWords.filter { $0.time >= now - 60 })
             // A recitation with other speech after each ayah (a translation read out), its
             // ayahs short: the words recited over the last minute and a half, on their own.
             // A gap of over 40 s is a talk going on: only the words since it.
             let spaced = Self.sinceLastGap(recitedWords.filter { $0.time >= now - 90 }, gap: 40)
             var windows: [(words: [HeardWord], minimum: Int, confidence: Double)] = []
             if Self.distinctWords(last) >= 4, index.quranicShare(last) >= 0.6 { windows.append((last, 4, 0.7)) }
-            if Self.distinctWords(heard) >= 5, index.quranicShare(heard) >= 0.5 { windows.append((heard, 5, 0.55)) }
+            if Self.distinctWords(plain) >= 5, index.quranicShare(plain) >= 0.5 { windows.append((plain, 5, 0.55)) }
             if Self.distinctWords(minute) >= 5, index.quranicShare(minute) >= 0.6 { windows.append((minute, 4, 0.6)) }
             if Self.distinctWords(spaced) >= 5 { windows.append((spaced, 5, 0.6)) }
             // The words recited since the last long gap, on their own: a talk that quotes an
@@ -959,6 +962,10 @@ final class LyricsSession {
                     }
                     m = near
                 }
+                // Just after a surah was left, another one only on a clear match: the words of
+                // the one left, and the closing said after it, line up loosely with many places
+                // (Al-Asr's "الذين آمنوا وعملوا" and "الحمد لله رب العالمين" as Yunus 9–10, 68%).
+                if let left = quranLeft, left.surah != m.surah, now - left.at < Self.quranResumeWindow, m.confidence < 0.8 { continue }
                 // Where the reciter was half a minute ago isn't where they are now: an ayah
                 // heard long before (still in the window), the ones since not heard clearly.
                 if let at = m.heardAt, now - at > 30 { continue }
@@ -1099,7 +1106,9 @@ final class LyricsSession {
         return Double(heard.filter { pool.contains($0) }.count) / Double(heard.count)
     }
 
-    static let meaningShareNeeded = 0.4
+    /// Translations read out share 75–100% of their words with a known one; a talk 0–40%,
+    /// and its paraphrases of the ayah 40–75% (Mufti Taqi Usmani's tafseer of Al-Asr).
+    static let meaningShareNeeded = 0.6
 
     /// The words after the last silence of more than `gap` seconds between two of them.
     static func sinceLastGap(_ words: [HeardWord], gap: TimeInterval) -> [HeardWord] {
@@ -1259,7 +1268,11 @@ final class LyricsSession {
             lyrics = shown
         }
         // The translations read out in videos, in the language spoken around the recitation.
-        if quranMeaning?.surah != surah, let spoken = spokenLanguage ?? settings.listeningLanguages.first, spoken != .arabic {
+        // Not Arabic: a recitation video often starts with the reciter, heard as Arabic,
+        // and the translation comes after.
+        let around = ([spokenLanguage].compactMap { $0 } + settings.listeningLanguages)
+            .first { $0 != .arabic && QuranLibrary.readAloudEditions[$0] != nil }
+        if quranMeaning?.surah != surah, let spoken = around {
             Task { [quranLibrary] in
                 guard let words = await quranLibrary.meaningWords(surah: surah, language: spoken) else { return }
                 if self.quranFollow?.surah == surah { self.quranMeaning = (surah, words) }

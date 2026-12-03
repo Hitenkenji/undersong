@@ -21,6 +21,13 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(QuranIndex.withoutHonorifics(heard("اللہ تعالیٰ نے فرمایا")).count, 4, "Allah alone stays")
     }
 
+    func testTheClosingSaidAfterARecitationIsntOne() {
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("صدق الله العظيم وقال النبي")).map(\.text), ["وقال", "النبي"])
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("وآخر دعوانا أن الحمد لله رب العالمين")).map(\.text), ["وآخر", "دعوانا", "أن"])
+        // Al-Fatiha recited: its second ayah goes on into the third.
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("الحمد لله رب العالمين الرحمن الرحيم")).count, 6)
+    }
+
     func testARefrainIsntUnique() {
         let refrain = QuranIndex(ayahs: ["فبأي آلاء ربكما تكذبان", "خلق الإنسان", "فبأي آلاء ربكما تكذبان"].enumerated()
             .map { QuranIndex.Ayah(surah: 55, ayah: $0.offset + 1, text: $0.element) })

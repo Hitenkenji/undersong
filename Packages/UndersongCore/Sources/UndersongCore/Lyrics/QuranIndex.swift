@@ -244,20 +244,27 @@ public struct QuranIndex: Sendable {
     /// so a recitation's opening words don't pull every surah toward Al-Fatiha.
     static let openings: [[String]] = ["أعوذ بالله من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map(TextNormalizer.tokens)
 
-    /// Blessings said after a name in every talk ("رضی اللہ عنہم", "سبحانہ و تعالیٰ"): their
+    /// Blessings said after a name in every talk ("رضی اللہ عنہم", "سبحانہ و تعالیٰ"), and
+    /// the words said after a recitation ("صدق الله العظيم", "الحمد لله رب العالمين"): their
     /// words are in the Quran, but said in a talk they aren't a recitation.
     static let honorifics: [[String]] = [
         "رضي الله عنه", "رضي الله عنهم", "رضي الله عنها", "رضي الله عنهما", "سبحانه وتعالى",
-        "صلى الله عليه وسلم", "عليه السلام", "عليهم السلام", "جل جلاله",
-    ].map { foldedTokens($0) }
+        "صلى الله عليه وسلم", "عليه السلام", "عليهم السلام", "جل جلاله", "صدق الله العظيم",
+    ].map { foldedTokens($0) } + [praise]
+    static let praise = foldedTokens("الحمد لله رب العالمين")
+    /// Al-Fatiha's second ayah going on into its third: then it's the recitation.
+    static let fatihaGoesOn = foldedTokens("الرحمن الرحيم")
 
-    /// The heard words without the blessings said after names.
+    /// The heard words without the blessings said after names and the closing said after
+    /// a recitation.
     public static func withoutHonorifics(_ heard: [HeardWord]) -> [HeardWord] {
         let keys = heard.map { foldedTokens($0.text).joined(separator: " ") }
         var drop = Set<Int>()
         for pattern in honorifics where !pattern.isEmpty && keys.count >= pattern.count {
             for i in 0...(keys.count - pattern.count) where pattern.indices.allSatisfy({ keys[i + $0] == pattern[$0] }) {
-                drop.formUnion(i..<(i + pattern.count))
+                let end = i + pattern.count
+                if pattern == praise, end < keys.count, keys[end] == fatihaGoesOn.first { continue }
+                drop.formUnion(i..<end)
             }
         }
         return heard.indices.filter { !drop.contains($0) }.map { heard[$0] }
