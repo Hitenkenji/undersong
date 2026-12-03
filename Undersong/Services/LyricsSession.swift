@@ -874,9 +874,9 @@ final class LyricsSession {
         guard let index = quranIndex else { return }
         singing.recitationNearby = quranFollow != nil || quranLeft.map { now - $0.at < Self.quranResumeWindow } == true
             || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
-        // Waiting through a translation for a next ayah of three words or fewer: heard as
-        // Urdu, a clip with it in drops it, so the clips are heard as Arabic too.
-        singing.expectsShortAyah = quranFollow.map { $0.waitsBetweenAyahs && ($0.wordCounts[safe: $0.ayah] ?? .max) <= 3 } == true
+        // Waiting through a translation for the next ayah: heard as Urdu, a clip with it in
+        // can drop it (Al-A'la's 8th and 9th), so the clips are heard as Arabic too.
+        singing.expectsAyah = quranFollow?.waitsBetweenAyahs == true
         // Whisper hears Arabic well; without it, the phone's own recogniser.
         let cloud = cloudWords.filter { $0.time >= now - 20 }
         let heard = cloud.isEmpty ? transcriber.window(seconds: 20) : cloud
@@ -961,6 +961,14 @@ final class LyricsSession {
                 return
             }
             return
+        }
+        // Other speech after the ayah being recited (a translation read out after it) before
+        // the card knew to wait: it waits now, rather than leaving during it.
+        if !follow.waitsBetweenAyahs, otherSpeechAt.contains(where: { $0 > follow.heardAt + 1 }) {
+            follow.waitsBetweenAyahs = true
+            if quranInterludes.isEmpty { quranInterludes = [min(30, max(8, now - follow.heardAt))] }
+            quranFollow = follow
+            print("[Undersong] quran: other speech after ayah \(follow.ayah): waiting at each ayah's end")
         }
         // The last 12 s; half a minute when the reciter is slow and pauses long.
         let last12 = heard.filter { $0.time >= now - 12 }

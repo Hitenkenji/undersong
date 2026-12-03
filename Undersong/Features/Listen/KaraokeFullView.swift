@@ -131,11 +131,14 @@ struct KaraokeFullView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text(session.shownTitle ?? "Lyrics").font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+            Text(session.shownTitle ?? (session.isCaptions ? "Transcript" : "Lyrics")).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
             if let artist = session.song?.artist, !artist.isEmpty {
                 Text(artist).font(.subheadline).foregroundStyle(Theme.softInk)
             }
-            if session.lyrics?.isSynced == true {
+            // Captions (and a recitation followed in them) find their own place: no lines to tap.
+            if session.isCaptions {
+                EmptyView()
+            } else if session.lyrics?.isSynced == true {
                 Text("Out of time? Double-tap the line being sung.")
                     .font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 6)
             } else if session.lyrics != nil {
