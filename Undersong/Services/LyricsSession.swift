@@ -825,6 +825,8 @@ final class LyricsSession {
     private var quranInterludes: [TimeInterval] = []
     /// The ayah the card last showed, for a simulated play's log.
     private var loggedCardAyah = 0
+    /// The ayah the Quran card last showed, and the place heard then.
+    private var quranCardFloor: (surah: Int, ayah: Int, heardAt: TimeInterval)?
     /// Words recited lately, for two minutes: whole recited clips, and the ayah in a clip
     /// that also holds other speech (a translation read after each ayah).
     private var recitedWords: [HeardWord] = []
@@ -921,6 +923,10 @@ final class LyricsSession {
             if Self.distinctWords(heard) >= 5, index.quranicShare(heard) >= 0.5 { windows.append((heard, 5, 0.55)) }
             if Self.distinctWords(minute) >= 5, index.quranicShare(minute) >= 0.6 { windows.append((minute, 4, 0.6)) }
             if Self.distinctWords(spaced) >= 5 { windows.append((spaced, 5, 0.6)) }
+            // The words recited since the last long gap, on their own: a talk that quotes an
+            // ayah again isn't read together with words heard a minute before ("رضی اللہ عنہم").
+            let burst = Self.sinceLastGap(spaced, gap: 8)
+            if burst.count < spaced.count, Self.distinctWords(burst) >= 4 { windows.append((burst, 4, 0.8)) }
             // One short ayah recited on its own ("والذي قدر فهدى"): three words, all of them
             // lined up, with two found together in only a few places in the Quran. Also after
             // the opening (whose words don't count towards the five).
@@ -933,6 +939,7 @@ final class LyricsSession {
                       + spaced.map { "\($0.text) (\(Int($0.time + offset)))" }.joined(separator: " ")
                       + (best.map { " → best \($0.surah):\($0.ayah), \($0.matchedWords) words, \(Int($0.confidence * 100))%" } ?? ""))
             }
+            var found: QuranIndex.Match?
             for window in windows {
                 guard var m = index.match(window.words, minimumWords: window.minimum, minimumConfidence: window.confidence) else { continue }
                 // The surah just left: picked up again only from words heard since (not the
@@ -947,6 +954,17 @@ final class LyricsSession {
                 // Where the reciter was half a minute ago isn't where they are now: an ayah
                 // heard long before (still in the window), the ones since not heard clearly.
                 if let at = m.heardAt, now - at > 30 { continue }
+                // The first window that finds one, unless a later one lines its words up far
+                // better (a re-quote matched exactly, over a loose match that took in words
+                // said a minute before it).
+                guard let first = found else {
+                    found = m
+                    if m.confidence >= 0.9 { break }
+                    continue
+                }
+                if m.matchedWords >= 4, m.confidence >= first.confidence + 0.2 { found = m }
+            }
+            if let m = found {
                 // Its ayahs heard so far with other speech between them: the card waits at
                 // each ayah's end through it.
                 let before = spaced.filter { $0.time <= (m.heardAt ?? now) + 0.5 }
@@ -960,7 +978,6 @@ final class LyricsSession {
                     gaps = [Self.unconfirmedInterlude(now - at)]
                 }
                 showQuran(m, at: now, interludes: gaps)
-                return
             }
             return
         }
@@ -1042,6 +1059,12 @@ final class LyricsSession {
         if now - since > patience { leaveQuran(since: since) }
     }
 
+    /// The words after the last silence of more than `gap` seconds between two of them.
+    static func sinceLastGap(_ words: [HeardWord], gap: TimeInterval) -> [HeardWord] {
+        guard let cut = words.indices.dropFirst().last(where: { words[$0].time - words[$0 - 1].time > gap }) else { return words }
+        return Array(words[cut...])
+    }
+
     /// Other speech after an ayah, before the next ayah shows it's a translation read after
     /// each (and not a talk that quoted one): taken as a short interlude, so the card waits
     /// through about 25 to 35 s of it (three times this) before the captions come back.
@@ -1086,7 +1109,8 @@ final class LyricsSession {
     /// The gaps of other speech between recited words (a translation read after each ayah).
     private func interludes(in words: [HeardWord]) -> [TimeInterval] {
         var gaps: [TimeInterval] = []
-        for (a, b) in zip(words, words.dropFirst()) where b.time - a.time > 4 {
+        // Over 40 s is a talk going on, not one ayah's translation.
+        for (a, b) in zip(words, words.dropFirst()) where b.time - a.time > 4 && b.time - a.time <= 40 {
             if otherSpeechAt.contains(where: { $0 > a.time && $0 < b.time }) { gaps.append(b.time - a.time) }
         }
         return gaps
@@ -5280,7 +5304,14 @@ final class LyricsSession {
             // next ayah while it's read. Nor before a second place is heard: the words come
             // in clips, and a translation may be on its way.
             let held = !follow.waitsBetweenAyahs && (follow.paceSamples == 0 || otherSpeechAt.contains { $0 > follow.heardAt })
-            let place = follow.predicted(at: now, holding: held)
+            var place = follow.predicted(at: now, holding: held)
+            // Run on into the next ayah, then a translation began and the card waits at the
+            // end of the one heard: it stays on the ayah it moved to rather than stepping back.
+            // Only a place heard since (a repeat) takes it back.
+            if let floor = quranCardFloor, floor.surah == follow.surah, floor.heardAt == follow.heardAt, place.ayah < floor.ayah {
+                place = (floor.ayah, 0)
+            }
+            quranCardFloor = (follow.surah, place.ayah, follow.heardAt)
             if SimulatedPlay.isOn, place.ayah != loggedCardAyah {
                 loggedCardAyah = place.ayah
                 print(String(format: "[Undersong] quran card: ayah %d at %.1f s", place.ayah, SimulatedPlay.elapsed))
