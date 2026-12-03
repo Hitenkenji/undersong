@@ -199,15 +199,23 @@ struct LyricsCardView: View {
     }
 
     private var offersOtherSongs: Bool { session.song != nil && !session.isCaptions }
-    private var hasSongMenu: Bool { offersOtherSongs || session.scriptOptions.count > 1 || session.currentLine != nil }
+    // Nothing in the menu changes with each line: an open menu rebuilt under the finger
+    // loses the tap.
+    private var hasSongMenu: Bool { offersOtherSongs || session.scriptOptions.count > 1 || hasLines }
+    private var hasLines: Bool { !(session.lyrics?.lines.isEmpty ?? true) }
+
+    /// The line on the card, or in a break the last one sung.
+    private var lineToShare: LyricLine? {
+        session.currentLine ?? session.position.flatMap { session.lyrics?.lines[safe: $0.lineIndex] }.map(session.display)
+    }
 
     /// Share the line as a picture; "Wrong song?" (pick another song it could be, or
     /// translate what's sung instead); and the script to show the lyrics in: Hindi in Urdu
     /// letters, and so on, remembered per song language.
     private var songMenu: some View {
         Menu {
-            if let line = session.currentLine {
-                Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = line }
+            if hasLines {
+                Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = lineToShare }
             }
             if offersOtherSongs {
                 Section("Wrong song?") {

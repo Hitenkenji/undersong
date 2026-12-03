@@ -178,8 +178,9 @@ final class LyricsSession {
                 // Following the video's own clock.
                 let total = playerDuration.flatMap { $0.title == lastScreenTitle ? $0.length : nil }
                 time = clock((range.lowerBound + range.upperBound) / 2 + playAt) + (total.map { " / " + clock($0) } ?? "")
-            } else if let t = tracker.lyricTime(atClock: playAt) {
-                // The song's own timeline (recognition or the words).
+            } else if !isRemixVideo, let t = tracker.lyricTime(atClock: playAt) {
+                // The song's own timeline (recognition or the words). Not a remix's: its
+                // video runs to its own time, not the original song's.
                 let t = t - medley.versionOffset(songKey: song.stableKey)
                 time = clock(t) + (song.duration.map { " / " + clock($0) } ?? "")
             }
@@ -2178,7 +2179,9 @@ final class LyricsSession {
             MediaTitleParser.parse(title).candidates.prefix(2).forEach(add)
         }
         if let titleSong { add(titleSong.identity) }
-        for match in recentMatches.reversed() where !looksForeign(match.identity) { add(match.identity) }
+        // Recognition's guesses only when heard playing (two matches that agree), not a
+        // one-off look-alike.
+        for match in recentMatches.reversed() where !looksForeign(match.identity) && playbackChain(match.group) >= 2 { add(match.identity) }
         return Array(out.prefix(4))
     }
 
