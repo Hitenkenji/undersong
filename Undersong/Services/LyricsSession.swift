@@ -947,8 +947,13 @@ final class LyricsSession {
                 // Its ayahs heard so far with other speech between them: the card waits at
                 // each ayah's end through it.
                 let before = spaced.filter { $0.time <= (m.heardAt ?? now) + 0.5 }
-                let gaps = Self.distinctWords(before) >= 4 && index.match(before, minimumWords: 4, minimumConfidence: 0.6)?.surah == m.surah
+                var gaps = Self.distinctWords(before) >= 4 && index.match(before, minimumWords: 4, minimumConfidence: 0.6)?.surah == m.surah
                     ? interludes(in: before) : []
+                // Other speech already heard after the ayah it's found at (a translation read
+                // out): the card waits from the start rather than leaving during it.
+                if gaps.isEmpty, let at = m.heardAt, otherSpeechAt.contains(where: { $0 > at + 1 }) {
+                    gaps = [min(30, max(8, now - at))]
+                }
                 showQuran(m, at: now, interludes: gaps)
                 return
             }
