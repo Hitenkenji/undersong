@@ -180,12 +180,23 @@ struct PrimaryButtonStyle: ButtonStyle {
 
 struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.ink)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 18)
-            .background(.ultraThinMaterial, in: Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        Styled(configuration: configuration)
+    }
+
+    /// Dimmed when it can't be used yet (Transcript before anything's said), so a tap on it
+    /// doesn't feel dead.
+    private struct Styled: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.vertical, 12)
+                .padding(.horizontal, 18)
+                .background(.ultraThinMaterial, in: Capsule())
+                .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
+        }
     }
 }

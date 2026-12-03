@@ -114,6 +114,14 @@ final class LyricsSession {
     }
 
     /// A few characters for the floating window, e.g. "Synced · Apple".
+    /// Live captions: what's spoken and what it's translated into ("Urdu → English"), in
+    /// place of an artist.
+    var captionsLanguages: String? {
+        guard isCaptions, song?.artist == "Live captions" else { return nil }
+        let spoken = spokenLanguage ?? songLanguage ?? settings.listeningLanguages.first
+        return [spoken?.displayName, settings.targetLanguage.displayName].compactMap { $0 }.joined(separator: " → ")
+    }
+
     var sourceChip: String? {
         guard let lyricsSource else { return nil }
         return [lyricsSource.kind.short, translationEngine?.short].compactMap { $0 }.joined(separator: " · ")
@@ -508,6 +516,8 @@ final class LyricsSession {
         case .transcribing:
             if remixReturnKey != nil { return "Remix: showing what's sung where it differs from the original" }
             if captionsTip { return Self.captionsTipText }
+            // Captions: the lines say it all.
+            if isCaptions { return nil }
             return "No lyrics found: translating what it hears"
         default:
             return nil

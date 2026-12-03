@@ -72,7 +72,7 @@ enum QuranFont: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .kfgqpcHafs, .amiriQuran, .scheherazade: display("بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ", ayah: 1)
         case .pdmsSaleem: display("بِسۡمِ اللّٰهِ الرَّحۡمٰنِ الرَّحِيۡمِ", ayah: 1)
-        case .kfgqpcNastaleeq: display("بِسۡمِ اللّٰهِ الرَّحۡمٰنِ الرَّحِيۡمِ١", ayah: 1)
+        case .kfgqpcNastaleeq: display("بِسۡمِ اللّٰهِ الرَّحۡمٰنِ الرَّحِيۡمِ ١", ayah: 1)
         }
     }
 

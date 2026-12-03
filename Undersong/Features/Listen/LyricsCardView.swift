@@ -109,7 +109,8 @@ struct LyricsCardView: View {
                 Button { showSources = true } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.seal").imageScale(.small)
-                        Text("Lyrics · \(source.kind.short)" + (session.translationEngine.map { "  ·  English · \($0.label)" } ?? ""))
+                        Text("\(session.isCaptions ? "Captions" : "Lyrics") · \(source.kind.short)"
+                             + (session.translationEngine.map { "  ·  \(settings.targetLanguage.displayName) · \($0.label)" } ?? ""))
                     }
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(Theme.softInk.opacity(0.8))
@@ -186,7 +187,7 @@ struct LyricsCardView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.shownTitle ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(2)
-                    Text(session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
+                    Text(session.captionsLanguages ?? session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
                     if let video = session.videoCredit {
                         Text(video).font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8)).lineLimit(1)
                     }

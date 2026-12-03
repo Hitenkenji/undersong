@@ -51,8 +51,11 @@ struct CapicheHome: View {
         @Bindable var settings = settings
         return VStack(spacing: 26) {
             Spacer(minLength: 30)
-            ListenOrb(level: session.level, isListening: false) {
-                Task { await session.start(captions: true) }
+            VStack(spacing: 10) {
+                ListenOrb(level: session.level, isListening: false) {
+                    Task { await session.start(captions: true) }
+                }
+                Text("Tap to listen").font(.footnote.weight(.semibold)).foregroundStyle(Theme.softInk)
             }
             VStack(spacing: 8) {
                 Text("Understand anything you hear").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
@@ -155,28 +158,90 @@ struct CapicheSettingsView: View {
                     Toggle("In English letters", isOn: $settings.showKaraoke)
                 }
                 Section {
-                    Picker("Quran script", selection: $settings.quranFont) {
-                        ForEach(QuranFont.allCases) { font in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(font.title)
-                                QuranAyahText(text: font.sample, font: font)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .environment(\.layoutDirection, .rightToLeft)
-                            }
-                            .tag(font)
-                        }
+                    // The font's name in the row, its look just under it: the full list, with
+                    // each one drawn, is a tap away.
+                    NavigationLink {
+                        QuranFontList()
+                    } label: {
+                        LabeledContent("Quran script", value: settings.quranFont.title)
                     }
-                    .pickerStyle(.navigationLink)
-                    .onChange(of: settings.quranFont) { session.quranFontChanged() }
+                    QuranAyahText(text: settings.quranFont.sample, font: settings.quranFont, size: 20)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.vertical, 4)
                 } header: {
                     Text("Quran")
                 } footer: {
                     Text("When the Quran is recited, Capiche shows the surah ayah by ayah in the mushaf's script, with a trusted translation (Mufti Taqi Usmani's in English and Urdu).")
+                }
+                Section {
+                    VStack(alignment: .leading) {
+                        Text("Background")
+                        Slider(value: $settings.pipBackground, in: 0...1) {
+                            Text("Background")
+                        } minimumValueLabel: {
+                            Text("Subtle").font(.caption)
+                        } maximumValueLabel: {
+                            Text("Bold").font(.caption)
+                        }
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Text size")
+                        Slider(value: $settings.pipTextScale, in: 0.8...1.6, step: 0.1) {
+                            Text("Text size")
+                        } minimumValueLabel: {
+                            Image(systemName: "textformat.size.smaller")
+                        } maximumValueLabel: {
+                            Image(systemName: "textformat.size.larger")
+                        }
+                    }
+                } header: {
+                    Text("Floating window")
+                }
+                Section {
+                    LabeledContent("Version", value: Self.version)
                 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    /// "1.0 (3)": with the build, which testers report bugs against.
+    private static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? ""
+        guard let build = info["CFBundleVersion"] as? String, !build.isEmpty else { return short }
+        return "\(short) (\(build))"
+    }
+}
+
+/// Every Quran font, each drawing the first ayah of Al-Fatiha: tap one to use it.
+private struct QuranFontList: View {
+    @Environment(UserSettings.self) private var settings
+    @Environment(LyricsSession.self) private var session
+
+    var body: some View {
+        List(QuranFont.allCases) { font in
+            Button {
+                settings.quranFont = font
+                session.quranFontChanged()
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(font.title).foregroundStyle(Theme.ink)
+                        Spacer()
+                        if settings.quranFont == font { Image(systemName: "checkmark").foregroundStyle(Theme.saffron) }
+                    }
+                    QuranAyahText(text: font.sample, font: font, size: 22)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .navigationTitle("Quran script")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

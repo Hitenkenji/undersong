@@ -12,14 +12,12 @@ struct KaraokeText: View {
     var litColor: Color = Theme.ink
 
     var body: some View {
-        // PDMS Saleem's space is narrow: its words get two.
         let quran = script.isRightToLeft ? Theme.quranFont : nil
-        let space = quran?.wordGap ?? " "
         return line.words.enumerated().reduce(Text("")) { text, item in
             let (i, word) = item
             let lit = i <= wordIndex
-            let gap = i == line.words.count - 1 ? "" : space
-            let piece = (quran?.rosette(word.text, size: size) ?? Text(word.text)) + Text(gap)
+            let gap = i == line.words.count - 1 ? Text("") : quran?.gap(size: size) ?? Text(" ")
+            let piece = (quran?.rosette(word.text, size: size) ?? Text(word.text)) + gap
             return text + piece.foregroundStyle(lit ? litColor : baseColor)
         }
         .font(Theme.lyricFont(script, size: size, weight: .semibold))
@@ -42,8 +40,12 @@ extension QuranFont {
         return Text(digits).font(.custom(rosette.fontName, size: size * rosette.sizeScale))
     }
 
-    /// Between words: PDMS Saleem's own space is narrow, so it gets two.
-    var wordGap: String { self == .pdmsSaleem ? "  " : " " }
+    /// Between words. PDMS Saleem's own space is so narrow that even two ran "اللّٰهِ" into
+    /// "الرَّحۡمٰنِ": its gap is the system font's. Others use their own space (nil font:
+    /// the text's).
+    func gap(size: CGFloat, style: Font? = nil) -> Text {
+        self == .pdmsSaleem ? Text("  ").font(.system(size: size)) : Text(" ").font(style)
+    }
 }
 
 /// Ayahs in a chosen Quran font, drawn as the card draws them (for settings and previews).
@@ -56,8 +58,8 @@ struct QuranAyahText: View {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let style = Font.custom(font.fontName, size: size * font.sizeScale)
         return words.enumerated().reduce(Text("")) { result, item in
-            let gap = item.offset == words.count - 1 ? "" : font.wordGap
-            return result + (font.rosette(item.element, size: size) ?? Text(item.element).font(style)) + Text(gap).font(style)
+            let gap = item.offset == words.count - 1 ? Text("") : font.gap(size: size, style: style)
+            return result + (font.rosette(item.element, size: size) ?? Text(item.element).font(style)) + gap
         }
         .lineSpacing(size * font.sizeScale * font.lineGap)
         .environment(\.layoutDirection, .rightToLeft)
