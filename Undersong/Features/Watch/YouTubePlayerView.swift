@@ -16,6 +16,9 @@ final class YouTubePlayer {
     var onTime: ((Double, Bool) -> Void)?
     private(set) var videoID: String?
     @ObservationIgnored fileprivate weak var webView: WKWebView?
+    /// Whether the video has played since it was loaded.
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var tapWatcher: TapWatcher?
     /// Test builds: start playing by itself, this many seconds in (see SimulatedPlay).
     @ObservationIgnored var autoplayFrom: Double?
 
@@ -26,13 +29,25 @@ final class YouTubePlayer {
     func makeWebView(for id: String) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        if autoplayFrom != nil { config.mediaTypesRequiringUserActionForPlayback = [] }
+        // A tap on YouTube's own play button is the listener asking for it, but the player
+        // starts the video only after loading it, and by then WebKit no longer counts the
+        // tap: with its default rule the video stayed paused (it played only when the app
+        // started it, as timing by hand does). Nothing plays by itself: the page never
+        // asks for autoplay (test builds aside).
+        config.mediaTypesRequiringUserActionForPlayback = []
         let relay = MessageRelay { [weak self] body in self?.handle(body) }
         config.userContentController.add(relay, name: "yt")
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
         view.backgroundColor = .black
         view.scrollView.isScrollEnabled = false
+        // Taps still go to YouTube's player; this only notices them.
+        let watcher = TapWatcher { [weak self] in self?.tapped() }
+        let tap = UITapGestureRecognizer(target: watcher, action: #selector(TapWatcher.fire))
+        tap.cancelsTouchesInView = false
+        tap.delegate = watcher
+        view.addGestureRecognizer(tap)
+        tapWatcher = watcher
         webView = view
         videoID = id
         view.loadHTMLString(Self.page(videoID: id, autoplayFrom: autoplayFrom), baseURL: URL(string: Self.origin))
@@ -43,6 +58,7 @@ final class YouTubePlayer {
         guard id != videoID else { return }
         videoID = id
         state = .unstarted
+        started = false
         time = 0
         problem = nil
         webView?.evaluateJavaScript("loadVideo('\(id)')")
@@ -58,11 +74,28 @@ final class YouTubePlayer {
     /// Playback speed (1, 0.75, 0.5): slower while timing a video by hand.
     func setRate(_ rate: Double) { webView?.evaluateJavaScript("if (player && player.setPlaybackRate) player.setPlaybackRate(\(rate))") }
 
+    /// A tap on the player before the video has ever played: YouTube's player starts it.
+    /// If it hasn't a moment later (still loading aside), the app does, as a backstop.
+    private func tapped() {
+        guard !started, problem == nil else { return }
+        Task { [weak self] in
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self, !self.started, self.problem == nil else { return }
+                if self.state == .buffering { continue }
+                print("[Undersong] watch: a tap on the player didn't start the video: starting it")
+                self.play()
+                return
+            }
+        }
+    }
+
     private func handle(_ body: [String: Any]) {
         switch body["e"] as? String {
         case "time", "state":
             if let t = body["t"] as? Double { time = t }
             if let s = body["s"] as? Int, let new = State(rawValue: s) { state = new }
+            if state == .playing { started = true }
             onTime?(time, state == .playing)
         case "error":
             let code = body["code"] as? Int ?? 0
@@ -100,6 +133,15 @@ final class YouTubePlayer {
         </script></body></html>
         """
     }
+}
+
+/// Notices taps on the web view without taking them from it.
+private final class TapWatcher: NSObject, UIGestureRecognizerDelegate {
+    let onTap: @MainActor () -> Void
+    init(_ onTap: @escaping @MainActor () -> Void) { self.onTap = onTap }
+    @objc func fire() { MainActor.assumeIsolated { onTap() } }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// Passes the page's messages on without the web view keeping the player alive.
