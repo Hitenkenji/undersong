@@ -253,25 +253,30 @@ actor QuranLibrary {
     private func edition(_ edition: String, surah: Int) async -> [String]? {
         let key = "\(edition)/\(surah)"
         if let lines = fetched[key] { return lines }
+        // Kept only once it reads as the surah: an error page, or a reply cut short, would
+        // otherwise stay in the cache for good.
+        func verses(_ data: Data?) -> [String]? {
+            struct Chapter: Decodable { struct Verse: Decodable { let verse: Int; let text: String }; let chapter: [Verse] }
+            guard let data, let chapter = try? JSONDecoder().decode(Chapter.self, from: data), !chapter.chapter.isEmpty else { return nil }
+            return chapter.chapter.sorted { $0.verse < $1.verse }.map { Self.plain($0.text) }
+        }
         let file = Self.cacheFolder?.appendingPathComponent("\(edition)-\(surah).json")
-        var data = file.flatMap { try? Data(contentsOf: $0) }
-        if data == nil {
+        var got = verses(file.flatMap { try? Data(contentsOf: $0) })
+        if got == nil {
             for suffix in [".min.json", ".json"] {
                 guard let url = URL(string: "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/\(key)\(suffix)") else { continue }
                 if let reply = try? await URLSession.shared.data(from: url),
-                   (reply.1 as? HTTPURLResponse)?.statusCode == 200 {
-                    data = reply.0
+                   (reply.1 as? HTTPURLResponse)?.statusCode == 200, let read = verses(reply.0) {
+                    got = read
                     if let file { try? reply.0.write(to: file, options: .atomic) }
                     break
                 }
             }
         }
-        struct Chapter: Decodable { struct Verse: Decodable { let verse: Int; let text: String }; let chapter: [Verse] }
-        guard let data, let chapter = try? JSONDecoder().decode(Chapter.self, from: data) else {
+        guard let lines = got else {
             print("[Undersong] quran: \(edition) for surah \(surah) not available")
             return nil
         }
-        let lines = chapter.chapter.sorted { $0.verse < $1.verse }.map { Self.plain($0.text) }
         fetched[key] = lines
         return lines
     }
