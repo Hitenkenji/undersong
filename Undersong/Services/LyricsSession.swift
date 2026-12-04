@@ -839,6 +839,32 @@ final class LyricsSession {
     private var recitedAt: TimeInterval?
     /// How many recited words a simulated play's log last listed.
     private var loggedSpacedCount = -1
+    @ObservationIgnored private var titledSurahs: (title: String, surahs: [Int])?
+
+    /// The surahs the playing video's title names ("Surah Mulk | Surat No 67"), worked out
+    /// once per title.
+    private var surahsInTitle: [Int] {
+        guard let title = lastScreenTitle else { return [] }
+        if let cached = titledSurahs, cached.title == title { return cached.surahs }
+        let surahs = SurahNames.named(in: title)
+        titledSurahs = (title, surahs)
+        if !surahs.isEmpty { print("[Undersong] quran: the title names surah \(surahs.map(String.init).joined(separator: ", "))") }
+        return surahs
+    }
+
+    /// Where the words are recited, the surah the title names first: an ayah's words are
+    /// often in other surahs too (Al-Mulk's "وهو على كل شيء قدير الذي خلق" lines up with
+    /// Hud 7, 77%). Another surah only on a clear match (90%) of more of its words.
+    private static func match(_ words: [HeardWord], minimum: Int, confidence: Double, titled: [Int], in index: QuranIndex) -> QuranIndex.Match? {
+        let found = index.match(words, minimumWords: minimum, minimumConfidence: confidence)
+        guard !titled.isEmpty else { return found }
+        if let found, titled.contains(found.surah) { return found }
+        let own = titled.compactMap { index.match(words, inSurah: $0, minimumWords: minimum, minimumConfidence: confidence) }
+            .max { ($0.matchedWords, $0.confidence) < ($1.matchedWords, $1.confidence) }
+        guard let found else { return own }
+        if found.confidence >= 0.9, found.matchedWords > (own?.matchedWords ?? 0) { return found }
+        return own
+    }
 
     /// Captions in Capiche, which carries the Quran's text: get it ready to follow.
     private func loadQuran() {
@@ -947,8 +973,9 @@ final class LyricsSession {
                       + (best.map { " → best \($0.surah):\($0.ayah), \($0.matchedWords) words, \(Int($0.confidence * 100))%" } ?? ""))
             }
             var found: QuranIndex.Match?
+            let titled = windows.isEmpty ? [] : surahsInTitle
             for window in windows {
-                guard var m = index.match(window.words, minimumWords: window.minimum, minimumConfidence: window.confidence) else { continue }
+                guard var m = Self.match(window.words, minimum: window.minimum, confidence: window.confidence, titled: titled, in: index) else { continue }
                 // The surah just left: picked up again only from words heard since (not the
                 // ones it was followed by, still in the window), and near where it was left.
                 // Ar-Rahman's ayahs are alike and its refrain comes 31 times.

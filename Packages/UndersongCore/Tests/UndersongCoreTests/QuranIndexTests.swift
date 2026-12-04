@@ -36,6 +36,13 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertTrue(index.isUnique(surah: 113, ayah: 2))
     }
 
+    func testLinesWordsUpWithTheSurahTheTitleNames() {
+        let words = heard("قل أعوذ برب الفلق من شر ما خلق")
+        XCTAssertEqual(index.match(words, inSurah: 113)?.ayah, 2)
+        XCTAssertNil(index.match(words, inSurah: 114), "not lined up with another surah")
+        XCTAssertNil(index.match(words, inSurah: 67), "a surah the index doesn't have")
+    }
+
     func testFindsTheSurahAndAyahBeingRecited() {
         let m = index.match(heard("قل أعوذ برب الناس ملك الناس إله الناس"))
         XCTAssertEqual(m?.surah, 114)

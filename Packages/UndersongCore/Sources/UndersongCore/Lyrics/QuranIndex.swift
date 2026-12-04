@@ -310,13 +310,25 @@ public struct QuranIndex: Sendable {
 
     /// Where the heard words are being recited, or nil when they aren't (clearly) Quran.
     public func match(_ heard: [HeardWord], minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
+        match(heard, among: nil, minimumWords: minimumWords, minimumConfidence: minimumConfidence)
+    }
+
+    /// Where the heard words are in `surah` (one the video's title names), or nil when
+    /// they aren't (clearly) in it.
+    public func match(_ heard: [HeardWord], inSurah surah: Int, minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
+        guard surahs[surah] != nil else { return nil }
+        return match(heard, among: [surah], minimumWords: minimumWords, minimumConfidence: minimumConfidence)
+    }
+
+    /// `among`: the surahs to line the words up with; nil for the ones they point to most.
+    private func match(_ heard: [HeardWord], among: [Int]?, minimumWords: Int, minimumConfidence: Double) -> Match? {
         // Folding twice isn't always the same as once (ئ comes out as ي, then ی): the
         // surahs are looked up from the words as heard, folded once like the index's.
         let raw = Self.withoutOpenings(heard)
         let heard = Self.folded(raw)
         guard !heard.isEmpty else { return nil }
         var best: Match?
-        for surah in candidateSurahs(for: raw) {
+        for surah in among ?? candidateSurahs(for: raw) {
             let range = region(of: surah, for: raw)
             guard let lyrics = matchLyrics(surah: surah, ayahs: range),
                   let r = Self.aligner(lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
