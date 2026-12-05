@@ -86,9 +86,9 @@ final class CloudSinging: @unchecked Sendable {
     var keepsEverything = false
     /// The server takes up to 600 KB of WAV, about 18.7 s.
     static let longestClip = 18.0
-    /// Captions of talk (not a recitation being followed, whose clips keep a steady pace):
-    /// a clip ends where the speaker pauses, so it holds whole phrases. Whisper hears a
-    /// sentence cut at a fixed 5 s about twice as badly as the whole of it. Set by the session.
+    /// Captions: a clip ends where the speaker (or reciter, see `followsRecitation`) pauses,
+    /// so it holds whole phrases. Whisper hears a sentence cut at a fixed 5 s about twice as
+    /// badly as the whole of it. Set by the session.
     var cutsAtPauses = false
     /// Talk clips after the first: seconds of the sound before each clip sent with it, so
     /// the words at a cut are heard in context (the server leaves out what's said in them).
@@ -147,6 +147,14 @@ final class CloudSinging: @unchecked Sendable {
     /// first words were sent 4.8 s into the ayah) left the surah found 8.5 s after it began.
     /// Four of Alafasy's words take about 3.5 s.
     static let recitationPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3, longest: 3.5, longPause: 0.35, shortPause: 0.25)
+    /// Set by the session: a recitation being followed in captions (not as the next surah
+    /// may begin, see `recitationStarting`). Its clips end where the reciter pauses, at 2.5
+    /// to 5 s (`followingPhrases`): an ayah's last words go as soon as the pause after them
+    /// begins. Steady 5 s clips cut them off from it: Sudais's "ألم يأتكم نذير", said before
+    /// his pause at al-Mulk 8's end, went in a clip sent 1.8 s into the 9th, and the card
+    /// waited for it, 2.6 s late. They go to the engine they went to before, not as talk.
+    var followsRecitation = false
+    static let followingPhrases = PhraseCuts(shortest: 2.5, longPauseUntil: 4, longest: 5, longPause: 0.35, shortPause: 0.25)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -299,7 +307,8 @@ final class CloudSinging: @unchecked Sendable {
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
                 let rate = Self.sampleRate
-                var rule = recitationStarting ? Self.recitationPhrases : clipsThisRun < 2 || recitationLikely ? Self.firstPhrases : Self.phrase
+                var rule = recitationStarting ? Self.recitationPhrases : followsRecitation ? Self.followingPhrases
+                    : clipsThisRun < 2 || recitationLikely ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 // Speech after a silence (a video's pause, the room between turns): the silence
@@ -309,10 +318,10 @@ final class CloudSinging: @unchecked Sendable {
                 // way.) Five seconds of it or more: talk after a pause starts afresh, its first
                 // two phrases sooner.
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
-                var ruleName = recitationStarting ? "recitation" : clipsThisRun < 2 || recitationLikely ? "first" : "phrase"
+                var ruleName = recitationStarting ? "recitation" : followsRecitation ? "following" : clipsThisRun < 2 || recitationLikely ? "first" : "phrase"
                 if silence >= Int(Self.restartAfter * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
-                    if !recitationStarting { rule = Self.firstPhrases; ruleName = "first" }
+                    if !recitationStarting, !followsRecitation { rule = Self.firstPhrases; ruleName = "first" }
                 } else if let after = Self.resumeAfter, silence >= Int(after * rate), Self.resumePhrases.longest < rule.longest {
                     rule = Self.resumePhrases
                     ruleName = "resume"
@@ -695,7 +704,7 @@ final class CloudSinging: @unchecked Sendable {
         if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
         // Talk, not singing or a recitation: the server hears it with the engine best at talk
         // in its language (Scribe for Urdu and Hindi, Whisper where that's as good).
-        if cutsAtPauses || (Self.recitationByScribe && keepsEverything && language == "ar") {
+        if (cutsAtPauses && !followsRecitation) || (Self.recitationByScribe && keepsEverything && language == "ar") {
             query.append(URLQueryItem(name: "kind", value: "talk"))
         }
         if leadIn > 0 { query.append(URLQueryItem(name: "context", value: String(format: "%.2f", Double(leadIn) / Self.sampleRate))) }
