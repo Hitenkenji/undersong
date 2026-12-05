@@ -119,6 +119,24 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(lettered().predicted(voiced: 2.7, pauses: [pause(-0.3), pause(1.5, 0.4)]) == (1, 3))
     }
 
+    func testPastTheEndWithoutALongPauseTheLongestOnTheWayEndsIt() {
+        let f = lettered()
+        let pauses = [pause(1.2, 0.3), pause(1.8, 0.45)]
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: pauses) == (1, 3), "not yet 130% of the way")
+        XCTAssertTrue(f.predicted(voiced: 3.1, pauses: pauses) == (2, 2))
+    }
+
+    func testTheRecitersEndPauseIsLearnt() {
+        var f = lettered()
+        XCTAssertEqual(f.endPause, 0.8, accuracy: 0.001)
+        f.noteEndPause(0.4)
+        XCTAssertEqual(f.endPause, 0.6, accuracy: 0.001, "one heard, with the usual one")
+        f.noteEndPause(0.42)
+        XCTAssertEqual(f.endPause, 0.41, accuracy: 0.001)
+        // Sudais's short pauses then end an ayah.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.35)]) == (2, 1))
+    }
+
     func testByVoiceItHoldsAtTheAyahsEndWhileSomethingElseIsSaid() {
         var f = lettered()
         XCTAssertTrue(f.predicted(voiced: 5, pauses: [pause(2.0)], holding: true) == (1, 3))

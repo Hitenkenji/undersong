@@ -40,9 +40,23 @@ public struct RecitationFollow: Sendable, Equatable {
             self.length = length
         }
     }
-    /// The shortest pause taken for an ayah's end, away from its last word: a reciter's
-    /// breath inside an ayah is shorter (Alafasy's at an ayah's end are about a second).
-    public static let ayahEndPause: TimeInterval = 0.6
+    /// A reciter's usual pause at an ayah's end, before theirs is known. They differ about
+    /// fivefold: Sudais's are about 0.4 s, Alafasy's 0.4 to 0.8, Minshawi's 1.2, Husary's 2.3.
+    public static let usualEndPause: TimeInterval = 0.8
+    /// This reciter's pauses at ayahs' ends, as heard: the longest pause between the last
+    /// place heard in an ayah and the first in the next (see `noteEndPause`). The last few.
+    public private(set) var endPauses: [TimeInterval] = []
+    /// This reciter's pause at an ayah's end: the middle of those heard, with the usual one
+    /// counted in until there are two.
+    public var endPause: TimeInterval {
+        let sorted = (endPauses.count >= 2 ? endPauses : endPauses + [Self.usualEndPause]).sorted()
+        return sorted.count % 2 == 1 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+    }
+
+    public mutating func noteEndPause(_ length: TimeInterval) {
+        guard length > 0 else { return }
+        endPauses = Array((endPauses + [length]).suffix(5))
+    }
 
     /// Places heard, in letters into the surah, with the seconds of voice heard by then.
     private var voicedPlaces: [VoicedPlace] = []
@@ -87,8 +101,10 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Where the reciter has likely got to, from the last place heard, by the seconds of
     /// their voice heard since (`voiced`): the pauses between ayahs, and the sound stopping,
     /// don't move it on. Into the next ayah only once the voice paused near where this one
-    /// should end and came back: one as long as `ayahEndPause`, from halfway there on (the
-    /// pace is known roughly, and an ayah's last word is drawn out); any pause after the
+    /// should end and came back, from halfway there on (the pace is known roughly, and an
+    /// ayah's last word is drawn out): the first about as long as this reciter's pause at
+    /// an ayah's end (`endPause`); once 130% of the way is past without one, the longest
+    /// pause on the way (a reciter whose pauses are alike everywhere); any pause after the
     /// place heard, or just before it (its word's time is known to a second or so), when
     /// that place is the ayah's last word or so. Or a good while after it should have ended
     /// with the voice still going (a reciter who runs ayahs together; not `voiceOn` false,
@@ -106,10 +122,7 @@ public struct RecitationFollow: Sendable, Equatable {
         var target: Int
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = pauses.first(where: { pause in
-            guard pause.at <= lead else { return false }
-            return expected < 1.5 ? pause.at >= -1.2 : pause.at >= expected * 0.5 && pause.length >= Self.ayahEndPause
-        }) {
+        } else if let pause = endOfAyah(in: pauses, expected: expected, lead: lead) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause.at) / pace)
         } else if voiceOn, lead >= expected * 1.5 + 1 {
@@ -132,6 +145,16 @@ public struct RecitationFollow: Sendable, Equatable {
             w += 1
         }
         return (a, w)
+    }
+
+    /// The pause the ayah being recited ended at, if one has come (see `predicted(voiced:)`).
+    private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval) -> VoicePause? {
+        let heard = pauses.filter { $0.at <= lead }
+        if expected < 1.5 { return heard.first { $0.at >= -1.2 } }
+        let way = heard.filter { $0.at >= expected * 0.5 }
+        if let pause = way.first(where: { $0.length >= endPause * 0.8 }) { return pause }
+        guard lead >= expected * 1.3 else { return nil }
+        return way.filter { $0.at <= expected * 1.3 }.max { $0.length < $1.length }
     }
 
     /// Seconds per word from where the recitation was first heard to the last place heard,

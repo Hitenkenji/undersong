@@ -1261,6 +1261,12 @@ final class LyricsSession {
         if moved {
             print("[Undersong] quran: \(follow.surah):\(ayah)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
         }
+        // The next ayah heard: the longest pause since the last place heard in the one before
+        // was where it ended, as long as this reciter's pauses there are.
+        if ayah == follow.ayah + 1, !follow.waitsBetweenAyahs, let span = singing.voicedSeconds(from: follow.heardAt, to: heardAt),
+           let end = singing.voicePauses(from: follow.heardAt, relativeTo: follow.heardAt).filter({ $0.at <= span }).max(by: { $0.length < $1.length }) {
+            follow.noteEndPause(end.length)
+        }
         // The pace in seconds of the reciter's voice, pauses left out, as the card moves on by.
         follow.heard(ayah: ayah, word: word, at: heardAt, elapsed: singing.voicedSeconds(from: follow.heardAt, to: heardAt),
                      voicedTotal: singing.voicedTotal(at: heardAt))
@@ -5682,8 +5688,8 @@ final class LyricsSession {
                 place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now))
                 #if DEBUG
                 if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
-                    print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, pauses at %@",
-                                 follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "",
+                    print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, end pause %.2f s, pauses at %@",
+                                 follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "", follow.endPause,
                                  pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", ")))
                 }
                 #endif
