@@ -30,6 +30,9 @@ final class CloudSinging: @unchecked Sendable {
     /// The language Whisper heard (its code, "ur"), and how sure it was when it says.
     /// With the clip's words, as heard in that language.
     var onLanguage: (@Sendable (String, Double?, String) -> Void)?
+    /// UnderSong: what a clip was heard as when Whisper was told it's Arabic (for a
+    /// recitation: not a sign the words are Arabic, see `probeLanguage`).
+    var onArabicProbe: (@Sendable (String) -> Void)?
     /// Whether a clip that reads like the Quran is heard again as Arabic (captions). Songs
     /// aren't: an Urdu song's Quranic words don't make it a recitation.
     var rehearsQuran = true
@@ -595,10 +598,16 @@ final class CloudSinging: @unchecked Sendable {
                 lastProbe = end
                 return true
             }
-            // UnderSong only listens for a recitation this way: heard as Arabic, rather than
-            // in whatever language Whisper makes of it (a melodic recitation came back as
-            // "en 40%", "en 57%", and the sung language writes it out in Devanagari).
-            if due { probeLanguage(request.httpBody, base: base, asArabic: !keepsEverything && language != "ar") }
+            // UnderSong listens for a recitation by hearing the clip as Arabic too, rather than
+            // only in whatever language Whisper makes of it (a melodic recitation came back as
+            // "en 40%", "en 57%", and the sung language writes it out in Devanagari). Heard in
+            // its own language as well: words heard as Arabic aren't Arabic words (Whisper
+            // told to hear Arabic translates a Hindi song into it), but an Arabic song unnamed
+            // was written out as Hindi heard in Urdu letters.
+            if due {
+                probeLanguage(request.httpBody, base: base)
+                if !keepsEverything, language != "ar" { probeLanguage(request.httpBody, base: base, asArabic: true) }
+            }
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
         let samplesSent = clip.count - leadIn
@@ -819,12 +828,20 @@ final class CloudSinging: @unchecked Sendable {
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let heard = asArabic ? "ar" : (body["language"] as? String) else { return }
             let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, !Self.isMadeUp(text) else { return }
+            guard !text.isEmpty, !Self.isMadeUp(text), !Self.loops(text) else { return }
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
             print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
                   : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
-            self?.onLanguage?(heard, probability, text)
+            if asArabic { self?.onArabicProbe?(text) } else { self?.onLanguage?(heard, probability, text) }
         }
+    }
+
+    /// One word over and over ("هم هم هم…"): Whisper looping, not words heard.
+    static func loops(_ text: String) -> Bool {
+        let words = TextNormalizer.tokens(text)
+        guard words.count >= 4 else { return false }
+        let most = Dictionary(grouping: words, by: { $0 }).values.map(\.count).max() ?? 0
+        return Double(most) / Double(words.count) > 0.5
     }
 
     static let madeUpPhrases = ["ご視聴ありがとうございました", "ご覧いただきありがとうございます", "チャンネル登録",

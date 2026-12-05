@@ -2117,6 +2117,9 @@ final class LyricsSession {
         singing.onLanguage = { [weak self] code, probability, text in
             Task { @MainActor in self?.heardLanguage(code, probability: probability, text: text) }
         }
+        singing.onArabicProbe = { [weak self] text in
+            Task { @MainActor in _ = self?.heardAsArabic(text) }
+        }
         singing.onWords = { [weak self] heard in
             // The online words' times run a little early: measured against LRCLIB line
             // starts on a slowed upload (0.2 to 0.35 s) and against listeners' taps (0.56 s,
@@ -4113,6 +4116,8 @@ final class LyricsSession {
            settings.listeningLanguages.contains(sung) || (verifiedGroups.contains(Self.songGroup(song)) && wordsNamed?.key != song.stableKey) {
             language = sung
         }
+        // UnderSong, no song named: words heard surely as Arabic, twice, are written as Arabic.
+        if !isCaptions, sungInArabic, phase != .following { language = .arabic }
         // Captions: the language as it's spoken (Urdu written in Urdu letters, not heard as
         // Hindi and converted, which garbles its spelling), Arabic while the Quran is recited.
         // With a translation read after each ayah, the language it's read in: each ayah is
@@ -5283,22 +5288,48 @@ final class LyricsSession {
     /// Whisper heard the captions' clip in `code` ("ur"): a video in another language than
     /// expected is written out in its own language from then on (an English talk for a
     /// listener who set Urdu first). A sure guess is enough; otherwise two in a row.
+    /// UnderSong, no song named: a clip of the Quran's words, heard as Arabic, is a recitation.
+    /// Short ayahs (Ad-Duha's) fill a clip with two or three words: the last 45 s of clips
+    /// heard as Arabic are read together too. True when it's now followed as one.
+    private func heardAsArabic(_ text: String) -> Bool {
+        guard !isCaptions, phase != .following, let index = quranIndex else { return false }
+        let now = SessionClock.now
+        arabicHeard.append((text, now))
+        arabicHeard.removeAll { $0.at < now - 45 }
+        guard Self.isRecited(text, in: index) || Self.isRecited(arabicHeard.map(\.text).joined(separator: " "), in: index) else { return false }
+        // What was heard goes on to the recitation's card, so it's placed at once rather than
+        // heard afresh. (Each clip took about 5 s, answered a second or two after it ended.)
+        let carried = arabicHeard.flatMap { OnDeviceSpeechWords.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
+        arabicHeard = []
+        followRecitation(because: "the words heard are the Quran's", carrying: carried)
+        return true
+    }
+
+    /// UnderSong: when clips heard in their own language were surely Arabic, twice within a
+    /// minute (and not the Quran).
+    private var arabicSungAt: [TimeInterval] = []
+    /// UnderSong, no song named: the words are heard and written as Arabic, whatever the
+    /// listener's languages (an Arabic song was written out as Hindi heard in Urdu letters).
+    private var sungInArabic = false
+
     private func heardLanguage(_ code: String, probability: Double?, text: String) {
-        // UnderSong, no song named: a clip of the Quran's words, heard as Arabic, is a recitation.
-        // Short ayahs (Ad-Duha's) fill a clip with two or three words: the last 45 s of
-        // clips heard as Arabic are read together too.
         if !isCaptions {
-            guard code == "ar", phase != .following, let index = quranIndex else { return }
+            guard phase != .following else { return }
             let now = SessionClock.now
-            arabicHeard.append((text, now))
-            arabicHeard.removeAll { $0.at < now - 45 }
-            if Self.isRecited(text, in: index) || Self.isRecited(arabicHeard.map(\.text).joined(separator: " "), in: index) {
-                // What was heard goes on to the recitation's card, so it's placed at once
-                // rather than heard afresh. (Each clip took about 5 s, answered a second or
-                // two after it ended.)
-                let carried = arabicHeard.flatMap { OnDeviceSpeechWords.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
-                arabicHeard = []
-                followRecitation(because: "the words heard are the Quran's", carrying: carried)
+            if code == "ar" {
+                if heardAsArabic(text) { return }
+                guard (probability ?? 0) >= 0.6 else { return }
+                arabicSungAt = arabicSungAt.filter { now - $0 < 60 } + [now]
+                if arabicSungAt.count >= 2, !sungInArabic {
+                    sungInArabic = true
+                    print("[Undersong] the words are in Arabic (heard so twice): written as Arabic")
+                    songLanguage = .arabic
+                    if phase == .transcribing { lyrics?.language = .arabic }
+                    if transcriber.language != .arabic, micPause == nil { transcriber.start(language: .arabic) }
+                    updateSinging(at: now)
+                }
+            } else if (probability ?? 0) >= 0.6 {
+                arabicSungAt = []
             }
             return
         }
@@ -5889,6 +5920,8 @@ final class LyricsSession {
         quranInterludes = []
         recitedWords = []
         arabicHeard = []
+        arabicSungAt = []
+        sungInArabic = false
         otherSpeechAt = []
         recitedAt = nil
         singing.recitationNearby = false
