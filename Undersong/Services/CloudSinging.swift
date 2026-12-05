@@ -225,8 +225,13 @@ final class CloudSinging: @unchecked Sendable {
         request.httpBody = Self.wav([Int16](repeating: 0, count: Int(Self.sampleRate) / 2))
         Task {
             let started = SessionClock.now
-            _ = try? await URLSession.shared.data(for: request)
-            print("[Undersong] singing online: warmed up in \(String(format: "%.1f", SessionClock.now - started)) s")
+            do {
+                _ = try await URLSession.shared.data(for: request)
+                print("[Undersong] singing online: warmed up in \(String(format: "%.1f", SessionClock.now - started)) s")
+            } catch {
+                let e = error as NSError
+                print("[Undersong] singing online: warming up failed after \(String(format: "%.1f", SessionClock.now - started)) s: \(e.domain) \(e.code)")
+            }
         }
     }
     private var converter: AVAudioConverter?
@@ -939,7 +944,7 @@ final class CloudSinging: @unchecked Sendable {
     /// `always`: raced whatever engine answered last (a check heard by Scribe while the
     /// clips themselves go to Whisper).
     static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?, always: Bool = false) async -> (Data, Int, Bool)? {
-        func fetch(_ r: URLRequest, via session: URLSession = .shared) async -> (Data, Int)? {
+        func fetch(_ r: URLRequest, via session: URLSession = .shared, again: Bool = true) async -> (Data, Int)? {
             do {
                 let (data, response) = try await session.data(for: r)
                 return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
@@ -948,6 +953,12 @@ final class CloudSinging: @unchecked Sendable {
                 // A racer let go once the other answered isn't a failure worth noting.
                 if !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) {
                     print("[Undersong] singing online: request error \(e.domain) \(e.code): \(e.localizedDescription)")
+                }
+                // The connection dropped under it ("the network connection was lost"): sent
+                // again at once, on a new one. The first clips of two runs in three were lost so
+                // as the server woke, and the surah was found from the next clip, 5 s later.
+                if again, e.domain == NSURLErrorDomain, e.code == NSURLErrorNetworkConnectionLost, !Task.isCancelled {
+                    return await fetch(r, via: session, again: false)
                 }
                 return nil
             }
