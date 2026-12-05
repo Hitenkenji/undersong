@@ -81,14 +81,11 @@ final class CloudSinging: @unchecked Sendable {
         return 0
     }
     static let phrase = PhraseCuts.current
-    /// The second clip of talk, and the second after a silence (the first is
-    /// `veryFirstPhrase`): cut sooner, so the first words (or the ayah a recitation starts
-    /// at) show sooner.
+    /// The first two clips of talk, and the first two after a silence: cut sooner, so the
+    /// first words (or the ayah a recitation starts at) show sooner. (Cut sooner still, at
+    /// 1.5 to 3 s, the first line came no sooner, and Spanish was heard worse: 0.083 WER
+    /// against 0.052, a short clip's words garbled or split.)
     static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
-    /// The very first clip of talk, and the first after a silence: as soon as there's a few
-    /// words of it (a reading voice can go 4.5 s without a pause, and the caption came 9 s
-    /// after the talk resumed).
-    static let veryFirstPhrase = PhraseCuts(shortest: 1.5, longPauseUntil: 2.5, longest: 3, longPause: 0.3, shortPause: 0.2)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -193,7 +190,7 @@ final class CloudSinging: @unchecked Sendable {
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
                 let rate = Self.sampleRate
-                var rule = clipsThisRun == 0 ? Self.veryFirstPhrase : clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
+                var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 // Speech after a silence (a video's pause, the room between turns): the silence
@@ -205,7 +202,7 @@ final class CloudSinging: @unchecked Sendable {
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
                 if silence >= Int(1.5 * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
-                    rule = Self.veryFirstPhrase
+                    rule = Self.firstPhrases
                 }
                 let spoken = take - silence
                 let full = take >= Int(Self.phrase.longest * rate)
@@ -350,10 +347,12 @@ final class CloudSinging: @unchecked Sendable {
         lock.withLock { heldOver = (seq, voice, sentAt) }
     }
 
-    /// Talk: a reply with nothing said in it (silence, or noise heard as words): what's said
-    /// next starts afresh, its first phrases sooner (see `firstPhrases`).
+    /// Talk: a reply with nothing said in it (silence, or noise heard as words): the next
+    /// clip is cut sooner (see `firstPhrases`). One, not two: the talk may have gone on
+    /// meanwhile, and short clips in the middle of it are heard worse. After a real silence
+    /// the next clip's own start says so (see `hushAtStart`).
     func startsAfresh() {
-        lock.withLock { if cutsAtPauses { clipsThisRun = 0 } }
+        lock.withLock { if cutsAtPauses { clipsThisRun = min(clipsThisRun, 1) } }
     }
 
     /// Talk: what's held since the last cut, once no sound has come for a moment (the
