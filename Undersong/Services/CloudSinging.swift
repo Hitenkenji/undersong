@@ -817,7 +817,9 @@ final class CloudSinging: @unchecked Sendable {
             }
             var used = body
             var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // Why Scribe didn't answer a talk clip, or that its words were written again in Urdu letters.
+            let why = [body["scribeSkipped"] as? String, body["rewritten"] as? String].compactMap { $0 }.map { ", " + $0 }.joined()
+            print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")\(why)): \(text.prefix(80))")
             // The language wasn't known, and Whisper heard one the listener reads in other
             // letters (Urdu heard as Hindi): heard again in the listener's.
             if auto, let heardCode = body["language"] as? String, let wanted = self?.hearsAs[heardCode], wanted != heardCode {
