@@ -912,6 +912,15 @@ final class CloudSinging: @unchecked Sendable {
     /// until a reply says so: while the server is waking up, racing Whisper with itself only
     /// doubled the load (the first replies took 10 s).
     nonisolated(unsafe) private static var firstChoiceIsSlow = false
+    /// The Whisper race goes on connections of its own: a request stuck on the shared ones
+    /// (every clip sent in the first 10 s of a run timed out at 20 s, the race too) doesn't
+    /// take its race down with it.
+    private static let racerSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
 
     /// The reply, its status, and whether Whisper alone answered it as the hedge. With
     /// `hedgeAfter`, the same request goes to Whisper alone if there's no answer by then, and
@@ -919,9 +928,9 @@ final class CloudSinging: @unchecked Sendable {
     /// `always`: raced whatever engine answered last (a check heard by Scribe while the
     /// clips themselves go to Whisper).
     static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?, always: Bool = false) async -> (Data, Int, Bool)? {
-        func fetch(_ r: URLRequest) async -> (Data, Int)? {
+        func fetch(_ r: URLRequest, via session: URLSession = .shared) async -> (Data, Int)? {
             do {
-                let (data, response) = try await URLSession.shared.data(for: r)
+                let (data, response) = try await session.data(for: r)
                 return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
             } catch {
                 let e = error as NSError
@@ -945,7 +954,7 @@ final class CloudSinging: @unchecked Sendable {
             group.addTask {
                 try? await Task.sleep(for: .seconds(delay))
                 if Task.isCancelled { return nil }
-                return await fetch(whisper).map { ($0.0, $0.1, true) }
+                return await fetch(whisper, via: Self.racerSession).map { ($0.0, $0.1, true) }
             }
             var result: (Data, Int, Bool)?
             for await answer in group {

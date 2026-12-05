@@ -191,14 +191,14 @@ public struct RecitationFollow: Sendable, Equatable {
         if expected < 1.5, !fromItsStart { return heard.first { $0.at >= -1.2 } }
         let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
         let breath = max(0.35, endPause * Self.chainedEndPause)
-        // Past where the pace puts the end, a shorter one ends it too.
+        // Well past where the pace puts the end, a shorter one ends it too.
         let pastTheEnd = max(0.35, min(Self.longestBreath, breath))
         func atAMark(_ p: VoicePause) -> Bool {
             marks.contains { $0 < expected && abs(p.at - $0) < abs(p.at - expected) }
         }
         return heard.first {
             ($0.at >= expected * 0.85 && $0.length >= breath)
-                || ($0.at >= expected && $0.length >= pastTheEnd)
+                || ($0.at >= expected * Self.wellPastTheEnd && $0.length >= pastTheEnd)
                 || ($0.at >= expected * 0.5 && $0.length >= long && !atAMark($0))
                 || ($0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause && !atAMark($0))
         }
@@ -237,12 +237,14 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Past the next ayah, a pause ends an ayah only if it's at least this share of the
     /// reciter's end pause.
     static let chainedEndPause = 0.6
-    /// Past where the pace puts the ayah's end, a pause this long ends it whatever the
-    /// reciter's end pause: Alafasy's are 0.8 to 4.8 s on al-Mulk (2.9 s, as learnt), and his
-    /// 0.81 s one at the 3rd's end (at 140% of the way), taken for a breath, left the card
-    /// 2.5 s late. Not before: his 1 s breath before al-Mulk 2's last word, at 90%, put the
-    /// card 1.7 s early.
+    /// Well past where the pace puts the ayah's end (`wellPastTheEnd`), a pause this long
+    /// ends it whatever the reciter's end pause: Alafasy's are 0.8 to 4.8 s on al-Mulk (2.9 s,
+    /// as learnt), and his 0.81 s one at the 3rd's end (140 to 180% of the way), taken for a
+    /// breath, left the card 2.5 s late.
     static let longestBreath = 0.6
+    /// Not sooner: Alafasy draws al-Mulk 2's last word out to 150% of the way, and his breaths
+    /// before it (1 s at 90%, 0.6 s at 111%) put the card 1.7 and 1.9 s early.
+    static let wellPastTheEnd = 1.3
 
     /// The longest pause taken for a reciter's, between ayahs (see `endOfAyah`).
     static let longestEndPause: TimeInterval = 8

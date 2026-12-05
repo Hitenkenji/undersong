@@ -165,10 +165,12 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(h.endPause, 2.3, accuracy: 0.001)
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 1.8)]) == (1, 3))
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
-        // Past where the pace puts the end, a pause of 0.6 s or more ends it, however long the
-        // reciter's usually are; short of it (91%), not.
-        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.3, 0.8)]) == (2, 0))
-        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.3, 0.5)]) == (1, 3))
+        // Well past where the pace puts the end (132%), a pause of 0.6 s or more ends it,
+        // however long the reciter's usually are; short of that (91%, 114%), not: the last word
+        // drawn out.
+        XCTAssertTrue(h.predicted(voiced: 3.2, pauses: [pause(2.9, 0.8)]) == (2, 0))
+        XCTAssertTrue(h.predicted(voiced: 3.2, pauses: [pause(2.9, 0.5)]) == (1, 3))
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.5, 0.8)]) == (1, 3))
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.0, 1.0)]) == (1, 3))
     }
 
