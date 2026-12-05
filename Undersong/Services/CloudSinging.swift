@@ -28,7 +28,11 @@ final class CloudSinging: @unchecked Sendable {
     /// aren't used: the clip in the expected language is the one shown.
     var probesLanguage = false
     /// The language Whisper heard (its code, "ur"), and how sure it was when it says.
-    var onLanguage: (@Sendable (String, Double?) -> Void)?
+    /// With the clip's words, as heard in that language.
+    var onLanguage: (@Sendable (String, Double?, String) -> Void)?
+    /// Whether a clip that reads like the Quran is heard again as Arabic (captions). Songs
+    /// aren't: an Urdu song's Quranic words don't make it a recitation.
+    var rehearsQuran = true
     private var lastProbe: TimeInterval = -1000
     /// Whether a clip that reads like the prompt's word list is dropped (see `repeatsPrompt`).
     var checksPromptEcho = true
@@ -244,7 +248,8 @@ final class CloudSinging: @unchecked Sendable {
             let nearby = self?.recitationNearby ?? false
             let sparse = nearby && clip.count >= 3 * Int(Self.sampleRate) && text.split(separator: " ").count <= 2
             let ayahDue = (self?.expectsAyah ?? false) && !text.isEmpty && clip.count >= 2 * Int(Self.sampleRate)
-            if let arabicURL, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
+            let rehears = self?.rehearsQuran ?? false
+            if let arabicURL, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
                 var again = request
                 again.url = arabicURL
                 if let (data, response) = try? await URLSession.shared.data(for: again),
@@ -266,7 +271,7 @@ final class CloudSinging: @unchecked Sendable {
             // Sent with no language: Whisper said which one it heard.
             if auto, self?.probesLanguage == true,
                let heard = body["language"] as? String, !text.isEmpty {
-                self?.onLanguage?(heard, (body["languageProbability"] as? NSNumber)?.doubleValue)
+                self?.onLanguage?(heard, (body["languageProbability"] as? NSNumber)?.doubleValue, text)
             }
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
@@ -295,11 +300,12 @@ final class CloudSinging: @unchecked Sendable {
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let heard = body["language"] as? String,
-                  !((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                  let heard = body["language"] as? String else { return }
+            let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
             print("[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
-            self?.onLanguage?(heard, probability)
+            self?.onLanguage?(heard, probability, text)
         }
     }
 

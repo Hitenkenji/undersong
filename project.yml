@@ -24,6 +24,12 @@ targets:
     sources:
       - Undersong
       - Shared
+      # The Quran's text and fonts, shared with Capiche: UnderSong recognises a recitation
+      # from the mic too, and follows it ayah by ayah.
+      - path: Capiche/Resources/Quran
+        buildPhase: resources
+      - path: Capiche/Resources/Fonts
+        buildPhase: resources
     dependencies:
       - package: UndersongCore
       - target: UndersongWidgets
@@ -50,6 +56,12 @@ targets:
         NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Nothing it hears is recorded or kept."
         NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text, so it can line up lyrics or translate songs that have none."
         NSAppleMusicUsageDescription: "UnderSong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
+        UIAppFonts:
+          - KFGQPC-HAFS-Uthmanic-v14.otf
+          - KFGQPC-Nastaleeq-v10.otf
+          - AmiriQuran-Regular.ttf
+          - ScheherazadeNew-Regular.ttf
+          - PDMS-Saleem-QuranFont.ttf
         CFBundleURLTypes:
           - CFBundleURLName: com.undersong.app
             CFBundleURLSchemes: [undersong]

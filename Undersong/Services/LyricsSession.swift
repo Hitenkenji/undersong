@@ -716,9 +716,14 @@ final class LyricsSession {
     /// and in the floating window.
     private(set) var isCaptions = false
 
-    func start(captions: Bool = false) async {
+    /// `title`: what's playing, when it's known before anything is heard (a recitation
+    /// Shazam named, a video picked in the app).
+    func start(captions: Bool = false, title: String? = nil) async {
         guard !isActive else { return }
         reset()
+        // Captions are named after what's playing now, not a video seen before (a title
+        // on screen is read again within seconds).
+        if captions || title != nil { lastScreenTitle = title }
         isCaptions = captions || (SimulatedPlay.isOn && SimulatedPlay.captions)
         recognizer.isOff = isCaptions
         // Listen offers to start screen reading when it isn't running: go by whether the
@@ -779,6 +784,8 @@ final class LyricsSession {
             beginCaptions()
             return
         }
+        // UnderSong recognises the Quran being recited too (see `followRecitation`).
+        if embeddedVideo == nil { loadQuran() }
         // Apple Music knows the exact song and position, even with headphones or on a call.
         if !SimulatedPlay.isOn, embeddedVideo == nil, NowPlayingService.shouldAsk {
             _ = await NowPlayingService.requestPermission()
@@ -787,6 +794,7 @@ final class LyricsSession {
     }
 
     private func beginCaptions() {
+        captionsStartedAt = .now
         let stamp = Date.now.formatted(date: .omitted, time: .shortened)
         song = SongIdentity(title: lastScreenTitle ?? "Captions, \(stamp)", artist: "Live captions")
         captionsSong = song
@@ -868,7 +876,7 @@ final class LyricsSession {
 
     /// Captions in Capiche, which carries the Quran's text: get it ready to follow.
     private func loadQuran() {
-        guard isCaptions, quranIndex == nil, !quranLoading, QuranLibrary.isAvailable else { return }
+        guard quranIndex == nil, !quranLoading, QuranLibrary.isAvailable else { return }
         quranLoading = true
         Task { [weak self, quranLibrary] in
             let index = await quranLibrary.matchIndex()
@@ -901,6 +909,38 @@ final class LyricsSession {
     /// Every couple of seconds in captions: is the Quran being recited, and where? A
     /// recitation (or a long quotation in a talk) shows its surah ayah by ayah, in the
     /// mushaf's own script with a trusted translation; the captions come back when it ends.
+    /// UnderSong: when listening for songs turned into following a recitation (the clock).
+    private var recitationFromMusic: TimeInterval?
+    private var switchingMode = false
+
+    /// UnderSong hears the Quran being recited: it follows it as Capiche does, surah and
+    /// ayah with the translation, instead of looking for a song.
+    private func followRecitation(because why: String, title: String? = nil) {
+        guard !isCaptions, isActive, QuranLibrary.isAvailable, !switchingMode else { return }
+        print("[Undersong] recitation heard (\(why)): following the Quran")
+        switchMode(captions: true, title: title)
+    }
+
+    private func switchMode(captions: Bool, title: String?) {
+        switchingMode = true
+        Task { [weak self] in
+            guard let self else { return }
+            self.stop(keepPiP: true)
+            await self.start(captions: captions, title: title)
+            self.recitationFromMusic = captions ? SessionClock.now : nil
+            self.switchingMode = false
+        }
+    }
+
+    /// A clip heard as Arabic that's an ayah (six of its words in order, or the opening
+    /// and more): a nasheed's "لا إله إلا الله" is the Quran's words, but not a recitation.
+    static func isRecited(_ text: String, in index: QuranIndex) -> Bool {
+        let words = text.split(separator: " ").enumerated().map { HeardWord(text: String($0.element), time: Double($0.offset) * 0.4) }
+        guard words.count >= 5, index.quranicShare(words) >= 0.65 else { return false }
+        let opening = QuranIndex.withoutOpenings(words).count <= words.count - 4
+        return index.match(words, minimumWords: opening ? 3 : 6, minimumConfidence: 0.75) != nil
+    }
+
     private func followQuran(at now: TimeInterval) {
         guard let index = quranIndex else { return }
         singing.recitationNearby = quranFollow != nil || quranLeft.map { now - $0.at < Self.quranResumeWindow } == true
@@ -1972,8 +2012,8 @@ final class LyricsSession {
                 if !recited.isEmpty { self.noteRecited(recited) }
             }
         }
-        singing.onLanguage = { [weak self] code, probability in
-            Task { @MainActor in self?.heardLanguage(code, probability: probability) }
+        singing.onLanguage = { [weak self] code, probability, text in
+            Task { @MainActor in self?.heardLanguage(code, probability: probability, text: text) }
         }
         singing.onWords = { [weak self] heard in
             // The online words' times run a little early: measured against LRCLIB line
@@ -2675,6 +2715,12 @@ final class LyricsSession {
 
     private func identified(_ identity: SongIdentity, songTime rawSongTime: TimeInterval, speed: Double, artwork: URL?, at clock: TimeInterval, viaMic: Bool = true) async {
         guard !isCaptions else { return }
+        // A recitation Shazam knows ("Surah Al-Mulk", Mishary Alafasy): followed ayah by
+        // ayah, its surah from the name.
+        if QuranLibrary.isAvailable, !SurahNames.named(in: identity.title).isEmpty {
+            followRecitation(because: "Shazam named \(identity.title)", title: identity.title)
+            return
+        }
         if viaMic, adShowing || SessionClock.now - adSeenAt < 6 {
             print("[Undersong] ignoring \(identity.title): an ad is (or just was) playing")
             return
@@ -3963,7 +4009,10 @@ final class LyricsSession {
             let spoken = spokenLanguage ?? settings.listeningLanguages.first
             language = quranFollow.map { !$0.waitsBetweenAyahs || spoken == .arabic } == true ? .arabic : spoken
         }
-        singing.probesLanguage = isCaptions && quranFollow == nil
+        // UnderSong, no song named yet: a clip now and then heard in whatever language it's
+        // in, so a recitation is recognised (it's written in Hindi or Urdu otherwise).
+        singing.probesLanguage = isCaptions ? quranFollow == nil : quranIndex != nil && phase != .following
+        singing.rehearsQuran = isCaptions
         // A recitation's words are the surah's own: a clip that reads like its word list is
         // the recitation, not the prompt read back.
         singing.checksPromptEcho = quranFollow == nil
@@ -5025,6 +5074,9 @@ final class LyricsSession {
         Task { await translate(lines: [line.id]) }
     }
 
+    /// When this captions session began: its transcript's own key.
+    private var captionsStartedAt: Date?
+
     /// Captions are kept as they're written, not only once translated: the app closing,
     /// crashing or losing its connection loses nothing said. (Capiche's Transcripts tab,
     /// UnderSong's library.)
@@ -5075,8 +5127,15 @@ final class LyricsSession {
     /// Whisper heard the captions' clip in `code` ("ur"): a video in another language than
     /// expected is written out in its own language from then on (an English talk for a
     /// listener who set Urdu first). A sure guess is enough; otherwise two in a row.
-    private func heardLanguage(_ code: String, probability: Double?) {
-        guard isCaptions, quranFollow == nil, var heard = SongLanguage(rawValue: code) else { return }
+    private func heardLanguage(_ code: String, probability: Double?, text: String) {
+        // UnderSong, no song named: a clip of the Quran's words, heard as Arabic, is a recitation.
+        if !isCaptions {
+            if code == "ar", phase != .following, let index = quranIndex, Self.isRecited(text, in: index) {
+                followRecitation(because: "the words heard are the Quran's")
+            }
+            return
+        }
+        guard quranFollow == nil, var heard = SongLanguage(rawValue: code) else { return }
         // Urdu and Hindi sound alike: the one the listener reads.
         let listens = settings.listeningLanguages
         if heard == .hindi, listens.contains(.urdu), !listens.contains(.hindi) { heard = .urdu }
@@ -5356,6 +5415,12 @@ final class LyricsSession {
         if isCaptions, hearing, now - lastQuranCheck > 2 {
             lastQuranCheck = now
             followQuran(at: now)
+        }
+        // UnderSong after a recitation (or what only seemed one): back to the music.
+        if let since = recitationFromMusic, quranFollow == nil, !switchingMode,
+           now - (quranLeft?.at ?? since) > (quranLeft == nil ? 90 : 60) {
+            print("[Undersong] no recitation followed for a while: listening for songs again")
+            switchMode(captions: false, title: nil)
         }
         if isCaptions, now - lastPreviewAt > 0.4 {
             lastPreviewAt = now
@@ -5709,6 +5774,11 @@ final class LyricsSession {
 
     private func save(_ lyrics: Lyrics, for identity: SongIdentity) {
         guard let modelContext, !identity.title.isEmpty else { return }
+        var identity = identity
+        // Each time captions run is its own transcript, even of the same video.
+        if isCaptions, identity.artist == "Live captions", let started = captionsStartedAt {
+            identity.isrc = "captions-\(Int(started.timeIntervalSince1970))"
+        }
         if let existing = savedSong(for: identity) {
             existing.lyrics = lyrics
             existing.lastPlayed = .now
