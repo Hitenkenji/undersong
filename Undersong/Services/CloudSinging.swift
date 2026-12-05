@@ -66,6 +66,15 @@ final class CloudSinging: @unchecked Sendable {
     var isRecitation: (@Sendable (String) -> Bool)?
     var onArabic: (@Sendable ([HeardWord]) -> Void)?
     static let probeEvery: TimeInterval = 15
+    /// UnderSong, no song named: the Quran's words came back from a clip heard as Arabic
+    /// lately, so each clip is heard as Arabic too (not only the first three and one every
+    /// 15 s): a recitation picked up mid-surah is found from the clips after those.
+    var probesEachClip = false
+    /// Seconds of sound kept while clips aren't wanted yet (set by the session as listening
+    /// starts): the first clip then holds the first words, and goes as soon as it's long
+    /// enough. Clips start 1.5 s into listening, after recognition's first try, and
+    /// al-Fatiha's first clip went 6.2 s in, holding only 2.2 to 6.2 s of the basmala.
+    var prerollSeconds: TimeInterval = 0
 
     static let sampleRate = 16_000.0
     /// Seconds of sound per clip, set by the session.
@@ -192,7 +201,8 @@ final class CloudSinging: @unchecked Sendable {
     func append(_ buffer: AVAudioPCMBuffer) {
         appendLock.lock()
         defer { appendLock.unlock() }
-        guard isWanted else {
+        let wanted = isWanted
+        guard wanted || prerollSeconds > 0 else {
             lock.withLock {
                 samples.removeAll(keepingCapacity: true)
                 unsent = 0
@@ -216,6 +226,21 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
+        guard wanted else {
+            // Kept for the first clip, nothing sent yet (see `prerollSeconds`).
+            let preroll = Int(prerollSeconds * Self.sampleRate)
+            lock.withLock {
+                if now - samplesEndClock > 2 { samples.removeAll(keepingCapacity: true) }
+                samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+                if samples.count > preroll { samples.removeFirst(samples.count - preroll) }
+                samplesEndClock = now
+                unsent = samples.count
+                clipsThisRun = 0
+                heldOver = nil
+                lastBreak = now
+            }
+            return
+        }
         noteVoice(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)), at: now)
         let clip: (samples: [Int16], held: Int, leadIn: Int, carried: Bool)? = lock.withLock {
             // No sound came for a while (the phone's sound stops arriving when nothing plays):
@@ -640,7 +665,7 @@ final class CloudSinging: @unchecked Sendable {
         if !auto, probesLanguage {
             // UnderSong: its first clips too, so a recitation is known within seconds.
             let due: Bool = lock.withLock {
-                guard end - lastProbe >= Self.probeEvery || (!keepsEverything && clipsThisRun <= 3) else { return false }
+                guard end - lastProbe >= Self.probeEvery || (!keepsEverything && (clipsThisRun <= 3 || probesEachClip)) else { return false }
                 lastProbe = end
                 return true
             }
@@ -900,7 +925,7 @@ final class CloudSinging: @unchecked Sendable {
                                 // Arabic and Urdu: "subscribe to the channel", "thanks for watching",
                                 // and a subtitler's credit Whisper learnt from films.
                                 "اشتركوا في القناة", "اشترك في القناة", "الاشتراك في القناة", "شكرا للمشاهدة",
-                                "شكرا على المشاهدة", "نانسي قنقر", "سبسکرائب", "سبسکرائیب",
+                                "شكرا على المشاهدة", "نانسي قنقر", "المترجم للقناة", "سبسکرائب", "سبسکرائیب",
                                 // Subtitle credits and sign-offs in the other languages heard.
                                 "altyazı m.k", "izlediğiniz için teşekkür", "abone olmayı unutmayın", "sous-titres réalisés",
                                 "sous-titrage", "merci d'avoir regardé", "subtítulos realizados", "subtitulado por",

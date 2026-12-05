@@ -963,6 +963,8 @@ final class LyricsSession {
 
     /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
     private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool)] = []
+    /// UnderSong, no song named: when a clip heard as Arabic last held the Quran's words.
+    private var quranWordsHeardAt: TimeInterval?
 
     /// `heard`: recited words heard before the switch, to place the recitation with at once.
     private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = []) {
@@ -4296,6 +4298,14 @@ final class LyricsSession {
         // UnderSong, no song named yet: a clip now and then heard in whatever language it's
         // in, so a recitation is recognised (it's written in Hindi or Urdu otherwise).
         singing.probesLanguage = isCaptions ? quranFollow == nil : quranIndex != nil && (phase != .following || followsHeardCopy)
+        // UnderSong, no song named: the Quran's words heard lately, so each clip is heard as
+        // Arabic too, not only the first three (see `heardAsArabic`).
+        singing.probesEachClip = !isCaptions && quranFollow == nil && phase != .following
+            && quranWordsHeardAt.map { now - $0 < 30 } == true
+        // UnderSong: the sound from the moment listening starts goes in the first clip, which
+        // goes as soon as it's 4 s long (not 4 s after clips start, 1.5 s in).
+        singing.prerollSeconds = !isCaptions && phase == .listening && settings.recogniseSingingOnline
+            && CloudConfig.baseURL != nil && hearing && isActive ? 4 : 0
         singing.rehearsQuran = isCaptions
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
         // Captions with the spoken language not yet heard: Whisper names it from the first
@@ -5494,6 +5504,9 @@ final class LyricsSession {
         // meaning read out between its ayahs).
         guard Script.detect(in: text).isRightToLeft else { return false }
         let now = SessionClock.now
+        // The Quran's words in the Quran's order ("الحمد لله رب العالمين" from Al-Fatiha's
+        // second clip): each clip is heard as Arabic for the next half minute.
+        if !index.recitedWords(OnDeviceSpeechWords.spread(text, from: 0, to: 1)).isEmpty { quranWordsHeardAt = now }
         arabicHeard.append((text, now, asked))
         arabicHeard.removeAll { $0.at < now - 45 }
         let readings = [text, arabicHeard.filter(\.asked).map(\.text).joined(separator: " "),
@@ -6164,6 +6177,7 @@ final class LyricsSession {
         quranInterludes = []
         recitedWords = []
         arabicHeard = []
+        quranWordsHeardAt = nil
         arabicSungAt = []
         sungInArabic = false
         quranCardFloor = nil
