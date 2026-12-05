@@ -185,44 +185,46 @@ final class CloudSinging: @unchecked Sendable {
                 let rate = Self.sampleRate
                 var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
-                // Speech after a silence (a video's pause, the room between turns): the hush
-                // before the first word isn't part of the phrase. All but half a second of it
-                // is let go, so the first words go as soon as they make a phrase rather than
-                // with the silence counted as one (and the recogniser isn't handed seconds of
-                // nothing to make words up in).
-                // (Only a second and more of it: a shorter one is the pause between words.)
-                let silence = Self.hushAtStart(of: samples, span: min(samples.count, unsent))
-                let hush = silence >= 1 ? Int(silence * rate) - Int(0.5 * rate) : 0
-                if hush > 0 {
-                    unsent -= hush
-                    // Two seconds and more of it: talk after a pause, or a new turn, starts
-                    // afresh, its first phrases sooner.
-                    if hush >= Int(1.5 * rate) {
-                        clipsThisRun = 0
-                        rule = Self.firstPhrases
-                    }
-                    guard unsent >= Int(rule.shortest * rate) else { return nil }
-                }
                 let take = min(samples.count, unsent)
+                // Speech after a silence (a video's pause, the room between turns): the silence
+                // before the first word goes with it, but isn't counted as phrase, so the first
+                // words go as soon as they make one. (None of it is let go: a soft first word
+                // can look like hush, and 2 to 3 s of speech after each pause were lost that
+                // way.) A second and a half of it or more: talk after a pause, or a new turn,
+                // starts afresh, its first phrases sooner.
+                let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
+                if silence >= Int(1.5 * rate), clipsThisRun > 0 {
+                    clipsThisRun = 0
+                    rule = Self.firstPhrases
+                }
+                let spoken = take - silence
+                let full = take >= Int(Self.phrase.longest * rate)
+                guard spoken >= Int(rule.shortest * rate) || full else { return nil }
                 var cut: Int
-                if take >= Int(rule.longest * rate) {
-                    cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
+                let forced = full || spoken >= Int(rule.longest * rate)
+                if forced {
+                    cut = Self.quietestPoint(in: samples, from: samples.count - max(min(take, spoken), Int(rule.shortest * rate)) * 45 / 100)
                 } else {
                     guard let pause = Self.pauseAtEnd(of: samples, span: take),
-                          pause >= (take < Int(rule.longPauseUntil * rate) ? rule.longPause : rule.shortPause) else { return nil }
+                          pause >= (spoken < Int(rule.longPauseUntil * rate) ? rule.longPause : rule.shortPause) else { return nil }
                     // Into the pause by up to 0.2 s: the clip ends on the hush after the last
                     // word, and the next one starts with the rest of it.
                     let quiet = Int(pause * rate)
                     cut = samples.count - quiet + min(quiet / 2, Int(0.2 * rate))
                 }
                 cut = max(samples.count - take + 1, min(samples.count, cut))
+                #if DEBUG
+                print(String(format: "[Undersong] talk: clip of %.1f s cut %@ (%.1f s of silence before the first word, %@ rule)",
+                             Double(cut - (samples.count - take)) / rate, forced ? "at its longest" : "at a pause",
+                             Double(silence) / rate, clipsThisRun < 2 ? "first" : "phrase"))
+                #endif
                 inFlight += 1
                 clipsThisRun += 1
                 lastSent = now
                 unsent = samples.count - cut
                 // The end of what came before, heard again for context (see `contextSeconds`);
                 // not across a silence.
-                let leadIn = clipsThisRun > 1 && hush <= 0 ? min(Int(contextSeconds * rate), samples.count - take) : 0
+                let leadIn = clipsThisRun > 1 && silence < Int(rate) ? min(Int(contextSeconds * rate), samples.count - take) : 0
                 return (Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn)
             }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
@@ -245,6 +247,12 @@ final class CloudSinging: @unchecked Sendable {
             return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0)
         }
         if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn) }
+    }
+
+    /// Talk: a reply with nothing said in it (silence, or noise heard as words): what's said
+    /// next starts afresh, its first phrases sooner (see `firstPhrases`).
+    func startsAfresh() {
+        lock.withLock { if cutsAtPauses { clipsThisRun = 0 } }
     }
 
     /// Talk: what's held since the last cut, once no sound has come for a moment (the
@@ -531,10 +539,12 @@ final class CloudSinging: @unchecked Sendable {
                 || Self.loopsOverQuiet(text, level: rms) || Self.isStockAlone(text, level: rms, languageProbability: sure)
                 || (captions && Self.echoes(text, before: before)) {
                 print("[Undersong] singing online: ignored a made-up phrase")
+                // Made up over silence or noise: what's said next starts afresh.
+                self?.startsAfresh()
                 return
             }
             let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
-            if !words.isEmpty { pass = { [weak self] in self?.onWords?(words) } }
+            if !words.isEmpty { pass = { [weak self] in self?.onWords?(words) } } else { self?.startsAfresh() }
         }
     }
 
