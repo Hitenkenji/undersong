@@ -91,6 +91,28 @@ public struct QuranIndex: Sendable {
         }
     }
 
+    /// Clips' words, one clip after another, without the words a clip opens with that the
+    /// clips before it already held (two words or more in a row): clips heard as Arabic
+    /// overlap, a longer one taking in what a shorter one had. "لا إله إلا هو" heard twice put
+    /// Ayat al-Kursi's first words at 58%, below the bar. `from`: the share of the clip's
+    /// words left out, for placing the rest in its time.
+    public static func withoutRepeatedWords(_ clips: [String]) -> [(text: String, from: Double)] {
+        var kept: [String] = []
+        return clips.map { clip in
+            let parts = clip.split(whereSeparator: \.isWhitespace).map(String.init)
+            let keys = parts.map { fold($0) }
+            let tail = Array(kept.suffix(24))
+            var drop = 0
+            for k in stride(from: keys.count, through: 2, by: -1) {
+                let run = Array(keys[0..<k])
+                guard !run.contains(where: \.isEmpty), tail.count >= k else { continue }
+                if (0...(tail.count - k)).contains(where: { Array(tail[$0..<($0 + k)]) == run }) { drop = k; break }
+            }
+            kept += keys.dropFirst(drop)
+            return (parts.dropFirst(drop).joined(separator: " "), parts.isEmpty ? 0 : Double(drop) / Double(parts.count))
+        }
+    }
+
     /// Lines heard words up with folded ayahs. Folded words are short, so one letter
     /// misheard in a three-letter word ("شجو" for شجر) still counts as a near match.
     public static func aligner(_ lyrics: Lyrics) -> LyricAligner {

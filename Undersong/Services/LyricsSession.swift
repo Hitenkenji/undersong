@@ -869,6 +869,24 @@ final class LyricsSession {
         return surahs
     }
 
+    /// The place the words `found` was found from line up at as well, in the passage the
+    /// words recited lately (or heard lately) point to, when that's elsewhere and more of
+    /// them line up there. Not the surah just left: its words are still among them.
+    private func alongRecitedLately(_ found: QuranIndex.Match, words: [HeardWord], spaced: [HeardWord], plain: [HeardWord],
+                                    now: TimeInterval, in index: QuranIndex) -> QuranIndex.Match? {
+        guard !words.isEmpty else { return nil }
+        let wide = [spaced, plain].filter { Self.distinctWords($0) >= 6 }
+            .compactMap { index.match($0, minimumWords: 6, minimumConfidence: 0.5) }
+            .max { ($0.matchedWords, $0.confidence) < ($1.matchedWords, $1.confidence) }
+        guard let wide, wide.matchedWords > found.matchedWords,
+              wide.surah != found.surah || abs(wide.ayah - found.ayah) > 1 else { return nil }
+        if let left = quranLeft, left.surah == wide.surah, now - left.at < Self.quranResumeWindow { return nil }
+        guard let there = index.match(words, surah: wide.surah, around: wide.ayah, minimumWords: found.matchedWords,
+                                      minimumConfidence: found.confidence - 0.05),
+              there.ayah >= wide.ayah - 1, there.ayah <= wide.ayah + 2 else { return nil }
+        return there
+    }
+
     /// Where the words are recited, the surah the title names first: an ayah's words are
     /// often in other surahs too (Al-Mulk's "وهو على كل شيء قدير الذي خلق" lines up with
     /// Hud 7, 77%). Another surah only on a clear match (90%) of more of its words.
@@ -1033,6 +1051,7 @@ final class LyricsSession {
                       + (best.map { " → best \($0.surah):\($0.ayah), \($0.matchedWords) words, \(Int($0.confidence * 100))%" } ?? ""))
             }
             var found: QuranIndex.Match?
+            var foundIn: [HeardWord] = []
             let titled = windows.isEmpty ? [] : surahsInTitle
             for window in windows {
                 guard var m = Self.match(window.words, minimum: window.minimum, confidence: window.confidence, titled: titled, in: index) else { continue }
@@ -1061,10 +1080,19 @@ final class LyricsSession {
                 // said a minute before it).
                 guard let first = found else {
                     found = m
+                    foundIn = window.words
                     if m.confidence >= 0.9 { break }
                     continue
                 }
-                if m.matchedWords >= 4, m.confidence >= first.confidence + 0.2 { found = m }
+                if m.matchedWords >= 4, m.confidence >= first.confidence + 0.2 { found = m; foundIn = window.words }
+            }
+            // A phrase found in many ayahs ("له ما في السماوات وما في الأرض"): where the words
+            // recited lately put it, when it lines up as well there. Ayat al-Kursi's was taken
+            // for An-Nisa 131 and shown for 3.4 s, with 16 words lately in Al-Baqarah 255.
+            if let m = found, !titled.contains(m.surah),
+               let there = alongRecitedLately(m, words: foundIn, spaced: spaced, plain: plain, now: now, in: index) {
+                print("[Undersong] quran: \(m.surah):\(m.ayah) lines up as well at \(there.surah):\(there.ayah), where the words recited lately are: there")
+                found = there
             }
             if let m = found {
                 // Its ayahs heard so far with other speech between them: the card waits at
@@ -5388,7 +5416,9 @@ final class LyricsSession {
         guard readings.contains(where: { Self.isRecited($0, in: index) }) else { return false }
         // What was heard goes on to the recitation's card, so it's placed at once rather than
         // heard afresh. (Each clip took about 5 s, answered a second or two after it ended.)
-        let carried = arabicHeard.flatMap { OnDeviceSpeechWords.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
+        let carried = zip(arabicHeard, QuranIndex.withoutRepeatedWords(arabicHeard.map(\.text))).flatMap { clip, kept in
+            OnDeviceSpeechWords.spread(kept.text, from: clip.at - 6.5 + 5 * kept.from, to: clip.at - 1.5)
+        }
         arabicHeard = []
         followRecitation(because: "the words heard are the Quran's", carrying: carried)
         return true

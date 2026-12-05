@@ -207,4 +207,13 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(l?.isSynced, false)
         XCTAssertEqual(l?.language, .arabic)
     }
+
+    func testClipsHeardAgainAreReadOnce() {
+        let kept = QuranIndex.withoutRepeatedWords(["لا إله إلا هو الحسن", "حي القيوم", "لا إله إلا هو الحسن", "حي القيوم لا تأخذه سنة"])
+        XCTAssertEqual(kept.map(\.text), ["لا إله إلا هو الحسن", "حي القيوم", "", "لا تأخذه سنة"])
+        XCTAssertEqual(kept[2].from, 1, accuracy: 0.001)
+        XCTAssertEqual(kept[3].from, 0.4, accuracy: 0.001)
+        // One word said again isn't a clip heard again.
+        XCTAssertEqual(QuranIndex.withoutRepeatedWords(["ولا نوم", "لا تأخذه"]).map(\.text), ["ولا نوم", "لا تأخذه"])
+    }
 }
