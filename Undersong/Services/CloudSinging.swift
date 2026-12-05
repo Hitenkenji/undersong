@@ -154,7 +154,10 @@ final class CloudSinging: @unchecked Sendable {
     /// still out (a slow reply mustn't hold up what's said meanwhile), and pass their words
     /// on in the order they were said (see `answer`).
     private var inFlight = 0
-    private var maxInFlight: Int { keepsEverything ? 4 : 1 }
+    /// UnderSong while it names what's playing: a second clip goes while a reply is slow.
+    /// (One took 9.6 s, the next clip waited for it, and 1.9 s of al-Fatiha's second ayah,
+    /// past what's held meanwhile, was never sent: the surah was found at 27 s, not 18.)
+    private var maxInFlight: Int { keepsEverything ? 4 : probesLanguage ? 2 : 1 }
     private var sentCount = 0
     private var passedOn = 0
     private var answered: [Int: (at: TimeInterval, pass: () -> Void)] = [:]
@@ -913,13 +916,25 @@ final class CloudSinging: @unchecked Sendable {
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
         request.httpBody = wav
+        let sentAt = SessionClock.now
         Task { [weak self] in
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
+            let kind = asArabic ? "Arabic" : "language"
+            guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+                print(String(format: "[Undersong] singing online: the %@ check failed (network) after %.1f s", kind, SessionClock.now - sentAt))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200,
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let heard = asArabic ? "ar" : (body["language"] as? String) else { return }
+                  let heard = asArabic ? "ar" : (body["language"] as? String) else {
+                print(String(format: "[Undersong] singing online: the %@ check answered HTTP %d after %.1f s", kind, status, SessionClock.now - sentAt))
+                return
+            }
             let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, !Self.isMadeUp(text), !Self.loops(text) else { return }
+            guard !text.isEmpty, !Self.isMadeUp(text), !Self.loops(text) else {
+                print(String(format: "[Undersong] singing online: the %@ check heard nothing to use after %.1f s", kind, SessionClock.now - sentAt))
+                return
+            }
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
             print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
                   : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
