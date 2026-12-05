@@ -119,6 +119,16 @@ final class CloudSinging: @unchecked Sendable {
         #endif
         return 5
     }()
+    /// Test builds, UNDERSONG_RECITATION_ENGINE=scribe: a recitation being followed in
+    /// captions, and clips heard again as Arabic, go to the engine best at talk (Scribe) as
+    /// well, to measure against Whisper on the same recitations.
+    static let recitationByScribe: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["UNDERSONG_RECITATION_ENGINE"] == "scribe"
+        #else
+        return false
+        #endif
+    }()
     /// A shorter silence (between sentences, or one speaker answering another): only the
     /// clip after it is cut sooner, at 3 to 6 s (test builds take the cuts from
     /// UNDERSONG_RESUME_PHRASE_CUTS, the silence from UNDERSONG_RESUME_AFTER). With the full
@@ -632,7 +642,9 @@ final class CloudSinging: @unchecked Sendable {
         if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
         // Talk, not singing or a recitation: the server hears it with the engine best at talk
         // in its language (Scribe for Urdu and Hindi, Whisper where that's as good).
-        if cutsAtPauses { query.append(URLQueryItem(name: "kind", value: "talk")) }
+        if cutsAtPauses || (Self.recitationByScribe && keepsEverything && language == "ar") {
+            query.append(URLQueryItem(name: "kind", value: "talk"))
+        }
         if leadIn > 0 { query.append(URLQueryItem(name: "context", value: String(format: "%.2f", Double(leadIn) / Self.sampleRate))) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else {
@@ -641,7 +653,8 @@ final class CloudSinging: @unchecked Sendable {
         }
         // The same clip heard as Arabic, without the hints in the spoken language.
         var arabic = components
-        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" || $0.name == "context" } + [URLQueryItem(name: "language", value: "ar")]
+        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" || $0.name == "context" || (Self.recitationByScribe && $0.name == "kind") }
+            + [URLQueryItem(name: "language", value: "ar")]
         let arabicURL = language == "ar" ? nil : arabic.url
         // Captions: a late reply is still the words said, and later clips aren't waiting on it.
         var request = URLRequest(url: url, timeoutInterval: keepsEverything ? 40 : 20)
