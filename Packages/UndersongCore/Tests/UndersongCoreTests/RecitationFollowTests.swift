@@ -121,6 +121,10 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 0.4, pauses: [pause(-1.5)]) == (1, 3), "a pause well before it is another one")
         // Mid-ayah, only a long pause after the place heard.
         XCTAssertTrue(lettered().predicted(voiced: 2.7, pauses: [pause(-0.3), pause(1.5, 0.4)]) == (1, 3))
+        // Heard at the word before the last: not a pause before it, nor a short one after.
+        let g = lettered(word: 2)
+        XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.0, 0.40)]) == (1, 3))
+        XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (2, 0))
     }
 
     func testFromHalfwayOnlyAClearlyLongPauseEndsTheAyah() {
@@ -221,6 +225,9 @@ final class RecitationFollowTests: XCTestCase {
         // Not at a short breath, nor at a pause well before the 2nd should end.
         XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(4.2, 0.4)]) == (2, 3))
         XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(3.0, 0.6)]) == (2, 3))
+        // Not at a long pause partway through the 2nd (Sudais's 2.6 s one at al-Mulk 9's end,
+        // taken for the 10th's): the ayahs after the next end only near their end.
+        XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(3.2, 2.6)]) == (2, 3))
         // Not from the first place alone.
         XCTAssertTrue(lettered(word: 3).predicted(voiced: 3.0, pauses: [pause(0.2, 1.0), pause(2.6, 1.0)], firstPlace: true) == (2, 3))
     }

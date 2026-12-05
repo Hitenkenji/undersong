@@ -149,7 +149,8 @@ public struct RecitationFollow: Sendable, Equatable {
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
         } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
-                                        expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace)) {
+                                        expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace),
+                                        atLastWord: word >= (letters[safe: ayah - 1]?.count ?? 1) - 1) {
             // The next ayah began when the voice came back after that pause. (A pause more than
             // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
             // last heard in it, and the card waited past it, 3 s into the next ayah.)
@@ -199,11 +200,17 @@ public struct RecitationFollow: Sendable, Equatable {
     /// (`marks`, in seconds of voice from the place heard): his 1.8 s breath after al-Mulk 3's
     /// "تفاوت" crossed it 6.4 s early.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
-                           marks: [TimeInterval] = []) -> VoicePause? {
+                           marks: [TimeInterval] = [], atLastWord: Bool = true) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
-        if expected < 1.5, !fromItsStart { return heard.first { $0.at >= -1.2 } }
         let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
         let breath = max(0.35, endPause * Self.chainedEndPause)
+        if expected < 1.5, !fromItsStart {
+            // At its last word, any pause from a little before it (its time is known to a
+            // second or so). Short of it, only a breath or longer once it's been heard: Sudais's
+            // 0.39 s one before al-Mulk 9's "ضلال كبير", heard at "ضلال", was taken for its end,
+            // and his real one, 2.6 s long, for the 10th's.
+            return atLastWord ? heard.first { $0.at >= -1.2 } : heard.first { $0.at >= 0 && $0.length >= breath }
+        }
         // Well past where the pace puts the end, a shorter one ends it too.
         let pastTheEnd = max(0.35, min(Self.longestBreath, breath))
         func atAMark(_ p: VoicePause) -> Bool {
@@ -212,8 +219,11 @@ public struct RecitationFollow: Sendable, Equatable {
         return heard.first {
             ($0.at >= expected * 0.85 && $0.length >= breath)
                 || ($0.at >= expected * Self.wellPastTheEnd && $0.length >= pastTheEnd)
-                || ($0.at >= expected * 0.5 && $0.length >= long && !atAMark($0))
-                || ($0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause && !atAMark($0))
+                // Not for the ayahs run through after the next: their whole length is known,
+                // and a long breath partway through one (Sudais's 2.6 s at al-Mulk 9's end,
+                // taken for the 10th's, which had just begun) put the card on the 11th 8 s early.
+                || (!fromItsStart && $0.at >= expected * 0.5 && $0.length >= long && !atAMark($0))
+                || (!fromItsStart && $0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause && !atAMark($0))
         }
     }
 
