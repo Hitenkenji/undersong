@@ -894,7 +894,7 @@ function writtenInDevanagari(text: string): boolean {
 }
 
 /** Writes down what's said in a clip with Scribe, each word with its time in the clip. */
-async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language: string): Promise<{
+async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language: string, context = 0): Promise<{
   text: string; language: string | null; languageProbability: number | null;
   words: { w: string; s: number; e: number }[]; segments: { t: string; s: number; e: number }[];
 }> {
@@ -919,14 +919,22 @@ async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language
   }
   if (!r.ok) throw new Error(`Scribe HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const out: any = await r.json();
+  let entries: any[] = Array.isArray(out?.words) ? out.words : [];
+  // The clip began with the end of the one before, for context: what was said in that
+  // lead-in was shown with it already.
+  let text = String(out?.text || "").trim();
+  if (context > 0) {
+    const first = entries.findIndex((w) => (!w?.type || w.type === "word") && typeof w?.start === "number" && w.start >= context - 0.1);
+    entries = first < 0 ? [] : entries.slice(first);
+    text = entries.map((w) => (typeof w?.text === "string" ? w.text : "")).join("").trim();
+  }
   const words: { w: string; s: number; e: number }[] = [];
-  for (const w of Array.isArray(out?.words) ? out.words : []) {
+  for (const w of entries) {
     if (w?.type && w.type !== "word") continue;
     const t = typeof w?.text === "string" ? w.text.trim() : "";
     if (!t || typeof w.start !== "number") continue;
     words.push({ w: t, s: w.start, e: typeof w.end === "number" ? w.end : w.start });
   }
-  let text = String(out?.text || "").trim();
   if (isWhisperHallucination(text)) {
     text = "";
     words.length = 0;
@@ -954,6 +962,9 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   if (bytes.length < 1000) return json({ error: "Clip too short" }, 400);
   if (bytes.length > MAX_CLIP_BYTES) return json({ error: "Clip too long" }, 413);
   const language = (url.searchParams.get("language") || "").slice(0, 5);
+  // Talk clips can start with the last seconds of the clip before, so the words at the cut
+  // are heard in context: the words said in that lead-in are left out of the answer.
+  const context = Math.min(5, Math.max(0, Number(url.searchParams.get("context")) || 0));
   // Talk (captions) in a language Scribe hears better, while today's allowance lasts.
   if (env.ELEVENLABS_API_KEY && url.searchParams.get("kind") === "talk" && url.searchParams.get("engine") !== "whisper"
       && scribeHears(env, language)) {
@@ -961,7 +972,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     const allowed = Number(env.SCRIBE_DAILY_SECONDS) || DEFAULT_SCRIBE_DAILY_SECONDS;
     if ((await scribeSecondsUsed(env, day)) < allowed) {
       try {
-        const heard = await hearWithScribe(env, bytes, language);
+        const heard = await hearWithScribe(env, bytes, language, context);
         await recordScribeSeconds(env, day, Math.max(0, (bytes.length - 44) / 32000));
         // Scribe writes a short clip of Urdu in Devanagari now and then, though asked for
         // Urdu: Whisper hears that one (in Urdu letters) instead.
@@ -979,7 +990,8 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   // Gemini first when it's set up: it follows a voice through a heavy beat, where Whisper
   // hears single words or makes things up. Whisper is the fallback.
-  if (env.GEMINI_API_KEY && url.searchParams.get("engine") !== "whisper") {
+  // (Not for a clip with a lead-in: Gemini gives no word times to leave it out by.)
+  if (env.GEMINI_API_KEY && url.searchParams.get("engine") !== "whisper" && context === 0) {
     try {
       const seconds = Math.max(0, (bytes.length - 44) / 32000);
       const heard = await hearWithGemini(env, btoa(binary), seconds, language,
@@ -1028,12 +1040,28 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     if (dropped) text = segments.map((x) => x.t).join(" ");
     else if (isWhisperHallucination(text)) text = "";
     const probability = out?.transcription_info?.language_probability;
-    return json({ text, language: out?.transcription_info?.language || language || null,
-      languageProbability: typeof probability === "number" ? probability : null, words, segments, dropped, engine: "whisper" });
+    let kept = { text, words, segments };
+    if (context > 0) kept = afterLeadIn(text, words, segments, context);
+    return json({ ...kept, language: out?.transcription_info?.language || language || null,
+      languageProbability: typeof probability === "number" ? probability : null, dropped, engine: "whisper" });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
   }
+}
+
+/** Whisper's answer without the words said in a talk clip's lead-in (the end of the clip
+ *  before, sent again for context): by word times, else by segment times. */
+function afterLeadIn(text: string, words: { w: string; s: number; e: number }[], segments: { t: string; s: number; e: number }[],
+                     context: number): { text: string; words: { w: string; s: number; e: number }[]; segments: { t: string; s: number; e: number }[] } {
+  const joiner = /[\u3040-\u30ff\u3400-\u9fff]/.test(text) ? "" : " ";
+  if (words.length) {
+    const kept = words.filter((w) => w.s >= context - 0.1);
+    const t = kept.map((w) => w.w).join(joiner).trim();
+    return { text: t, words: kept, segments: t ? [{ t, s: kept[0].s, e: kept[kept.length - 1].e }] : [] };
+  }
+  const kept = segments.filter((x) => x.s >= context - 0.3);
+  return { text: kept.map((x) => x.t).join(joiner).trim(), words: [], segments: kept };
 }
 
 /** Phrases Whisper invents on music without words: YouTube sign-offs, subtitle credits. */

@@ -68,6 +68,18 @@ final class CloudSinging: @unchecked Sendable {
     /// a clip ends where the speaker pauses, so it holds whole phrases. Whisper hears a
     /// sentence cut at a fixed 5 s about twice as badly as the whole of it. Set by the session.
     var cutsAtPauses = false
+    /// Talk clips after the first: seconds of the sound before each clip sent with it, so
+    /// the words at a cut are heard in context (the server leaves out what's said in them).
+    /// Off until measured to help; test builds take it from UNDERSONG_TALK_CONTEXT.
+    var contextSeconds: TimeInterval = CloudSinging.defaultContext
+    static var defaultContext: TimeInterval {
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_TALK_CONTEXT"].flatMap(Double.init), given >= 0, given <= 5 {
+            return given
+        }
+        #endif
+        return 0
+    }
     static let phrase = PhraseCuts.current
     static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 4, longest: 6, longPause: 0.4, shortPause: 0.25)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
@@ -148,7 +160,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
-        let clip: (samples: [Int16], held: Int)? = lock.withLock {
+        let clip: (samples: [Int16], held: Int, leadIn: Int)? = lock.withLock {
             // No sound came for a while (the phone's sound stops arriving when nothing plays):
             // what's held is from before that, and mustn't be sent with what's said next.
             if now - samplesEndClock > 2, !samples.isEmpty {
@@ -185,7 +197,9 @@ final class CloudSinging: @unchecked Sendable {
                 clipsThisRun += 1
                 lastSent = now
                 unsent = samples.count - cut
-                return (Array(samples[(samples.count - take)..<cut]), samples.count - cut)
+                // The end of what came before, heard again for context (see `contextSeconds`).
+                let leadIn = clipsThisRun > 1 ? min(Int(contextSeconds * rate), samples.count - take) : 0
+                return (Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn)
             }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
             guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
@@ -194,7 +208,7 @@ final class CloudSinging: @unchecked Sendable {
             lastSent = now
             if failures > 0, !keepsEverything {
                 unsent = 0
-                return (Array(samples.suffix(keep)), 0)
+                return (Array(samples.suffix(keep)), 0, 0)
             }
             // Everything since the last clip, when the last one took a while to come back:
             // otherwise the words said meanwhile are never heard (up to two clips' worth).
@@ -204,9 +218,9 @@ final class CloudSinging: @unchecked Sendable {
             // starts the next one. Quick speech can go a second and more without a pause.
             let cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
             unsent = samples.count - cut
-            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut)
+            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0)
         }
-        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate) }
+        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn) }
     }
 
     /// Talk: what's held since the last cut, once no sound has come for a moment (the
@@ -286,7 +300,9 @@ final class CloudSinging: @unchecked Sendable {
         return Double(frames) * 0.03
     }
 
-    private func send(_ clip: [Int16], endingAt end: TimeInterval) {
+    /// `leadIn`: samples at the start that the clip before held already, sent for context;
+    /// the server leaves out what was said in them.
+    private func send(_ clip: [Int16], endingAt end: TimeInterval, leadIn: Int = 0) {
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else {
             lock.withLock { inFlight -= 1 }
@@ -302,6 +318,7 @@ final class CloudSinging: @unchecked Sendable {
         // Talk, not singing or a recitation: the server hears it with the engine best at talk
         // in its language (Scribe for Urdu and Hindi, Whisper where that's as good).
         if cutsAtPauses { query.append(URLQueryItem(name: "kind", value: "talk")) }
+        if leadIn > 0 { query.append(URLQueryItem(name: "context", value: String(format: "%.2f", Double(leadIn) / Self.sampleRate))) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else {
             lock.withLock { inFlight -= 1 }
@@ -309,7 +326,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         // The same clip heard as Arabic, without the hints in the spoken language.
         var arabic = components
-        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" } + [URLQueryItem(name: "language", value: "ar")]
+        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" || $0.name == "context" } + [URLQueryItem(name: "language", value: "ar")]
         let arabicURL = language == "ar" ? nil : arabic.url
         // Captions: a late reply is still the words said, and later clips aren't waiting on it.
         var request = URLRequest(url: url, timeoutInterval: keepsEverything ? 40 : 20)
@@ -317,11 +334,13 @@ final class CloudSinging: @unchecked Sendable {
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
         request.httpBody = Self.wav(Self.withoutBass(clip))
+        // How loud the new sound is (not the lead-in, heard already).
+        let fresh = leadIn > 0 ? Array(clip[min(leadIn, clip.count)...]) : clip
         var sum = 0.0
-        for sample in clip { let x = Double(sample); sum += x * x }
-        let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
+        for sample in fresh { let x = Double(sample); sum += x * x }
+        let rms = (sum / Double(max(1, fresh.count))).squareRoot() / 32768
         // Near silence (a pause, a quiet bridge): the hearing engines make words up in it.
-        let levels = hearsQuietSpeech ? Self.voiceAndFloor(clip) : (voice: 0.0, floor: 0.0)
+        let levels = hearsQuietSpeech ? Self.voiceAndFloor(fresh) : (voice: 0.0, floor: 0.0)
         let voice = levels.voice, hush = levels.floor
         // A quiet voice still rises well above the hush between its words; room tone and
         // hum stay level.
@@ -343,7 +362,7 @@ final class CloudSinging: @unchecked Sendable {
             }
             return
         }
-        print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
+        print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))\(leadIn > 0 ? String(format: ", lead-in %.1f s", Double(leadIn) / Self.sampleRate) : "")")
         let auto = language == nil
         if !auto, probesLanguage {
             let due: Bool = lock.withLock {
@@ -354,7 +373,7 @@ final class CloudSinging: @unchecked Sendable {
             if due { probeLanguage(request.httpBody, base: base) }
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
-        let samplesSent = clip.count
+        let samplesSent = clip.count - leadIn
         let seq: Int = lock.withLock {
             sentCount += 1
             return sentCount
