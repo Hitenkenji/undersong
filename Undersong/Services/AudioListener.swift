@@ -191,8 +191,29 @@ final class AudioListener {
         return printable ? "code '\(String(chars))'" : "code \(code)"
     }
 
+    #if DEBUG
+    /// A simulated play's sound as the mic would hear it (UNDERSONG_SIM_INPUT=mic): the
+    /// Simulator's own mic input isn't touched.
+    func startSimulated() {
+        guard !isRunning else { return }
+        isRunning = true
+        SimulatedPlay.micFeed = { [weak self] buffer, time in
+            guard let self, self.isRunning, self.isSuppressed?() != true else { return }
+            for consumer in self.consumers { consumer(buffer, time) }
+            if let onLevel = self.onLevel { onLevel(Self.level(of: buffer)) }
+        }
+    }
+    #endif
+
     func stop() {
         guard isRunning else { return }
+        #if DEBUG
+        if SimulatedPlay.feedsMic {
+            SimulatedPlay.micFeed = nil
+            isRunning = false
+            return
+        }
+        #endif
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false

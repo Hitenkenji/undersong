@@ -1432,6 +1432,13 @@ final class LyricsSession {
         // aborts the app), as screen reading's phone sound.
         if SimulatedPlay.isOn {
             micPause = nil
+            #if DEBUG
+            if SimulatedPlay.feedsMic {
+                audio.startSimulated()
+                print("[Undersong] simulated play: the test sound through the mic's path")
+                return
+            }
+            #endif
             print("[Undersong] simulated play: no mic, only the phone's sound")
             return
         }
