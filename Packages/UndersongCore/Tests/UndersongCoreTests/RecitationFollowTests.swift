@@ -100,7 +100,10 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(1.5, 0.4)]) == (1, 3))
         // The voice paused about where it ends and came back: the next ayah, from then.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0)]) == (2, 1))
-        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (2, 1), "a short one too, that near the end")
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.5)]) == (2, 1), "a shorter one too, that near the end")
+        // Not a breath much shorter than the reciter's end pause: Alafasy's 0.4 s ones, where
+        // the pace put the end and his drawn-out last words were still to come.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (1, 3))
         // No pause, but well past where it should end: a reciter running ayahs together.
         XCTAssertTrue(f.predicted(voiced: 4.0, pauses: []) == (1, 3), "an ayah's end is drawn out")
         XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (2, 3))
@@ -162,6 +165,20 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(h.endPause, 2.3, accuracy: 0.001)
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 1.8)]) == (1, 3))
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
+    }
+
+    func testABreathWhereTheMushafMarksAPauseIsntTheAyahsEnd() {
+        // Ten 3-letter words, a pause marked after the 7th: from the first, 5.8 s of voice to
+        // the end, 4 s to the mark.
+        var f = RecitationFollow(surah: 67, ayah: 1, word: 0, heardAt: 0, wordCounts: [10, 4],
+                                 letters: [Array(repeating: 3, count: 10), [3, 3, 3, 3]])
+        // A long pause past halfway: unmarked, the end (the reciter quicker than the pace).
+        XCTAssertTrue(f.predicted(voiced: 5.1, pauses: [pause(4.1, 1.8)]) == (2, 1))
+        // Marked there, a breath at the mark (al-Mulk 3's "تفاوت ۖ").
+        f.stops = [[6], []]
+        XCTAssertTrue(f.predicted(voiced: 5.1, pauses: [pause(4.1, 1.8)]) == (1, 8))
+        // The pause at its end still ends it.
+        XCTAssertTrue(f.predicted(voiced: 6.6, pauses: [pause(4.1, 1.8), pause(5.9, 1.0)]) == (2, 1))
     }
 
     func testShortAyahsEachEndingAtAPauseAreRunThrough() {

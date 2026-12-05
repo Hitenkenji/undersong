@@ -142,6 +142,24 @@ actor QuranLibrary {
         return built
     }
 
+    /// Where the mushaf marks a place to pause inside each ayah, by surah: the words, as
+    /// counted in the text matched against, after which it does (see `QuranIndex.waqfStops`).
+    func waqfStops() -> [Int: [[Int]]] {
+        if let stops { return stops }
+        guard let uthmani = load("quran-uthmani"), let plain = load("quran-match") else { return [:] }
+        var bySurah: [Int: [[Int]]] = [:]
+        for (surah, lines) in plain {
+            let marked = uthmani[surah] ?? []
+            bySurah[surah] = lines.enumerated().map { i, line in
+                guard i < marked.count else { return [] }
+                return QuranIndex.waqfStops(uthmani: marked[i], words: TextNormalizer.tokens(line).count)
+            }
+        }
+        stops = bySurah
+        return bySurah
+    }
+    private var stops: [Int: [[Int]]]?
+
     func surah(_ n: Int) -> Surah? {
         if surahList == nil,
            let url = Bundle.main.url(forResource: "surahs", withExtension: "json"),

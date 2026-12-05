@@ -817,6 +817,8 @@ final class LyricsSession {
 
     /// A recitation being followed (see `RecitationFollow`).
     private typealias QuranFollow = RecitationFollow
+    /// Where the mushaf marks a place to pause inside each ayah, by surah.
+    private var quranStops: [Int: [[Int]]] = [:]
 
     private let quranLibrary = QuranLibrary()
     private var quranIndex: QuranIndex?
@@ -920,7 +922,9 @@ final class LyricsSession {
         quranLoading = true
         Task { [weak self, quranLibrary] in
             let index = await quranLibrary.matchIndex()
+            let stops = await quranLibrary.waqfStops()
             self?.quranIndex = index
+            self?.quranStops = stops
             self?.quranLoading = false
             // A clip heard in Urdu (or English) that's mostly the Quran's words: a
             // recitation, heard again as Arabic. Just after a recitation's opening, or
@@ -1501,6 +1505,7 @@ final class LyricsSession {
                                  wordCounts: tokens.map { max(1, $0.count) },
                                  letters: tokens.map { $0.isEmpty ? [1] : $0.map { max(1, $0.count) } })
         if let total = singing.voicedTotal(at: follow.heardAt) { follow.seedVoiced(total) }
+        follow.stops = quranStops[m.surah] ?? []
         follow.waitsBetweenAyahs = waits
         if let interlude { noteInterlude(interlude, in: &follow) }
         // Left for other speech and back at the next ayah: a translation between ayahs

@@ -63,6 +63,10 @@ public struct RecitationFollow: Sendable, Equatable {
         endPauses = Array((endPauses + [length]).suffix(5))
     }
 
+    /// The words in each ayah (0-based, index 0 is ayah 1) after which the mushaf marks a
+    /// place to pause (ۖ ۗ ۚ ۘ ۛ ۜ): a reciter's breath there isn't the ayah's end.
+    public var stops: [[Int]] = []
+
     /// Places heard, in letters into the surah, with the seconds of voice heard by then.
     private var voicedPlaces: [VoicedPlace] = []
     struct VoicedPlace: Sendable, Equatable {
@@ -132,7 +136,7 @@ public struct RecitationFollow: Sendable, Equatable {
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
         } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
-                                        expected: expected, lead: max(0, voiced)) {
+                                        expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace)) {
             // The next ayah began when the voice came back after that pause. (A pause more than
             // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
             // last heard in it, and the card waited past it, 3 s into the next ayah.)
@@ -175,13 +179,34 @@ public struct RecitationFollow: Sendable, Equatable {
     /// long, and the place last heard can be well behind (Alafasy's 4.8 s pause after al-Mulk's
     /// 4th ayah came 1.7 s of voice after a place the pace put 4.3 s from its end, and the card
     /// waited 5.8 s into the 5th). Not one over 8 s: that's the sound stopped, not a pause.
-    private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false) -> VoicePause? {
+    /// From 85% on, not a breath much shorter than this reciter's end pause: Alafasy's 0.4 s
+    /// breaths, where the pace put Ayat al-Kursi's and al-Mulk's 5th's ends (his last words
+    /// drawn out), crossed them 7 and 2.5 s early; his ends there were 0.8 to 1 s. From
+    /// halfway on, not a pause nearer a place the mushaf marks to pause at than to the end
+    /// (`marks`, in seconds of voice from the place heard): his 1.8 s breath after al-Mulk 3's
+    /// "تفاوت" crossed it 6.4 s early.
+    private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
+                           marks: [TimeInterval] = []) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
         if expected < 1.5, !fromItsStart { return heard.first { $0.at >= -1.2 } }
-        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
+        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2), breath = max(0.35, endPause * Self.chainedEndPause)
+        func atAMark(_ p: VoicePause) -> Bool {
+            marks.contains { $0 < expected && abs(p.at - $0) < abs(p.at - expected) }
+        }
         return heard.first {
-            $0.at >= expected * 0.85 || ($0.at >= expected * 0.5 && $0.length >= long)
-                || ($0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause)
+            ($0.at >= expected * 0.85 && $0.length >= breath)
+                || ($0.at >= expected * 0.5 && $0.length >= long && !atAMark($0))
+                || ($0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause && !atAMark($0))
+        }
+    }
+
+    /// The places this ayah's mushaf marks to pause at that are still ahead of `from` (in
+    /// letters into the surah), in seconds of voice at `pace`.
+    private func marks(in ayah: Int, from: Int, pace: Double) -> [TimeInterval] {
+        guard let words = letters[safe: ayah - 1], let marked = stops[safe: ayah - 1] else { return [] }
+        return marked.filter { $0 < words.count - 1 }.compactMap { word in
+            let ahead = letterPlace(ayah: ayah, word: word + 1) - from
+            return ahead > 0 ? Double(ahead) * pace : nil
         }
     }
 
@@ -198,7 +223,8 @@ public struct RecitationFollow: Sendable, Equatable {
             let expected = Double(letterPlace(ayah: on.ayah + 1, word: 0) - letterPlace(ayah: on.ayah, word: 0)) * pace
             let after = pauses.filter { $0.at > on.since && $0.length >= shortest }
                 .map { VoicePause(at: $0.at - on.since, length: $0.length) }
-            guard let end = endOfAyah(in: after, expected: expected, lead: voiced - on.since, fromItsStart: true) else { break }
+            guard let end = endOfAyah(in: after, expected: expected, lead: voiced - on.since, fromItsStart: true,
+                                      marks: marks(in: on.ayah, from: letterPlace(ayah: on.ayah, word: 0), pace: pace)) else { break }
             on = (on.ayah + 1, on.since + end.at)
         }
         return on

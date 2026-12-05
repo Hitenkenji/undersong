@@ -301,6 +301,24 @@ public struct QuranIndex: Sendable {
                      firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt)
     }
 
+    /// The words of an ayah (0-based, counted as in its plain text of `words` words) after
+    /// which the Uthmani text marks a place to pause: ۖ ۗ ۚ ۘ ۛ ۜ (not ۙ, "don't stop here"),
+    /// and not its last word. Where the two texts split words differently ("يا أيها" against
+    /// "يَٰٓأَيُّهَا"), placed by their share of the way through.
+    public static func waqfStops(uthmani: String, words: Int) -> [Int] {
+        let marks: Set<UInt32> = [0x06D6, 0x06D7, 0x06D8, 0x06DA, 0x06DB, 0x06DC]
+        let tokens = uthmani.split(whereSeparator: \.isWhitespace).filter { token in
+            token.unicodeScalars.contains { (0x0620...0x064A).contains($0.value) || (0x0671...0x06D3).contains($0.value) }
+        }
+        guard !tokens.isEmpty, words > 0 else { return [] }
+        var stops: [Int] = []
+        for (i, token) in tokens.enumerated().dropLast() where token.unicodeScalars.contains(where: { marks.contains($0.value) }) {
+            let word = tokens.count == words ? i : min(words - 1, Int((Double(i) + 0.5) * Double(words) / Double(tokens.count)))
+            if word < words - 1, stops.last != word { stops.append(word) }
+        }
+        return stops
+    }
+
     /// When the basmala among the heard words ends: its last word ("الرحيم") with two or more
     /// of its other three just before it (the last such one), and a word's length after that.
     /// Nil when there's none (the ta'awwudh alone, whose last word only looks like it).

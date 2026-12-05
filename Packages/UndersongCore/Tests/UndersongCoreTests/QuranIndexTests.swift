@@ -239,4 +239,15 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertNil(QuranIndex.basmalaEnd(in: words("أعوذ بالله من الشيطان الرجيم")))
         XCTAssertNil(QuranIndex.basmalaEnd(in: words("الرحمن الرحيم مالك يوم الدين")))
     }
+
+    func testTheMushafsPlacesToPauseAreFound() {
+        let mulk3 = "ٱلَّذِي خَلَقَ سَبۡعَ سَمَٰوَٰتࣲ طِبَاقࣰاۖ مَّا تَرَىٰ فِي خَلۡقِ ٱلرَّحۡمَٰنِ مِن تَفَٰوُتࣲۖ فَٱرۡجِعِ ٱلۡبَصَرَ هَلۡ تَرَىٰ مِن فُطُورࣲ"
+        XCTAssertEqual(QuranIndex.waqfStops(uthmani: mulk3, words: 18), [4, 11])
+        // Ayat al-Kursi's eight; the one on its last word isn't a stop inside it.
+        let kursi = "ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلۡحَيُّ ٱلۡقَيُّومُۚ لَا تَأۡخُذُهُۥ سِنَةࣱ وَلَا نَوۡمࣱۚ لَّهُۥ مَا فِي ٱلسَّمَٰوَٰتِ وَمَا فِي ٱلۡأَرۡضِۗ مَن ذَا ٱلَّذِي يَشۡفَعُ عِندَهُۥٓ إِلَّا بِإِذۡنِهِۦۚ يَعۡلَمُ مَا بَيۡنَ أَيۡدِيهِمۡ وَمَا خَلۡفَهُمۡۖ وَلَا يُحِيطُونَ بِشَيۡءࣲ مِّنۡ عِلۡمِهِۦٓ إِلَّا بِمَا شَآءَۚ وَسِعَ كُرۡسِيُّهُ ٱلسَّمَٰوَٰتِ وَٱلۡأَرۡضَۖ وَلَا يَـُٔودُهُۥ حِفۡظُهُمَاۚ وَهُوَ ٱلۡعَلِيُّ ٱلۡعَظِيمُ"
+        XCTAssertEqual(QuranIndex.waqfStops(uthmani: kursi, words: 50), [6, 11, 18, 25, 31, 39, 43, 46])
+        // Split differently from the plain text: by their share of the way.
+        XCTAssertEqual(QuranIndex.waqfStops(uthmani: "أ بۖ ج د", words: 8), [3])
+        XCTAssertEqual(QuranIndex.waqfStops(uthmani: "أ ب جۖ", words: 3), [])
+    }
 }
