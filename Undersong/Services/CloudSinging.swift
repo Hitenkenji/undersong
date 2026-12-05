@@ -307,10 +307,12 @@ final class CloudSinging: @unchecked Sendable {
     /// Talk: what's held since the last cut, once no sound has come for a moment (the
     /// phone's sound stops arriving in a silence; a video paused): sent now, rather than
     /// waiting for a pause that's never measured, then dropped as stale when sound returns.
-    /// Called by the session several times a second.
-    func sendHeldTalk(at now: TimeInterval) {
+    /// Called by the session several times a second. `flush`: sent at once, whatever is out
+    /// (listening stopped: the last words said go in the transcript).
+    func sendHeldTalk(at now: TimeInterval, flush: Bool = false) {
         let held: (clip: [Int16], end: TimeInterval, carried: Bool)? = lock.withLock {
-            guard cutsAtPauses, keepsEverything, isWanted, inFlight < maxInFlight, now - samplesEndClock > 0.7 else { return nil }
+            guard cutsAtPauses, keepsEverything, isWanted else { return nil }
+            guard flush || (inFlight < maxInFlight && now - samplesEndClock > 0.7) else { return nil }
             // The clip before heard as made up (see `holdOver`): its voice goes with the rest,
             // or on its own, so the last words before the sound stopped aren't lost.
             var front: [Int16] = []

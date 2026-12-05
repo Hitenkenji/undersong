@@ -1517,8 +1517,18 @@ final class LyricsSession {
         }
     }
 
+    /// Captions stopped with words still being heard online: until then, they're added to the
+    /// transcript as they come back (see `stop`).
+    private var captionsFinishUntil: TimeInterval = 0
+
     func stop(keepPiP: Bool = false) {
         offerRating()
+        // Captions: what was said since the last clip goes now, and the replies still out are
+        // written into the transcript as they come (the last sentence before Stop was lost).
+        if isCaptions, phase == .transcribing, quranFollow == nil {
+            captionsFinishUntil = SessionClock.now + 15
+            singing.sendHeldTalk(at: SessionClock.now, flush: true)
+        }
         loop?.cancel()
         loop = nil
         pip.setListening(false)
@@ -2117,7 +2127,10 @@ final class LyricsSession {
                 // was a whole first clip, lost from the transcript). The made-up ones are
                 // let go before this; the three-word floor is for music's filler.
                 let shows = self.isCaptions ? !TextNormalizer.tokens(text).isEmpty : Self.isMeaningful(text)
-                if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
+                // Captions just stopped: the replies still out are the last things said before
+                // Stop was tapped, and go in the saved transcript.
+                let finishing = self.isCaptions && self.phase == .idle && SessionClock.now < self.captionsFinishUntil
+                if self.phase == .transcribing || finishing, SessionClock.now - self.lastScreenCaptionAt > 10,
                    shows, self.lyrics?.lines.last?.text != text {
                     if self.isCaptions { self.appendCaptions(words) } else { self.appendHeardLine(text) }
                 } else {
@@ -5769,6 +5782,7 @@ final class LyricsSession {
     }
 
     private func reset() {
+        captionsFinishUntil = 0
         // A restart (the floating window's ▶) should pick the title on screen up again at once.
         triedScreenTitles = []
         timedCopyTried = []
