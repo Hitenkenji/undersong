@@ -165,12 +165,22 @@ public struct RecitationFollow: Sendable, Equatable {
     /// where the pause comes says more than how long it is. Crossing at any pause as long as
     /// the reciter's end pause from halfway on put the card 3.5 to 14.5 s early on Ayat
     /// al-Kursi; from 85% on, it was within 0.6 s.
+    /// A pause twice the reciter's end pause and more counts from 30% on: no breath is that
+    /// long, and the place last heard can be well behind (Alafasy's 4.8 s pause after al-Mulk's
+    /// 4th ayah came 1.7 s of voice after a place the pace put 4.3 s from its end, and the card
+    /// waited 5.8 s into the 5th). Not one over 8 s: that's the sound stopped, not a pause.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
         if expected < 1.5 { return heard.first { $0.at >= -1.2 } }
-        let long = max(1.5, endPause)
-        return heard.first { $0.at >= expected * 0.85 || ($0.at >= expected * 0.5 && $0.length >= long) }
+        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
+        return heard.first {
+            $0.at >= expected * 0.85 || ($0.at >= expected * 0.5 && $0.length >= long)
+                || ($0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause)
+        }
     }
+
+    /// The longest pause taken for a reciter's, between ayahs (see `endOfAyah`).
+    static let longestEndPause: TimeInterval = 8
 
     /// Seconds per word from where the recitation was first heard to the last place heard,
     /// pauses and all (a slow reciter's can be well over the per-word pace's cap), once it's

@@ -130,6 +130,22 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.9, 2.0)]) == (1, 3))
     }
 
+    func testAVeryLongPauseEndsTheAyahFromAThirdOfTheWayOn() {
+        let f = lettered()
+        // Alafasy's 4.8 s pause, well before the pace said the ayah would end.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.7, 4.8)]) == (2, 3))
+        // Not from its very start.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.5, 4.8)]) == (1, 3))
+        // Not the sound stopped for longer.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.7, 9)]) == (1, 3))
+        // Twice the reciter's own end pause: not Husary's 4 s.
+        var h = lettered()
+        h.noteEndPause(2.2)
+        h.noteEndPause(2.4)
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(0.7, 4)]) == (1, 3))
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(0.7, 4.8)]) == (2, 3))
+    }
+
     func testTheRecitersEndPauseIsLearnt() {
         var f = lettered()
         XCTAssertEqual(f.endPause, 0.8, accuracy: 0.001)
