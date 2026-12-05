@@ -29,7 +29,7 @@ struct CapicheGettingReady: View {
     }
 }
 
-/// Capiche's one screen: tap to listen, then what's said shows line by line with its
+/// Capiche's Listen tab: tap to listen, then what's said shows line by line with its
 /// translation, here and in the floating window over any app.
 struct CapicheHome: View {
     @Environment(LyricsSession.self) private var session
@@ -38,6 +38,8 @@ struct CapicheHome: View {
     @Environment(\.modelContext) private var modelContext
     @State private var showTranscript = false
     @State private var showSettings = false
+    /// Whether this tab is the one showing (it hosts the floating window's preview then).
+    var isShown = true
 
     var body: some View {
         NavigationStack {
@@ -139,10 +141,12 @@ struct CapicheHome: View {
     private var floatingPreview: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Floating window").font(.caption.weight(.semibold)).foregroundStyle(Theme.softInk)
-            PiPLayerView(controller: pip)
-                .aspectRatio(pip.frameSize.width / pip.frameSize.height, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08)))
+            if isShown {
+                PiPLayerView(controller: pip)
+                    .aspectRatio(pip.frameSize.width / pip.frameSize.height, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08)))
+            }
             Text("Tap Float, then switch to YouTube, Instagram or any app. Drag the window anywhere, pinch to resize, or swipe it to the edge to hide it.")
                 .font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8))
             if let problem = pip.problem {

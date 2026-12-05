@@ -27,10 +27,10 @@ struct CapicheApp: App {
                     if ProcessInfo.processInfo.environment["UNDERSONG_QURAN_FONTS"] == "1" {
                         QuranFontPreview()
                     } else {
-                        CapicheHome().environment(session)
+                        CapicheRoot().environment(session)
                     }
                     #else
-                    CapicheHome().environment(session)
+                    CapicheRoot().environment(session)
                     #endif
                 } else {
                     // Getting ready (the listening engine is set up on first launch): the orb

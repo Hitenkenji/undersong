@@ -1203,12 +1203,23 @@ final class LyricsSession {
                 noteInterlude((ayahStart - follow.heardAt) / Double(ayah - follow.ayah), in: &follow)
             }
         }
-        if ayah != follow.ayah {
+        let moved = ayah != follow.ayah
+        if moved {
             print("[Undersong] quran: \(follow.surah):\(ayah)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
         }
         follow.heard(ayah: ayah, word: word, at: heardAt)
         quranFollow = follow
         for a in min(firstAyah, ayah)...ayah where !quranHeard.contains(a) { quranHeard.append(a) }
+        if moved { keepRecited() }
+    }
+
+    /// Captions: the transcript with the ayahs heard so far, saved at each new ayah, so a
+    /// recitation is kept even if the app is closed halfway through it.
+    private func keepRecited() {
+        guard isCaptions, quranFollow != nil, let identity = captionsSong else { return }
+        let transcript = captionsWithRecited()
+        guard !transcript.lines.isEmpty else { return }
+        save(transcript, for: identity)
     }
 
     /// Words heard recited, kept two minutes: a recitation with other speech between its
