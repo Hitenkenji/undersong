@@ -276,7 +276,7 @@ final class CloudSinging: @unchecked Sendable {
         let fifth = max(1, count / 5)
         let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
         let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
-        guard voice >= 0.001, voice >= hush * 3 else { return nil }
+        guard voice >= 0.001, voice >= hush * 2.5 else { return nil }
         let quiet = (voice * max(hush, voice / 30)).squareRoot()
         var frames = 0
         for level in levels.reversed() {
@@ -325,8 +325,10 @@ final class CloudSinging: @unchecked Sendable {
         let voice = levels.voice, hush = levels.floor
         // A quiet voice still rises well above the hush between its words; room tone and
         // hum stay level.
-        // (A soft voice in a video, its pauses digital silence, is as low as 0.0012.)
-        let risesFromHush = voice >= 0.0012 && voice >= hush * 4
+        // (A soft voice in a video, its pauses digital silence, is as low as 0.0012. Someone
+        // speaking softly across a room is under 3 times the hiss between their words;
+        // steady hiss or hum on its own stays under 1.5.)
+        let risesFromHush = voice >= 0.0012 && voice >= hush * 2.5
         guard rms >= 0.006 || voice >= Self.quietVoice || risesFromHush else {
             print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice)), hush \(String(format: "%.4f", hush))), not sent")
             // Look again in a second rather than a whole clip's time: someone starting to
