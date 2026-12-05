@@ -842,8 +842,9 @@ final class LyricsSession {
     /// The words of the followed surah's meaning in the language spoken around it, per ayah.
     private var quranMeaning: (surah: Int, words: [Set<String>])?
     private var loggedMeaningAt: TimeInterval = 0
-    /// The ayah the Quran card last showed, and the place heard then.
-    private var quranCardFloor: (surah: Int, ayah: Int, heardAt: TimeInterval)?
+    /// The ayah (and word) the Quran card last showed, the place heard then, and since when
+    /// the card has shown that ayah.
+    private var quranCardFloor: (surah: Int, ayah: Int, word: Int, heardAt: TimeInterval, since: TimeInterval)?
     /// Words recited lately, for two minutes: whole recited clips, and the ayah in a clip
     /// that also holds other speech (a translation read after each ayah).
     private var recitedWords: [HeardWord] = []
@@ -5773,11 +5774,15 @@ final class LyricsSession {
             }
             // Run on into the next ayah, then a translation began and the card waits at the
             // end of the one heard: it stays on the ayah it moved to rather than stepping back.
-            // Only a place heard since (a repeat) takes it back.
-            if let floor = quranCardFloor, floor.surah == follow.surah, floor.heardAt == follow.heardAt, place.ayah < floor.ayah {
-                place = (floor.ayah, 0)
+            // Only a place heard since (a repeat) takes it back: not a reply that comes late with
+            // words said before the card moved on (al-Mulk's 8th ayah, placed again 3 s after
+            // the sound ended, took the card back from the 9th).
+            if let floor = quranCardFloor, floor.surah == follow.surah, place.ayah < floor.ayah,
+               floor.heardAt == follow.heardAt || follow.heardAt < floor.since {
+                place = (floor.ayah, floor.word)
             }
-            quranCardFloor = (follow.surah, place.ayah, follow.heardAt)
+            let since = quranCardFloor.flatMap { $0.surah == follow.surah && $0.ayah == place.ayah ? $0.since : nil } ?? now
+            quranCardFloor = (follow.surah, place.ayah, place.word, follow.heardAt, since)
             if SimulatedPlay.isOn, place.ayah != loggedCardAyah {
                 loggedCardAyah = place.ayah
                 print(String(format: "[Undersong] quran card: ayah %d at %.1f s", place.ayah, SimulatedPlay.elapsed))
@@ -5966,6 +5971,7 @@ final class LyricsSession {
         arabicHeard = []
         arabicSungAt = []
         sungInArabic = false
+        quranCardFloor = nil
         otherSpeechAt = []
         recitedAt = nil
         singing.recitationNearby = false
