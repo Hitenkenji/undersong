@@ -5219,7 +5219,7 @@ final class LyricsSession {
                 // What was heard goes on to the recitation's card, so it's placed at once
                 // rather than heard afresh. (Each clip took about 5 s, answered a second or
                 // two after it ended.)
-                let carried = arabicHeard.flatMap { CloudSinging.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
+                let carried = arabicHeard.flatMap { OnDeviceSpeechWords.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
                 arabicHeard = []
                 followRecitation(because: "the words heard are the Quran's", carrying: carried)
             }
