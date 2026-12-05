@@ -97,7 +97,17 @@ final class CloudSinging: @unchecked Sendable {
     /// first words (or the ayah a recitation starts at) show sooner. (Cut sooner still, at
     /// 1.5 to 3 s, the first line came no sooner, and Spanish was heard worse: 0.083 WER
     /// against 0.052, a short clip's words garbled or split.)
-    static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
+    static let firstPhrases = PhraseCuts.given(in: "UNDERSONG_FIRST_PHRASE_CUTS")
+        ?? PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
+    /// A silence this long before talk starts the first phrases over (test builds take it
+    /// from UNDERSONG_RESTART_AFTER: read sentences with a gap between each were cut into two
+    /// or three short clips each, and words split at the cuts).
+    static let restartAfter: TimeInterval = {
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_RESTART_AFTER"].flatMap(Double.init), given >= 0.5 { return given }
+        #endif
+        return 1.5
+    }()
     /// A recitation likely starting (the opening heard, no surah found yet): its first ayah
     /// has no pause in it to cut at, and waiting for 4.5 s of it before sending (al-Mulk's
     /// first words were sent 4.8 s into the ayah) left the surah found 8.5 s after it began.
@@ -242,7 +252,7 @@ final class CloudSinging: @unchecked Sendable {
                 // way.) A second and a half of it or more: talk after a pause, or a new turn,
                 // starts afresh, its first phrases sooner.
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
-                if silence >= Int(1.5 * rate), clipsThisRun > 0 {
+                if silence >= Int(Self.restartAfter * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
                     if !recitationStarting { rule = Self.firstPhrases }
                 }
@@ -1123,17 +1133,19 @@ struct PhraseCuts: Sendable {
     var longPause: TimeInterval = 0.5
     var shortPause: TimeInterval = 0.25
 
-    static var current: PhraseCuts {
-        var cuts = PhraseCuts()
+    static var current: PhraseCuts { given(in: "UNDERSONG_PHRASE_CUTS") ?? PhraseCuts() }
+
+    /// Test builds: cuts from an environment variable, "shortest,longPauseUntil,longest,longPause,shortPause".
+    static func given(in variable: String) -> PhraseCuts? {
         #if DEBUG
-        if let given = ProcessInfo.processInfo.environment["UNDERSONG_PHRASE_CUTS"] {
+        if let given = ProcessInfo.processInfo.environment[variable] {
             let values = given.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             if values.count == 5, values[0] >= 1, values[0] <= values[1], values[1] <= values[2], values[2] <= CloudSinging.longestClip {
-                cuts = PhraseCuts(shortest: values[0], longPauseUntil: values[1], longest: values[2], longPause: values[3], shortPause: values[4])
-                print("[Undersong] talk clips: \(given)")
+                print("[Undersong] \(variable): \(given)")
+                return PhraseCuts(shortest: values[0], longPauseUntil: values[1], longest: values[2], longPause: values[3], shortPause: values[4])
             }
         }
         #endif
-        return cuts
+        return nil
     }
 }
