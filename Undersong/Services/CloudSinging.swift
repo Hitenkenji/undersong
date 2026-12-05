@@ -162,7 +162,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
-        let clip: (samples: [Int16], held: Int, leadIn: Int)? = lock.withLock {
+        let clip: (samples: [Int16], held: Int, leadIn: Int, carried: Bool)? = lock.withLock {
             // No sound came for a while (the phone's sound stops arriving when nothing plays):
             // what's held is from before that, and mustn't be sent with what's said next.
             if now - samplesEndClock > 2, !samples.isEmpty {
@@ -223,10 +223,17 @@ final class CloudSinging: @unchecked Sendable {
                 clipsThisRun += 1
                 lastSent = now
                 unsent = samples.count - cut
+                // The clip before this one heard as made up, with a voice in it: that voice goes
+                // again in front of this one (see `holdOver`), if nothing was sent since.
+                var front: [Int16] = []
+                if let over = heldOver {
+                    heldOver = nil
+                    if over.seq == sentCount { front = over.samples }
+                }
                 // The end of what came before, heard again for context (see `contextSeconds`);
                 // not across a silence.
-                let leadIn = clipsThisRun > 1 && silence < Int(rate) ? min(Int(contextSeconds * rate), samples.count - take) : 0
-                return (Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn)
+                let leadIn = front.isEmpty && clipsThisRun > 1 && silence < Int(rate) ? min(Int(contextSeconds * rate), samples.count - take) : 0
+                return (front + Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn, !front.isEmpty)
             }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
             guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
@@ -235,7 +242,7 @@ final class CloudSinging: @unchecked Sendable {
             lastSent = now
             if failures > 0, !keepsEverything {
                 unsent = 0
-                return (Array(samples.suffix(keep)), 0, 0)
+                return (Array(samples.suffix(keep)), 0, 0, false)
             }
             // Everything since the last clip, when the last one took a while to come back:
             // otherwise the words said meanwhile are never heard (up to two clips' worth).
@@ -245,9 +252,26 @@ final class CloudSinging: @unchecked Sendable {
             // starts the next one. Quick speech can go a second and more without a pause.
             let cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
             unsent = samples.count - cut
-            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0)
+            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0, false)
         }
-        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn) }
+        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn, carried: clip.carried) }
+    }
+
+    /// Talk: a clip heard as made up or as nothing, sent while no other clip was cut since.
+    private var heldOver: (seq: Int, samples: [Int16])?
+
+    /// Talk: a clip heard as made up, or as nothing, that has a voice in it (Whisper's
+    /// "thanks for watching" for soft words after a silence): its voice, without the silence
+    /// before it, goes again in front of the next clip, once, so what it said isn't lost.
+    private func holdOver(_ clip: [Int16], seq: Int) {
+        guard cutsAtPauses, keepsEverything else { return }
+        let levels = Self.voiceAndFloor(clip)
+        guard levels.voice >= 0.0012, levels.voice >= levels.floor * 2.5 else { return }
+        let rate = Self.sampleRate
+        let silence = Int(Self.hushAtStart(of: clip, span: clip.count) * rate)
+        let voice = Array(clip[min(clip.count, max(0, silence - Int(0.3 * rate)))...].suffix(Int(6 * rate)))
+        guard voice.count >= Int(0.5 * rate) else { return }
+        lock.withLock { heldOver = (seq, voice) }
     }
 
     /// Talk: a reply with nothing said in it (silence, or noise heard as words): what's said
@@ -358,7 +382,8 @@ final class CloudSinging: @unchecked Sendable {
 
     /// `leadIn`: samples at the start that the clip before held already, sent for context;
     /// the server leaves out what was said in them.
-    private func send(_ clip: [Int16], endingAt end: TimeInterval, leadIn: Int = 0) {
+    /// `carried`: it begins with the voice of a clip heard as made up (see `holdOver`).
+    private func send(_ clip: [Int16], endingAt end: TimeInterval, leadIn: Int = 0, carried: Bool = false) {
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else {
             lock.withLock { inFlight -= 1 }
@@ -540,12 +565,19 @@ final class CloudSinging: @unchecked Sendable {
                 || Self.loopsOverQuiet(text, level: rms) || Self.isStockAlone(text, level: rms, languageProbability: sure)
                 || (captions && Self.echoes(text, before: before)) {
                 print("[Undersong] singing online: ignored a made-up phrase")
-                // Made up over silence or noise: what's said next starts afresh.
+                // Made up over silence or noise: what's said next starts afresh. A voice in it
+                // (soft words after a silence) goes again with the next clip.
                 self?.startsAfresh()
+                if !carried { self?.holdOver(fresh, seq: seq) }
                 return
             }
             let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
-            if !words.isEmpty { pass = { [weak self] in self?.onWords?(words) } } else { self?.startsAfresh() }
+            if !words.isEmpty {
+                pass = { [weak self] in self?.onWords?(words) }
+            } else {
+                self?.startsAfresh()
+                if !carried { self?.holdOver(fresh, seq: seq) }
+            }
         }
     }
 
