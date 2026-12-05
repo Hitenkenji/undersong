@@ -30,9 +30,12 @@ public struct QuranIndex: Sendable {
         public var word: Int = 0
         /// When the last matched word was heard.
         public var heardAt: TimeInterval?
+        /// Where the matched words begin (the earliest one's ayah and word), and when it was
+        /// heard: with the last, the reciter's pace.
+        public var start: (ayah: Int, word: Int, heardAt: TimeInterval)?
 
         public init(surah: Int, ayah: Int, confidence: Double, matchedWords: Int, firstAyah: Int,
-                    word: Int = 0, heardAt: TimeInterval? = nil) {
+                    word: Int = 0, heardAt: TimeInterval? = nil, start: (ayah: Int, word: Int, heardAt: TimeInterval)? = nil) {
             self.surah = surah
             self.ayah = ayah
             self.confidence = confidence
@@ -40,7 +43,20 @@ public struct QuranIndex: Sendable {
             self.firstAyah = firstAyah
             self.word = word
             self.heardAt = heardAt
+            self.start = start
         }
+
+        public static func == (a: Match, b: Match) -> Bool {
+            a.surah == b.surah && a.ayah == b.ayah && a.confidence == b.confidence && a.matchedWords == b.matchedWords
+                && a.firstAyah == b.firstAyah && a.word == b.word && a.heardAt == b.heardAt
+                && a.start?.ayah == b.start?.ayah && a.start?.word == b.start?.word && a.start?.heardAt == b.start?.heardAt
+        }
+    }
+
+    /// Where an alignment's matched words begin, with `first` the ayah of its line 0.
+    static func start(of r: AlignmentResult, first: Int) -> (ayah: Int, word: Int, heardAt: TimeInterval)? {
+        guard let line = r.firstMatchedLine, let word = r.firstMatchedWord, let at = r.firstHeardAt else { return nil }
+        return (line + first, word, at)
     }
 
     /// Ayahs of each surah, in order (index 0 is ayah 1).
@@ -135,6 +151,10 @@ public struct QuranIndex: Sendable {
     /// A pause this long between heard words (a reciter's breath between ayahs, a clip that
     /// heard nothing) lets the words after it match further on in the surah.
     public static let pause: TimeInterval = 2.5
+
+    /// How many of a surah's first words may go unheard for what's heard after a basmala to
+    /// be taken as its start (see `matchOpening`).
+    static let openingWordsLost = 3
 
     /// Heard words folded the same way, for comparing with `matchLyrics`.
     public static func folded(_ heard: [HeardWord]) -> [HeardWord] {
@@ -275,8 +295,13 @@ public struct QuranIndex: Sendable {
             guard let lyrics = matchLyrics(surah: surah, ayahs: 1...ayahs),
                   let r = Self.aligner(lyrics).align(words, skipAfterPause: Self.pause),
                   r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { continue }
+            // From the surah's first words (Al-Fatiha's after the basmala, its first ayah), a
+            // word or three lost at most: "له الملك وهو" lined up in the middle of At-Taghabun's
+            // first ayah, and Husary's al-Mulk was shown as it for 49 s.
+            guard r.firstMatchedLine == (surah == 1 ? 1 : 0), (r.firstMatchedWord ?? .max) <= Self.openingWordsLost else { continue }
             let m = Match(surah: surah, ayah: r.lineIndex + 1, confidence: r.confidence, matchedWords: r.matchedWords,
-                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex, heardAt: r.heardAt)
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex, heardAt: r.heardAt,
+                          start: Self.start(of: r, first: 1))
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
                 tied = false
@@ -298,7 +323,8 @@ public struct QuranIndex: Sendable {
               let r = Self.aligner(lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
               r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
         return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
-                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt)
+                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt,
+                     start: Self.start(of: r, first: lo))
     }
 
     /// The words of an ayah (0-based, counted as in its plain text of `words` words) after
@@ -434,7 +460,8 @@ public struct QuranIndex: Sendable {
                   r.confidence >= minimumConfidence else { continue }
             let first = range.lowerBound
             let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,
-                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex, heardAt: r.heardAt)
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex, heardAt: r.heardAt,
+                          start: Self.start(of: r, first: first))
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
             }

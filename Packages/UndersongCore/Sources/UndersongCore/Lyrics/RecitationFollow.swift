@@ -63,6 +63,19 @@ public struct RecitationFollow: Sendable, Equatable {
         endPauses = Array((endPauses + [length]).suffix(5))
     }
 
+    /// The same reciter going on from `other` (the next surah, or the right one found after a
+    /// wrong one): their pace and end pause as learnt, not the usual ones again. Taken from
+    /// At-Taghabun to al-Mulk at the usual 0.2 s a letter, Husary's (about twice that) put
+    /// his 3 s breath at al-Mulk 3's mark near the ayah's end, and the card went on 9.8 s early.
+    public mutating func carryReciter(from other: RecitationFollow) {
+        if secondsPerLetter == nil, let pace = other.secondsPerLetter { secondsPerLetter = pace }
+        if paceSamples == 0, other.paceSamples > 0 {
+            secondsPerWord = other.secondsPerWord
+            paceSamples = 1
+        }
+        if endPauses.isEmpty { endPauses = other.endPauses }
+    }
+
     /// The words in each ayah (0-based, index 0 is ayah 1) after which the mushaf marks a
     /// place to pause (ۖ ۗ ۚ ۘ ۛ ۜ): a reciter's breath there isn't the ayah's end.
     public var stops: [[Int]] = []
@@ -319,10 +332,28 @@ public struct RecitationFollow: Sendable, Equatable {
         if waitsBetweenAyahs, newAyah != ayah { voicedPlaces = [] }
         voicedPlaces.append(place)
         voicedPlaces = Array(voicedPlaces.suffix(12))
-        guard let from = voicedPlaces.first, place.letter - from.letter >= 8, place.voiced > from.voiced else { return }
+        guard let from = voicedPlaces.first else { return }
+        learnPace(from: from, to: place)
+    }
+
+    private mutating func learnPace(from: VoicedPlace, to place: VoicedPlace) {
+        guard place.letter - from.letter >= 8, place.voiced > from.voiced else { return }
         let prior = 40.0
         let pace = (Self.usualSecondsPerLetter * prior + place.voiced - from.voiced) / (prior + Double(place.letter - from.letter))
         secondsPerLetter = min(0.4, max(0.04, pace))
+    }
+
+    /// The pace from the words the place was found by, before any is learnt: their first at
+    /// `ayah`:`word`, `voiced` seconds of voice in all when it was heard, and `voicedNow` when
+    /// the place's word was. (Husary's al-Mulk 3, found from 6 words over 7 s, went on at the
+    /// usual 0.2 s a letter, half his, and the card crossed to the 4th 9.8 s early.)
+    public mutating func seedPace(fromAyah firstAyah: Int, word firstWord: Int, voiced: TimeInterval, voicedNow: TimeInterval) {
+        guard secondsPerLetter == nil else { return }
+        let first = VoicedPlace(letter: letterPlace(ayah: firstAyah, word: firstWord), voiced: voiced)
+        let here = VoicedPlace(letter: letterPlace(ayah: ayah, word: word), voiced: voicedNow)
+        guard here.letter > first.letter else { return }
+        voicedPlaces = [first, here]
+        learnPace(from: first, to: here)
     }
 }
 

@@ -967,6 +967,10 @@ final class LyricsSession {
         switchMode(captions: true, title: title, carrying: heard, startsAt: startsAt)
     }
 
+    /// The recitation last followed, when it was left: its reciter's pace and pauses carry
+    /// on to the next surah found (see `RecitationFollow.carryReciter`).
+    private var reciterLeft: (follow: QuranFollow, at: TimeInterval)?
+
     /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
     /// `span`: when its words were said, where the clip's times came with it.
     private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool, span: (from: TimeInterval, to: TimeInterval)?)] = []
@@ -1316,7 +1320,14 @@ final class LyricsSession {
         // recitation is over.
         guard Self.distinctWords(recent) >= 5 else { return }
         let lately = heard.filter { $0.time >= now - 15 }
-        if index.quranicShare(lately) >= 0.5, let m = index.match(lately), m.surah != follow.surah || abs(m.ayah - follow.ayah) > 3 {
+        // Not placed here for a while: another surah's words in order, however misheard, on
+        // more of them. (Whisper's "الذا خلقوا موقع موت حيات ليبلوكم ايوكم احسن عملا", al-Mulk's
+        // 2nd, reads as few of the Quran's words, and Husary's al-Mulk stayed on At-Taghabun
+        // 23 s longer.) Not through a translation read between ayahs.
+        let lost = !follow.waitsBetweenAyahs && quranMissSince.map { now - $0 >= 4 } == true
+        let elsewhere = index.quranicShare(lately) >= 0.5 ? index.match(lately)
+            : lost ? index.match(lately, minimumWords: 6, minimumConfidence: 0.55) : nil
+        if let m = elsewhere, m.surah != follow.surah || abs(m.ayah - follow.ayah) > 3 {
             showQuran(m, at: now)
             return
         }
@@ -1531,6 +1542,15 @@ final class LyricsSession {
                                  wordCounts: tokens.map { max(1, $0.count) },
                                  letters: tokens.map { $0.isEmpty ? [1] : $0.map { max(1, $0.count) } })
         if let total = singing.voicedTotal(at: follow.heardAt) { follow.seedVoiced(total) }
+        // The same reciter, in another surah or from another place: their pace and pauses.
+        if let reciter = quranFollow ?? reciterLeft.flatMap({ now - $0.at < 300 ? $0.follow : nil }) {
+            follow.carryReciter(from: reciter)
+        }
+        // Not learnt yet: the pace from the words it was found by, first to last.
+        if let start = m.start, start.heardAt < follow.heardAt,
+           let voiced = singing.voicedTotal(at: start.heardAt), let voicedNow = singing.voicedTotal(at: follow.heardAt) {
+            follow.seedPace(fromAyah: start.ayah, word: start.word, voiced: voiced, voicedNow: voicedNow)
+        }
         follow.stops = quranStops[m.surah] ?? []
         follow.waitsBetweenAyahs = waits
         if let interlude { noteInterlude(interlude, in: &follow) }
@@ -1636,6 +1656,7 @@ final class LyricsSession {
               + (SimulatedPlay.isOn ? String(format: " at %.1f s (missed since %.1f s ago)", SimulatedPlay.elapsed, SessionClock.now - since) : ""))
         let captions = captionsWithRecited()
         quranLeft = (follow.surah, follow.ayah, follow.heardAt, SessionClock.now)
+        reciterLeft = (follow, SessionClock.now)
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil
@@ -2333,9 +2354,17 @@ final class LyricsSession {
                     if self.quranFollow == nil { self.openingHeardAt = SessionClock.now } else { self.nextOpeningHeardAt = SessionClock.now }
                 }
                 if self.isCaptions, let index = self.quranIndex {
-                    // A recited clip, or other speech (a translation between ayahs).
-                    let recited = index.recitedWords(words, run: .max)
-                    if !recited.isEmpty {
+                    // A recited clip, or other speech (a translation between ayahs). Near a
+                    // recitation, read on from the clip before: short clips cut mid-word hold a
+                    // word or two each ("تبارك.", then "ك الذي بيـ"), too few to tell on their
+                    // own, and Husary's al-Mulk was taken for At-Taghabun without them.
+                    let firstAt = words.first?.time ?? SessionClock.now
+                    let before = self.singing.recitationNearby || self.singing.recitationLikely
+                        ? Array(self.cloudWords.filter { $0.time < firstAt && $0.time >= firstAt - 6 }.suffix(4)) : []
+                    let recited = index.recitedWords(before + words, run: .max)
+                    // Only when this clip's own words are among them (the clip before is noted
+                    // once already; with it, other speech after an ayah isn't a recitation).
+                    if recited.contains(where: { r in words.contains { $0.time == r.time && $0.text == r.text } }) {
                         self.noteRecited(recited)
                     } else if Self.distinctWords(words) >= 4, index.quranicShare(words) < 0.4 {
                         // Clearly other speech: not a recited clip half misheard.
@@ -6266,6 +6295,7 @@ final class LyricsSession {
         captionsBeforeQuran = nil
         quranMissSince = nil
         quranLeft = nil
+        reciterLeft = nil
         quranInterludes = []
         recitedWords = []
         arabicHeard = []

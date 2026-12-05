@@ -174,6 +174,32 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.0, 1.0)]) == (1, 3))
     }
 
+    func testTheReciterGoesOnInAnotherSurah() {
+        var a = lettered()
+        a.noteEndPause(2.2)
+        a.noteEndPause(2.4)
+        a.seedVoiced(0)
+        a.heard(ayah: 2, word: 3, at: 5, elapsed: 5, voicedTotal: 8)
+        XCTAssertEqual(a.letterPace, 16.0 / 61, accuracy: 0.001, "learnt: slower than the usual")
+        var b = RecitationFollow(surah: 1, ayah: 2, word: 0, heardAt: 6, wordCounts: [4, 4], letters: [[3, 3, 3, 3], [3, 3, 3, 3]])
+        b.carryReciter(from: a)
+        XCTAssertEqual(b.endPause, a.endPause, accuracy: 0.001)
+        XCTAssertEqual(b.letterPace, a.letterPace, accuracy: 0.001)
+    }
+
+    func testThePaceIsSeededFromTheWordsAPlaceWasFoundBy() {
+        // Found at 2:3 from words that began at 1:0, 21 letters, 8 s of voice: (0.2 x 40 + 8) / 61.
+        var f = RecitationFollow(surah: 67, ayah: 2, word: 3, heardAt: 10, wordCounts: [4, 4, 4],
+                                 letters: [[3, 3, 3, 3], [3, 3, 3, 3], [3, 3, 3, 3]])
+        f.seedPace(fromAyah: 1, word: 0, voiced: 2, voicedNow: 10)
+        XCTAssertEqual(f.letterPace, 16.0 / 61, accuracy: 0.001)
+        // Fewer than 8 letters apart: not enough to go on.
+        var g = RecitationFollow(surah: 67, ayah: 1, word: 2, heardAt: 10, wordCounts: [4, 4, 4],
+                                 letters: [[3, 3, 3, 3], [3, 3, 3, 3], [3, 3, 3, 3]])
+        g.seedPace(fromAyah: 1, word: 0, voiced: 2, voicedNow: 4)
+        XCTAssertEqual(g.letterPace, RecitationFollow.usualSecondsPerLetter, accuracy: 0.001)
+    }
+
     func testABreathWhereTheMushafMarksAPauseIsntTheAyahsEnd() {
         // Ten 3-letter words, a pause marked after the 7th: from the first, 5.8 s of voice to
         // the end, 4 s to the mark.

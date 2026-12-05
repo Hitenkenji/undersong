@@ -222,6 +222,19 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(index.matchOpening(heard("قل أعوذ برب الناس"), unique: true)?.surah, 114)
     }
 
+    func testTheMiddleOfAFirstAyahIsntASurahsStart() {
+        let two = QuranIndex(ayahs: [
+            (64, ["يسبح لله ما في السماوات وما في الأرض له الملك وله الحمد وهو على كل شيء قدير",
+                  "هو الذي خلقكم فمنكم كافر ومنكم مؤمن والله بما تعملون بصير"]),
+            (67, ["تبارك الذي بيده الملك وهو على كل شيء قدير",
+                  "الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور"]),
+        ].flatMap { surah in surah.1.enumerated().map { QuranIndex.Ayah(surah: surah.0, ayah: $0.offset + 1, text: $0.element) } })
+        // At-Taghabun's "له الملك وله الحمد وهو", 8 words in: Husary's al-Mulk was shown as it for 49 s.
+        XCTAssertNil(two.matchOpening(heard("له الملك وهو"), unique: true))
+        // Al-Mulk's start, a word lost between short clips.
+        XCTAssertEqual(two.matchOpening(heard("تبارك الذي الملك وهو"), unique: true)?.surah, 67)
+    }
+
     func testClipsHeardAgainAreReadOnce() {
         let kept = QuranIndex.withoutRepeatedWords(["لا إله إلا هو الحسن", "حي القيوم", "لا إله إلا هو الحسن", "حي القيوم لا تأخذه سنة"])
         XCTAssertEqual(kept.map(\.text), ["لا إله إلا هو الحسن", "حي القيوم", "", "لا تأخذه سنة"])

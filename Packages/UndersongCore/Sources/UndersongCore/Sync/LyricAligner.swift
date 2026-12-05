@@ -38,6 +38,11 @@ public struct AlignmentResult: Equatable, Sendable {
     /// How many matched words are in the line of the last one: one word of a new line at
     /// the window's edge may be a look-alike.
     public var lastLineWords: Int = 0
+    /// The line and word of the earliest matched word: where the words heard begin.
+    public var firstMatchedLine: Int? = nil
+    public var firstMatchedWord: Int? = nil
+    /// When the earliest matched word was heard.
+    public var firstHeardAt: TimeInterval? = nil
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -159,6 +164,8 @@ public struct LyricAligner: Sendable {
         // Walk back to count matched heard words and find the last matched pair.
         var i = bestI, j = bestJ, matched = 0
         var last: (Int, Int)?
+        var earliest: Int?
+        var earliestHeard: TimeInterval?
         // Matched words per line: a line counts as heard with two of its words, not one
         // look-alike at the window's edge.
         var perLine: [Int: Int] = [:]
@@ -171,6 +178,8 @@ public struct LyricAligner: Sendable {
                 if TextNormalizer.similarity(h[i - 1].0, tokens[j - 1].text) >= fuzzyThreshold {
                     matched += 1
                     if last == nil { last = (i - 1, j - 1) }
+                    earliest = j - 1
+                    earliestHeard = h[i - 1].1
                     perLine[tokens[j - 1].line, default: 0] += 1
                     if tokens[j - 1].exact, let t = tokens[j - 1].time { anchors.append((h[i - 1].1, t)) }
                 }
@@ -204,7 +213,10 @@ public struct LyricAligner: Sendable {
                                exactTime: exactTime,
                                firstLineIndex: firstLine,
                                rivalShare: Double(rival) / Double(best),
-                               lastLineWords: perLine[token.line] ?? 0)
+                               lastLineWords: perLine[token.line] ?? 0,
+                               firstMatchedLine: earliest.map { tokens[$0].line },
+                               firstMatchedWord: earliest.map { tokens[$0].word },
+                               firstHeardAt: earliestHeard)
     }
 }
 
