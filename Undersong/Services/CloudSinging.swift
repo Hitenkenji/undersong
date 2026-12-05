@@ -69,6 +69,7 @@ final class CloudSinging: @unchecked Sendable {
     /// sentence cut at a fixed 5 s about twice as badly as the whole of it. Set by the session.
     var cutsAtPauses = false
     static let phrase = PhraseCuts.current
+    static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 4, longest: 6, longPause: 0.4, shortPause: 0.25)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -162,10 +163,10 @@ final class CloudSinging: @unchecked Sendable {
             let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
             if samples.count > hold { samples.removeFirst(samples.count - hold) }
             samplesEndClock = now
-            // Talk, once the first words are out: a clip from the last cut to where the speaker
-            // pauses (see `PhraseCuts`).
-            if cutsAtPauses, keepsEverything, clipsThisRun >= 2, failures == 0 {
-                let rate = Self.sampleRate, rule = Self.phrase
+            // Talk: a clip from the last cut to where the speaker pauses (see `PhraseCuts`), the
+            // first two sooner, so the first words come quickly without being cut mid-phrase.
+            if cutsAtPauses, keepsEverything, failures == 0 {
+                let rate = Self.sampleRate, rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 var cut: Int
@@ -446,8 +447,10 @@ final class CloudSinging: @unchecked Sendable {
     /// and more when it's busy; Whisper alone (`engine=whisper`) answers in a second or two.
     static let hedgeAfter: TimeInterval = 5
     private static let engineLock = NSLock()
-    /// Whether the server's own choice of engine answered as the slower one last time.
-    nonisolated(unsafe) private static var firstChoiceIsSlow = true
+    /// Whether the server's own choice of engine answered as the slower one last time. Not
+    /// until a reply says so: while the server is waking up, racing Whisper with itself only
+    /// doubled the load (the first replies took 10 s).
+    nonisolated(unsafe) private static var firstChoiceIsSlow = false
 
     /// The reply and its status. With `hedgeAfter`, the same request goes to Whisper alone
     /// if there's no answer by then, and the first good answer is used.

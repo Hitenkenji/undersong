@@ -88,7 +88,8 @@ final class AppAudioFeed: @unchecked Sendable {
         let level = (sum / Float(max(1, samples.count))).squareRoot()
         // A paused video is digital silence (well under this); a quiet talk, or the hush of
         // a recording between sentences, is over it. (At 0.003, a soft-spoken lecture kept
-        // dropping back to the mic for up to 30 s at a time.)
+        // dropping back to the mic for up to 30 s at a time; at 0.0008, quiet speakers
+        // recorded at home still did, for a second each time, and their words were lost.)
         if level > Self.soundLevel { lock.withLock { lastSound = now } }
         setFlowing(now - lastSound < 3)
         if isFlowing { keepForChecks(samples, rate: rate, now: now) }
@@ -149,7 +150,7 @@ final class AppAudioFeed: @unchecked Sendable {
         return d
     }
 
-    static let soundLevel: Float = 0.0008
+    static let soundLevel: Float = 0.0003
 
     private func setFlowing(_ value: Bool) {
         let changed: Bool = lock.withLock {
