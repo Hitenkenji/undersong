@@ -20,6 +20,8 @@ final class AudioListener {
     /// false when iOS hands it back.
     var onInterruption: (@Sendable (_ began: Bool) -> Void)?
     private var interruptionObserver: NSObjectProtocol?
+    private var configurationObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
 
     var format: AVAudioFormat { engine.inputNode.outputFormat(forBus: 0) }
 
@@ -50,10 +52,57 @@ final class AudioListener {
                 break
             }
         }
+        // Getting into the car (CarPlay or its Bluetooth), or plugging headphones in, while
+        // listening: iOS stops the engine for the new route, and the mic went quiet for good.
+        // It starts again on the new route.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.restartForNewRoute()
+        }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isRunning else { return }
+            Self.preferBuiltInMic()
+        }
     }
 
     deinit {
-        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        for observer in [interruptionObserver, configurationObserver, routeObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// The iPhone's own mic, whatever else is connected. A car's mic (CarPlay, or its
+    /// hands-free Bluetooth) is made for calls: it cancels what the car's speakers play, so
+    /// it never hears the song. A headset's mic is in the ear, away from the speakers.
+    static func preferBuiltInMic() {
+        let session = AVAudioSession.sharedInstance()
+        guard session.currentRoute.inputs.first?.portType != .builtInMic,
+              let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else { return }
+        do {
+            try session.setPreferredInput(builtIn)
+            print("[Undersong] mic: the iPhone's own, not \(session.currentRoute.inputs.first?.portName ?? "the route's")")
+        } catch {
+            print("[Undersong] mic: couldn't choose the iPhone's own: \(error)")
+        }
+    }
+
+    private func restartForNewRoute() {
+        guard isRunning else { return }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+        print("[Undersong] mic: the sound route changed (now \(outputs)), starting again")
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        isRunning = false
+        do {
+            try start()
+        } catch {
+            // Tried again every few seconds, as after a call.
+            print("[Undersong] mic: couldn't start again on the new route: \(error)")
+            onInterruption?(true)
+        }
     }
 
     func addConsumer(_ consumer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) {
@@ -123,6 +172,7 @@ final class AudioListener {
             do {
                 try session.setCategory(.playAndRecord, mode: mode, options: options)
                 try session.setActive(true)
+                Self.preferBuiltInMic()
                 return
             } catch {
                 lastError = error as NSError

@@ -54,6 +54,20 @@ final class CloudSinging: @unchecked Sendable {
     static let sampleRate = 16_000.0
     /// Seconds of sound per clip, set by the session.
     var clipSeconds = 8.0
+    /// Captions: nothing said is lost. While a reply is slow or a clip failed, up to
+    /// `longestClip` of sound is held and goes in the next clip, and a failed one is tried
+    /// again within seconds (not after a minute, with what was said meanwhile dropped).
+    var keepsEverything = false
+    /// The server takes up to 600 KB of WAV, about 18.7 s.
+    static let longestClip = 18.0
+    /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
+    /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
+    var hearsQuietSpeech = false
+    /// Captions with the language still unknown: Whisper names the language of each clip.
+    /// Given that language's code, the one to hear the clip in instead, when it's written
+    /// differently for the listener (Urdu heard as Hindi is written in Devanagari): the clip
+    /// is then heard again in that one.
+    var hearsAs: [String: String] = [:]
     private let lock = NSLock()
     private var samples: [Int16] = []
     private var samplesEndClock: TimeInterval = 0
@@ -95,13 +109,14 @@ final class CloudSinging: @unchecked Sendable {
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
             let keep = Int(clipSeconds * Self.sampleRate)
-            if samples.count > keep * 2 { samples.removeFirst(samples.count - keep * 2) }
+            let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
+            if samples.count > hold { samples.removeFirst(samples.count - hold) }
             samplesEndClock = now
-            let wait = failures > 0 ? min(60, 8 * pow(2, Double(failures))) : clipSeconds
+            let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : clipSeconds
             guard !inFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
             inFlight = true
             lastSent = now
-            if failures > 0 {
+            if failures > 0, !keepsEverything {
                 unsent = 0
                 return (Array(samples.suffix(keep)), 0)
             }
@@ -171,8 +186,9 @@ final class CloudSinging: @unchecked Sendable {
         for sample in clip { let x = Double(sample); sum += x * x }
         let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
         // Near silence (a pause, a quiet bridge): the hearing engines make words up in it.
-        guard rms >= 0.006 else {
-            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms))), not sent")
+        let voice = hearsQuietSpeech ? Self.voiceLevel(clip) : 0
+        guard rms >= 0.006 || voice >= Self.quietVoice else {
+            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice))), not sent")
             lock.withLock { inFlight = false }
             return
         }
@@ -187,21 +203,40 @@ final class CloudSinging: @unchecked Sendable {
             if due { probeLanguage(request.httpBody, base: base) }
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
+        let samplesSent = clip.count
         Task { [weak self] in
             defer { self?.lock.withLock { self?.inFlight = false } }
             guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-                self?.noteFailure("network")
+                self?.noteFailure("network", samples: samplesSent)
                 return
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")")
+                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")", samples: status == 413 ? 0 : samplesSent)
                 return
             }
             self?.lock.withLock { self?.failures = 0 }
             var used = body
             var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // The language wasn't known, and Whisper heard one the listener reads in other
+            // letters (Urdu heard as Hindi): heard again in the listener's.
+            if auto, let heardCode = body["language"] as? String, let wanted = self?.hearsAs[heardCode], wanted != heardCode {
+                var again = request
+                var asWanted = components
+                asWanted.queryItems = (components.queryItems ?? []).filter { $0.name != "language" } + [URLQueryItem(name: "language", value: wanted)]
+                again.url = asWanted.url
+                if let (data, response) = try? await URLSession.shared.data(for: again),
+                   (response as? HTTPURLResponse)?.statusCode == 200,
+                   let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let wantedText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    print("[Undersong] singing online: heard as \(heardCode), again as \(wanted): \(wantedText.prefix(80))")
+                    used = heard
+                    used["language"] = heardCode
+                    used["languageProbability"] = body["languageProbability"]
+                    text = wantedText
+                }
+            }
             // A recitation heard in another language (Urdu letters, or half of it lost): heard
             // again as Arabic, and that's what's used. Near a recitation, a clip with sound in
             // it that comes back as a word or two (a short ayah between translations, which
@@ -346,10 +381,37 @@ final class CloudSinging: @unchecked Sendable {
         return OnDeviceSpeechWords.spread(text, from: clipStart, to: clipEnd)
     }
 
-    private func noteFailure(_ why: String) {
-        let n: Int = lock.withLock { failures += 1; return failures }
+    /// `samples`: the failed clip's length, sent again with the next one (captions).
+    private func noteFailure(_ why: String, samples count: Int = 0) {
+        let n: Int = lock.withLock {
+            failures += 1
+            if keepsEverything { unsent += count }
+            return failures
+        }
         if n <= 3 || n % 10 == 0 { print("[Undersong] singing online failed (\(n)): \(why)") }
     }
+
+    /// A voice heard from across a room is quiet overall, its words louder than the pauses
+    /// around them: the level of the loudest fifth of the clip's 30 ms moments.
+    static func voiceLevel(_ clip: [Int16]) -> Double {
+        let frame = Int(sampleRate * 0.03)
+        guard clip.count >= frame * 5 else { return 0 }
+        var levels: [Double] = []
+        levels.reserveCapacity(clip.count / frame)
+        var i = 0
+        while i + frame <= clip.count {
+            var sum = 0.0
+            for k in i..<(i + frame) { let x = Double(clip[k]); sum += x * x }
+            levels.append((sum / Double(frame)).squareRoot() / 32768)
+            i += frame
+        }
+        let loudest = levels.sorted(by: >).prefix(max(1, levels.count / 5))
+        return loudest.reduce(0, +) / Double(loudest.count)
+    }
+
+    /// Room hush on the mic stays under this in its loudest moments; a voice across a
+    /// table is over it.
+    static let quietVoice = 0.012
 
     /// Takes out the bass below the voice (a remix's 808s and kick drum), which drowns the
     /// singing for the listener online, and evens the level out. Two passes of a 2nd-order

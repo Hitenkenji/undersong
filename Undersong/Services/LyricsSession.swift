@@ -1358,6 +1358,7 @@ final class LyricsSession {
         if spokenLanguage == .arabic, settings.listeningLanguages.first != .arabic {
             spokenLanguage = nil
             heardLanguages = []
+            languageSettled = false
         }
         songLanguage = spokenLanguage ?? settings.listeningLanguages.first
         if let language = songLanguage, transcriber.language != language, micPause == nil { transcriber.start(language: language) }
@@ -3967,6 +3968,17 @@ final class LyricsSession {
         // the recitation, not the prompt read back.
         singing.checksPromptEcho = quranFollow == nil
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
+        // Captions with the spoken language not yet heard: Whisper names it from the first
+        // clip (friends talking Turkish while Capiche is set to Urdu), instead of writing it
+        // as the set language until two checks 30 s apart agree.
+        if isCaptions, quranFollow == nil, !languageSettled { singing.language = nil }
+        // Captions keep everything said, quiet voices across a table too.
+        singing.keepsEverything = isCaptions
+        singing.hearsQuietSpeech = isCaptions
+        // Urdu and Hindi sound alike: heard as the one the listener reads.
+        let listens = settings.listeningLanguages
+        singing.hearsAs = listens.contains(.urdu) && !listens.contains(.hindi) ? ["hi": "ur"]
+            : listens.contains(.hindi) && !listens.contains(.urdu) ? ["ur": "hi"] : [:]
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
         let promptKey = remixReturnKey ?? (phase == .following && (songUnplaced || isRemixVideo) ? song?.stableKey : nil)
@@ -4931,6 +4943,7 @@ final class LyricsSession {
 
     private func appendHeardLine(_ heard: String) {
         guard var lyrics else { return }
+        defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
         let text = isCaptions ? CaptionPunctuation.native(heard, language: language) : heard
@@ -5012,6 +5025,14 @@ final class LyricsSession {
         Task { await translate(lines: [line.id]) }
     }
 
+    /// Captions are kept as they're written, not only once translated: the app closing,
+    /// crashing or losing its connection loses nothing said. (Capiche's Transcripts tab,
+    /// UnderSong's library.)
+    private func keepCaptions() {
+        guard isCaptions, quranFollow == nil, let lyrics, !lyrics.lines.isEmpty, let identity = captionsSong ?? song else { return }
+        save(lyrics, for: identity)
+    }
+
     /// Captions: heard text that wasn't clear enough to show, as context for the next lines.
     private var unshownHeard: [(text: String, at: TimeInterval)] = []
     /// Captions: the line last written out, and when, so a sentence's second half joins it.
@@ -5045,6 +5066,9 @@ final class LyricsSession {
     /// listener's first language), and the last few languages it heard.
     private var spokenLanguage: SongLanguage?
     private var heardLanguages: [SongLanguage] = []
+    /// Captions: the spoken language is known from what was heard (not only the one set).
+    /// Until then each clip is heard in whatever language Whisper hears in it.
+    private var languageSettled = false
     /// When the ta'awwudh or basmala was last heard in captions.
     private var openingHeardAt: TimeInterval?
 
@@ -5069,11 +5093,32 @@ final class LyricsSession {
         }
         heardLanguages = Array((heardLanguages + [heard]).suffix(2))
         let current = spokenLanguage ?? listens.first
-        guard heard != current else { return }
-        // Arabic just after a recitation's opening words: a recitation, not a guess.
-        let opened = heard == .arabic && openingHeardAt.map { SessionClock.now - $0 < 60 } == true
-        let sure = (probability ?? 0) >= 0.85 || opened
-        guard sure || heardLanguages.count == 2 && heardLanguages.allSatisfy({ $0 == heard }) else { return }
+        let twice = heardLanguages.count == 2 && heardLanguages.allSatisfy { $0 == heard }
+        if !languageSettled {
+            // The first clear answer settles it: the set language heard, or another one
+            // heard surely (or twice).
+            guard heard == current || (probability ?? 0) >= 0.75 || twice else { return }
+            languageSettled = true
+            print("[Undersong] captions: spoken in \(heard.rawValue)\(heard == current ? ", as set" : ", not \(current?.rawValue ?? "?")")")
+            if heard == current {
+                updateSinging(at: SessionClock.now)
+                return
+            }
+        } else {
+            guard heard != current else { return }
+            // Arabic just after a recitation's opening words: a recitation, not a guess.
+            let opened = heard == .arabic && openingHeardAt.map { SessionClock.now - $0 < 60 } == true
+            if !opened, !twice {
+                // One sure clip of another language (someone answering in English): each clip
+                // is heard in its own language again until one settles it.
+                if (probability ?? 0) >= 0.85 {
+                    languageSettled = false
+                    print("[Undersong] captions: a clip in \(heard.rawValue) amid \(current?.rawValue ?? "?"): hearing each clip's own language again")
+                    updateSinging(at: SessionClock.now)
+                }
+                return
+            }
+        }
         print("[Undersong] captions: the video is in \(heard.rawValue), not \(current?.rawValue ?? "?")")
         spokenLanguage = heard
         songLanguage = heard
@@ -5575,6 +5620,7 @@ final class LyricsSession {
         religiousTalk = false
         spokenLanguage = nil
         heardLanguages = []
+        languageSettled = false
         openingHeardAt = nil
         livePreview = nil
         quranFollow = nil
