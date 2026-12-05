@@ -16,6 +16,23 @@ public enum SurahNames {
         return found
     }
 
+    /// The surahs a recognised recitation's title names, with or without the word surah:
+    /// Shazam names Alafasy's al-Mulk "Al-Mulk", and a compilation "Al-Balad, Ash-Shams,
+    /// Al-Lail, Ad-Duha, Ash-Sharh, and At-Tin". Only for a title known to be a recitation's
+    /// (a song or a talk may have a surah's name in it).
+    public static func namedInRecitation(_ title: String) -> [Int] {
+        let marked = named(in: title)
+        if !marked.isEmpty { return marked }
+        var found: [Int] = []
+        for part in title.split(whereSeparator: { ",|&/;()[]–—".contains($0) }) {
+            var words = latinTokens(String(part))
+            while let first = words.first, ["and", "by", "the", "from"].contains(first) { words.removeFirst() }
+            guard !words.isEmpty else { continue }
+            for surah in named(in: "surah " + words.joined(separator: " ")) where !found.contains(surah) { found.append(surah) }
+        }
+        return found
+    }
+
     // MARK: Latin letters
 
     static let latinMarkers: Set<String> = ["surah", "surat", "sura", "surath", "soorah", "soorat", "sourate", "suraah", "suratul"]

@@ -32,6 +32,13 @@ final class SurahNamesTests: XCTestCase {
         for (title, surahs) in titles { XCTAssertEqual(SurahNames.named(in: title), surahs, title) }
     }
 
+    func testARecognisedRecitationsTitleNeedsNoWordSurah() {
+        XCTAssertEqual(SurahNames.namedInRecitation("Al-Mulk"), [67])
+        XCTAssertEqual(SurahNames.namedInRecitation("Al-Balad, Ash-Shams, Al-Lail, Ad-Duha, Ash-Sharh, and At-Tin"), [90, 91, 92, 93, 94, 95])
+        XCTAssertEqual(SurahNames.namedInRecitation("Surah Yaseen | Mishary Alafasy"), [36])
+        XCTAssertEqual(SurahNames.namedInRecitation("Mishary Alafasy"), [])
+    }
+
     func testOnlyANameAfterTheWordSurah() {
         XCTAssertEqual(SurahNames.named(in: "Muhammad Ali's last fight"), [], "a name alone isn't a surah")
         XCTAssertEqual(SurahNames.named(in: "Surah by Qari Abdul Basit"), [])

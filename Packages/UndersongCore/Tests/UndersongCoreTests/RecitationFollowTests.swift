@@ -164,6 +164,17 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
     }
 
+    func testShortAyahsEachEndingAtAPauseAreRunThrough() {
+        let f = lettered()
+        // The 1st ends at 2.0 s of voice, the 2nd 2.2 s of voice later (its 2.4 s, near enough).
+        XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(4.2, 0.6)]) == (3, 0))
+        // Not at a short breath, nor at a pause well before the 2nd should end.
+        XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(4.2, 0.4)]) == (2, 3))
+        XCTAssertTrue(f.predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(3.0, 0.6)]) == (2, 3))
+        // Not from the first place alone.
+        XCTAssertTrue(lettered(word: 3).predicted(voiced: 3.0, pauses: [pause(0.2, 1.0), pause(2.6, 1.0)], firstPlace: true) == (2, 3))
+    }
+
     func testALongAyahsEndMoreThan12SecondsOnStillCounts() {
         // Twenty 3-letter words, 11.8 s of voice from the place heard to the end, then four.
         let f = RecitationFollow(surah: 2, ayah: 1, word: 0, heardAt: 0, wordCounts: [20, 4],

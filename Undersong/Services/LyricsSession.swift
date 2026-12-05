@@ -857,13 +857,17 @@ final class LyricsSession {
     /// How many recited words a simulated play's log last listed.
     private var loggedSpacedCount = -1
     @ObservationIgnored private var titledSurahs: (title: String, surahs: [Int])?
+    /// The title of the recitation Shazam named last (kept across the switch to following it).
+    @ObservationIgnored private var recognisedRecitationTitle: String?
 
     /// The surahs the playing video's title names ("Surah Mulk | Surat No 67"), worked out
     /// once per title.
     private var surahsInTitle: [Int] {
         guard let title = lastScreenTitle else { return [] }
         if let cached = titledSurahs, cached.title == title { return cached.surahs }
-        let surahs = SurahNames.named(in: title)
+        // A recitation Shazam named: its title names the surah without the word surah
+        // ("Al-Mulk"). Al-Mulk's 13th ayah's end was taken for Al Imran 119 for 6 s.
+        let surahs = title == recognisedRecitationTitle ? SurahNames.namedInRecitation(title) : SurahNames.named(in: title)
         titledSurahs = (title, surahs)
         if !surahs.isEmpty { print("[Undersong] quran: the title names surah \(surahs.map(String.init).joined(separator: ", "))") }
         return surahs
@@ -2922,6 +2926,8 @@ final class LyricsSession {
         // A recitation Shazam knows ("Surah Al-Mulk", Mishary Alafasy): followed ayah by
         // ayah, its surah from the name.
         if QuranLibrary.isAvailable, !SurahNames.named(in: identity.title).isEmpty || Self.isRecitationTrack(identity) {
+            recognisedRecitationTitle = identity.title
+            titledSurahs = nil
             followRecitation(because: "Shazam named \(identity.title)", title: identity.title)
             return
         }
