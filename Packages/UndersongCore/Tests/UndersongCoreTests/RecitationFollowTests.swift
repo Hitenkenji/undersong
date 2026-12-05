@@ -148,6 +148,13 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
     }
 
+    func testWithOnlyTheFirstPlaceHeardAClearPauseEndsTheAyah() {
+        let f = lettered(word: 3)
+        XCTAssertTrue(f.predicted(voiced: 1.0, pauses: [pause(0.2, 0.5)], firstPlace: true) == (1, 3), "a breath, or the pause before a translation")
+        XCTAssertTrue(f.predicted(voiced: 1.0, pauses: [pause(0.2, 1.0)], firstPlace: true) == (2, 1))
+        XCTAssertTrue(lettered().predicted(voiced: 4.5, pauses: [], firstPlace: true) == (1, 3), "not by running on")
+    }
+
     func testByVoiceItHoldsAtTheAyahsEndWhileSomethingElseIsSaid() {
         var f = lettered()
         XCTAssertTrue(f.predicted(voiced: 5, pauses: [pause(2.0)], holding: true) == (1, 3))

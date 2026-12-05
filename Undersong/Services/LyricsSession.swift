@@ -839,6 +839,7 @@ final class LyricsSession {
     private var quranInterludes: [TimeInterval] = []
     /// The ayah the card last showed, for a simulated play's log.
     private var loggedCardAyah = 0
+    private var lastCardWaitLog: TimeInterval = 0
     /// The words of the followed surah's meaning in the language spoken around it, per ayah.
     private var quranMeaning: (surah: Int, words: [Set<String>])?
     private var loggedMeaningAt: TimeInterval = 0
@@ -1109,6 +1110,12 @@ final class LyricsSession {
             // basmala in it): only the words since are lined up, not the basmala.
             recent = since
         }
+        // Only words heard after the place: the last few it was heard by go in front, so a
+        // misheard start of the next ayah still lines up after them ("الذی خلقوا قل الموت
+        // والحیات", Husary's 67:2, lined up nowhere on its own, and the card waited 16 s).
+        if let first = recent.first?.time, first > follow.heardAt + 0.5 {
+            recent = Array(cloudWords.filter { $0.time <= follow.heardAt + 0.5 && $0.time >= follow.heardAt - 20 }.suffix(4)) + recent
+        }
         // Around the ayah being recited: a few before (a repeat), more after.
         let lo = max(1, follow.ayah - 3)
         if let near = index.matchLyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
@@ -1225,6 +1232,14 @@ final class LyricsSession {
     /// Translations read out share 75–100% of their words with a known one; a talk 0–40%,
     /// and its paraphrases of the ayah 40–75% (Mufti Taqi Usmani's tafseer of Al-Asr).
     static let meaningShareNeeded = 0.6
+
+    /// The ta'awwudh or basmala written in English letters ("Bismillahirrahmanirrahim"):
+    /// Whisper wrote Husary's basmala so, and the clips after it weren't cut short.
+    static func isLatinOpening(_ text: String) -> Bool {
+        let letters = String(text.lowercased().unicodeScalars.filter { CharacterSet.lowercaseLetters.contains($0) && $0.isASCII })
+        return letters.contains("bismilla") || letters.contains("ubillahiminash") || letters.contains("audhubillah")
+            || letters.contains("auzubillah") || letters.contains("aoozubillah") || letters.contains("oodhubillah")
+    }
 
     /// When the last ta'awwudh or basmala among `words` ended (the time of its last word).
     static func openingEnd(in words: [HeardWord]) -> TimeInterval? {
@@ -2142,7 +2157,8 @@ final class LyricsSession {
                 // next 2 s check (the ayah, or the one after it, shows up to 2 s sooner).
                 if self.isCaptions { self.lastQuranCheck = 0 }
                 // The ta'awwudh or basmala: a recitation may be starting.
-                if self.isCaptions, self.quranFollow == nil, QuranIndex.withoutOpenings(words).count <= words.count - 4 {
+                if self.isCaptions, self.quranFollow == nil,
+                   QuranIndex.withoutOpenings(words).count <= words.count - 4 || Self.isLatinOpening(words.map(\.text).joined(separator: " ")) {
                     self.openingHeardAt = SessionClock.now
                 }
                 if self.isCaptions, let index = self.quranIndex {
@@ -5749,9 +5765,11 @@ final class LyricsSession {
             // A recited surah: the ayah being recited now, from the last place heard at the reciter's pace.
             // Other speech heard since the last ayah (a translation, before it's known to come
             // after every ayah): the reciter has stopped, so the card doesn't run on into the
-            // next ayah while it's read. Nor before a second place is heard: the words come
-            // in clips, and a translation may be on its way.
-            let held = !follow.waitsBetweenAyahs && (follow.paceSamples == 0 || otherSpeechAt.contains { $0 > follow.heardAt })
+            // next ayah while it's read. Before a second place is heard, only a clear pause
+            // ends the ayah (see `RecitationFollow.predicted`): the words come in clips, and a
+            // translation may be on its way.
+            let held = !follow.waitsBetweenAyahs && otherSpeechAt.contains { $0 > follow.heardAt }
+            let firstPlace = !follow.waitsBetweenAyahs && follow.paceSamples == 0
             // Moved on by the seconds the reciter's voice has been heard since, at their pace per
             // letter, and into the next ayah once the voice paused about where this one ends
             // and came back: not in the pauses between ayahs (Alafasy's next ayah showed up to
@@ -5762,8 +5780,18 @@ final class LyricsSession {
                 // From a little before the place heard: its word's time is known to a second or so,
                 // and the pause after an ayah's last word can come before it.
                 let pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
-                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now))
+                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now), firstPlace: firstPlace)
                 #if DEBUG
+                // Waiting at an ayah's end: why, once a second (the card left Minshawi's 5th
+                // ayah 4.5 s late, and the log only showed the moment it moved).
+                if SimulatedPlay.isOn, place.ayah == follow.ayah, place.word >= (follow.wordCounts[safe: follow.ayah - 1] ?? 1) - 1,
+                   now - lastCardWaitLog >= 1 {
+                    lastCardWaitLog = now
+                    print(String(format: "[Undersong] quran card: waiting at the end of %d at %.1f s, from %d:%d, %.1f s of voice since, held %@, first place %@, voice %@, pauses at %@",
+                                 follow.ayah, SimulatedPlay.elapsed, follow.ayah, follow.word, voiced, held ? "yes" : "no", firstPlace ? "yes" : "no",
+                                 singing.voiceIsOn(at: now) ? "on" : "off",
+                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", ")))
+                }
                 if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
                     print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, end pause %.2f s, pauses at %@",
                                  follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "", follow.endPause,
@@ -5771,14 +5799,16 @@ final class LyricsSession {
                 }
                 #endif
             } else {
-                place = follow.predicted(at: now, holding: held)
+                place = follow.predicted(at: now, holding: held || firstPlace)
             }
             // Run on into the next ayah, then a translation began and the card waits at the
             // end of the one heard: it stays on the ayah it moved to rather than stepping back.
             // Only a place heard since (a repeat) takes it back: not a reply that comes late with
             // words said before the card moved on (al-Mulk's 8th ayah, placed again 3 s after
             // the sound ended, took the card back from the 9th).
-            if let floor = quranCardFloor, floor.surah == follow.surah, place.ayah < floor.ayah,
+            // But run on from the first place heard, before a translation after it was known
+            // of: back to the ayah heard, whose translation is being read.
+            if let floor = quranCardFloor, floor.surah == follow.surah, place.ayah < floor.ayah, !(firstPlace && held),
                floor.heardAt == follow.heardAt || follow.heardAt < floor.since {
                 place = (floor.ayah, floor.word)
             }

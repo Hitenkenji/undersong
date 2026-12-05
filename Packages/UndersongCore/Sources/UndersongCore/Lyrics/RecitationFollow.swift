@@ -43,6 +43,11 @@ public struct RecitationFollow: Sendable, Equatable {
     /// A reciter's usual pause at an ayah's end, before theirs is known. They differ about
     /// fivefold: Sudais's are about 0.4 s, Alafasy's 0.4 to 0.8, Minshawi's 1.2, Husary's 2.3.
     public static let usualEndPause: TimeInterval = 0.8
+    /// With only the first place heard, the pause that ends its ayah (see `predicted`):
+    /// held until a second place was heard instead, the card waited 3 s past Minshawi's and
+    /// 16 s past Husary's next ayah (its first words misheard), and 2 s past Sudais's. Their
+    /// pauses there, as the app hears them: 0.6 to 1.8 s.
+    public static let firstPlaceEndPause: TimeInterval = 0.6
     /// This reciter's pauses at ayahs' ends, as heard: the longest pause between the last
     /// place heard in an ayah and the first in the next (see `noteEndPause`). The last few.
     public private(set) var endPauses: [TimeInterval] = []
@@ -109,8 +114,11 @@ public struct RecitationFollow: Sendable, Equatable {
     /// it should have ended with the voice still going (a reciter who runs ayahs together;
     /// not `voiceOn` false, the sound ended or paused). No further than the end of the next
     /// ayah, nor than 12 s of voice on; at the end of this ayah while something else comes
-    /// between ayahs, or `holding`.
-    public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true) -> (ayah: Int, word: Int) {
+    /// between ayahs, or `holding`. With only the first place heard (`firstPlace`: a
+    /// translation may be read after each ayah, and its words come in clips), only after a
+    /// clear pause (`firstPlaceEndPause`), not a breath, and not by running on.
+    public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true,
+                          firstPlace: Bool = false) -> (ayah: Int, word: Int) {
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle.
@@ -121,10 +129,11 @@ public struct RecitationFollow: Sendable, Equatable {
         var target: Int
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = endOfAyah(in: pauses, expected: expected, lead: lead) {
+        } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
+                                        expected: expected, lead: lead) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause.at) / pace)
-        } else if voiceOn, lead >= expected * 1.5 + 1 {
+        } else if voiceOn, !firstPlace, lead >= expected * 1.5 + 1 {
             // Not sooner: a reciter's last words are drawn out longer than their pace says
             // (Husary's 3rd ayah of al-Mulk ran on at 125% + 0.5 s, 2.7 s before it ended).
             target = here + Int(lead / pace)
