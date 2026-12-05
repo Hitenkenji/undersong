@@ -100,13 +100,14 @@ final class CloudSinging: @unchecked Sendable {
     static let firstPhrases = PhraseCuts.given(in: "UNDERSONG_FIRST_PHRASE_CUTS")
         ?? PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
     /// A silence this long before talk starts the first phrases over (test builds take it
-    /// from UNDERSONG_RESTART_AFTER: read sentences with a gap between each were cut into two
-    /// or three short clips each, and words split at the cuts).
+    /// from UNDERSONG_RESTART_AFTER). After 1.5 s, read Urdu sentences with a gap between
+    /// each were cut into two or three short clips apiece, and words were split at the cuts:
+    /// 0.214 WER. After 5 s, 0.150, with the first line as soon and lines 0.4 s later.
     static let restartAfter: TimeInterval = {
         #if DEBUG
         if let given = ProcessInfo.processInfo.environment["UNDERSONG_RESTART_AFTER"].flatMap(Double.init), given >= 0.5 { return given }
         #endif
-        return 1.5
+        return 5
     }()
     /// A recitation likely starting (the opening heard, no surah found yet): its first ayah
     /// has no pause in it to cut at, and waiting for 4.5 s of it before sending (al-Mulk's
