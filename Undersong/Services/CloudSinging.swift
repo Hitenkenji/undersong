@@ -166,6 +166,8 @@ final class CloudSinging: @unchecked Sendable {
             if now - samplesEndClock > 2, !samples.isEmpty {
                 samples.removeAll(keepingCapacity: true)
                 unsent = 0
+                // Talk after a silence starts afresh: its first phrases go sooner.
+                if cutsAtPauses { clipsThisRun = 0 }
             }
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
@@ -178,8 +180,25 @@ final class CloudSinging: @unchecked Sendable {
             // Talk: a clip from the last cut to where the speaker pauses (see `PhraseCuts`), the
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
-                let rate = Self.sampleRate, rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
+                let rate = Self.sampleRate
+                var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
+                // Speech after a silence (a video's pause, the room between turns): the hush
+                // before the first word isn't part of the phrase. All but half a second of it
+                // is let go, so the first words go as soon as they make a phrase rather than
+                // with the silence counted as one (and the recogniser isn't handed seconds of
+                // nothing to make words up in).
+                let hush = Int(Self.hushAtStart(of: samples, span: min(samples.count, unsent)) * rate) - Int(0.5 * rate)
+                if hush > 0 {
+                    unsent -= hush
+                    // Two seconds and more of it: talk after a pause, or a new turn, starts
+                    // afresh, its first phrases sooner.
+                    if hush >= Int(1.5 * rate) {
+                        clipsThisRun = 0
+                        rule = Self.firstPhrases
+                    }
+                    guard unsent >= Int(rule.shortest * rate) else { return nil }
+                }
                 let take = min(samples.count, unsent)
                 var cut: Int
                 if take >= Int(rule.longest * rate) {
@@ -197,8 +216,9 @@ final class CloudSinging: @unchecked Sendable {
                 clipsThisRun += 1
                 lastSent = now
                 unsent = samples.count - cut
-                // The end of what came before, heard again for context (see `contextSeconds`).
-                let leadIn = clipsThisRun > 1 ? min(Int(contextSeconds * rate), samples.count - take) : 0
+                // The end of what came before, heard again for context (see `contextSeconds`);
+                // not across a silence.
+                let leadIn = clipsThisRun > 1 && hush <= 0 ? min(Int(contextSeconds * rate), samples.count - take) : 0
                 return (Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn)
             }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
@@ -234,7 +254,8 @@ final class CloudSinging: @unchecked Sendable {
             let clip = Array(samples.suffix(min(samples.count, unsent)))
             unsent = 0
             inFlight += 1
-            clipsThisRun += 1
+            // What's said after this silence starts afresh: its first phrases go sooner.
+            clipsThisRun = 0
             lastSent = now
             return (clip, samplesEndClock)
         }
@@ -268,12 +289,35 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// How long the end of `samples` has been a pause, in seconds (a multiple of 30 ms),
-    /// judged against the voice in its last `span` samples: a moment is quiet below the
-    /// geometric mean of the voice (the loudest fifth of the 30 ms moments) and the hush
-    /// (the quietest fifth, taken as no less than a thirtieth of the voice: the phone's own
-    /// sound is digital silence between words). Nil when there's no voice in the span
-    /// (silence, or a steady hum).
+    /// judged against the voice in its last `span` samples (see `momentsAndQuiet`). Nil when
+    /// there's no voice in the span (silence, or a steady hum).
     static func pauseAtEnd(of samples: [Int16], span: Int) -> TimeInterval? {
+        guard let moments = momentsAndQuiet(of: samples, span: span) else { return nil }
+        var frames = 0
+        for level in moments.levels.reversed() {
+            guard level < moments.quiet else { break }
+            frames += 1
+        }
+        return Double(frames) * 0.03
+    }
+
+    /// How long the last `span` samples are quiet before the first word, in seconds (a
+    /// multiple of 30 ms): 0 when there's no voice in them to judge by.
+    static func hushAtStart(of samples: [Int16], span: Int) -> TimeInterval {
+        guard let moments = momentsAndQuiet(of: samples, span: span) else { return 0 }
+        var frames = 0
+        for level in moments.levels {
+            guard level < moments.quiet else { break }
+            frames += 1
+        }
+        return Double(frames) * 0.03
+    }
+
+    /// The level of each 30 ms of the last `span` samples, and the level a moment is quiet
+    /// under: the geometric mean of the voice (the loudest fifth of the moments) and the hush
+    /// (the quietest fifth, taken as no less than a thirtieth of the voice: the phone's own
+    /// sound is digital silence between words). Nil when no voice stands out of the hush.
+    static func momentsAndQuiet(of samples: [Int16], span: Int) -> (levels: [Double], quiet: Double)? {
         let frame = Int(sampleRate * 0.03)
         let count = min(samples.count, span) / frame
         guard count >= 20 else { return nil }
@@ -291,13 +335,7 @@ final class CloudSinging: @unchecked Sendable {
         let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
         let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
         guard voice >= 0.001, voice >= hush * 2.5 else { return nil }
-        let quiet = (voice * max(hush, voice / 30)).squareRoot()
-        var frames = 0
-        for level in levels.reversed() {
-            guard level < quiet else { break }
-            frames += 1
-        }
-        return Double(frames) * 0.03
+        return (levels, (voice * max(hush, voice / 30)).squareRoot())
     }
 
     /// `leadIn`: samples at the start that the clip before held already, sent for context;
@@ -357,7 +395,9 @@ final class CloudSinging: @unchecked Sendable {
                 inFlight -= 1
                 if keepsEverything {
                     lastSent -= again
-                    clipsThisRun = max(0, clipsThisRun - 1)
+                    // Talk: a silence, so what's said next starts afresh (its first phrases
+                    // go sooner, rather than waiting for a full one after the pause).
+                    clipsThisRun = cutsAtPauses ? 0 : max(0, clipsThisRun - 1)
                 }
             }
             return
