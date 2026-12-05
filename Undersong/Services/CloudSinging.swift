@@ -81,7 +81,9 @@ final class CloudSinging: @unchecked Sendable {
         return 0
     }
     static let phrase = PhraseCuts.current
-    static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 4, longest: 6, longPause: 0.4, shortPause: 0.25)
+    /// The first two clips of talk, and the first two after a silence: cut sooner, so the
+    /// first words (or the ayah a recitation starts at) show sooner.
+    static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -420,10 +422,25 @@ final class CloudSinging: @unchecked Sendable {
         }
         // Captions: a slow reply is raced by Whisper alone after a few seconds.
         let hedge: TimeInterval? = keepsEverything ? Self.hedgeAfter : nil
+        let arabicRequest: URLRequest? = arabicURL.map { url in
+            var again = request
+            again.url = url
+            return again
+        }
+        // Near a recitation, and for the first clips after a silence (Capiche is opened on a
+        // recitation as often as on a talk), the clip is heard as Arabic at the same time,
+        // rather than once the first reply turns out recited: the ayah is placed a round trip
+        // (2 to 3 s) sooner. Let go when the first reply isn't the Quran.
+        let early = lock.withLock { clipsThisRun <= 2 }
+        let speculates = rehearsQuran && (recitationNearby || expectsAyah || early)
+        let speculative: Task<(Data, Int)?, Never>? = speculates
+            ? arabicRequest.map { again in Task { await Self.reply(to: again, hedgeAfter: hedge) } } : nil
         Task { [weak self] in
             // What to pass on, once every clip sent before this one has been.
             var pass: (() -> Void)?
             defer { self?.answer(seq, pass) }
+            // Not wanted after all (the first reply isn't recited, or failed): let it go.
+            defer { speculative?.cancel() }
             guard let (data, status) = await Self.reply(to: request, hedgeAfter: hedge) else {
                 self?.noteFailure("network", samples: samplesSent, seq: seq)
                 return
@@ -465,10 +482,16 @@ final class CloudSinging: @unchecked Sendable {
             let sparse = nearby && clip.count >= 3 * Int(Self.sampleRate) && text.split(separator: " ").count <= 2
             let ayahDue = (self?.expectsAyah ?? false) && !text.isEmpty && clip.count >= 2 * Int(Self.sampleRate)
             let rehears = self?.rehearsQuran ?? false
-            if let arabicURL, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
-                var again = request
-                again.url = arabicURL
-                if let (data, status) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
+            if let arabicRequest, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
+                // With no Arabic hearing under way already: an ayah in the first reply (in Urdu's
+                // letters, say) is lined up with the Quran now, while it's heard again.
+                if speculative == nil, !text.isEmpty, self?.isRecitation?(text) == true {
+                    let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+                    if !words.isEmpty { self?.onArabic?(words) }
+                }
+                var reheard: (Data, Int)?
+                if let speculative { reheard = await speculative.value } else { reheard = await Self.reply(to: arabicRequest, hedgeAfter: hedge) }
+                if let (data, status) = reheard, status == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty,
                    !Self.isMadeUp(arabicText), !Self.mixesScripts(arabicText) {

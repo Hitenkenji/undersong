@@ -2029,7 +2029,11 @@ final class LyricsSession {
             Task { @MainActor in
                 guard let self, let index = self.quranIndex else { return }
                 let recited = index.recitedWords(words)
-                if !recited.isEmpty { self.noteRecited(recited) }
+                if !recited.isEmpty {
+                    self.noteRecited(recited)
+                    // Looked at now, not at the next 2 s check.
+                    self.lastQuranCheck = 0
+                }
             }
         }
         singing.onLanguage = { [weak self] code, probability, text in
@@ -2046,6 +2050,9 @@ final class LyricsSession {
                 self.cloudClips.append((words.map(\.text).joined(separator: " "), words.first?.time ?? SessionClock.now))
                 self.cloudClips.removeAll { $0.time < SessionClock.now - 60 }
                 self.cloudWords.removeAll { $0.time < SessionClock.now - 60 }
+                // Captions: new words are checked for a recitation at the next tick, not at the
+                // next 2 s check (the ayah, or the one after it, shows up to 2 s sooner).
+                if self.isCaptions { self.lastQuranCheck = 0 }
                 // The ta'awwudh or basmala: a recitation may be starting.
                 if self.isCaptions, self.quranFollow == nil, QuranIndex.withoutOpenings(words).count <= words.count - 4 {
                     self.openingHeardAt = SessionClock.now
