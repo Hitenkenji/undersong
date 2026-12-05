@@ -1148,8 +1148,12 @@ final class LyricsSession {
         if follow.surah != 1 || follow.ayah >= 2,
            let end = Self.openingEnd(in: recent.filter { $0.time > follow.heardAt + 0.5 }) {
             let since = heard.filter { $0.time > end + 0.05 }
-            if Self.distinctWords(since) >= 3, let m = index.match(since, minimumWords: 3, minimumConfidence: 0.75),
-               m.surah != follow.surah || m.ayah <= 2 {
+            // A surah's first ayahs first: "قل هو الله احد" lined up as well in Al-Baqarah 222.
+            // Elsewhere only on clearly more words (a reciter resuming mid-surah after one).
+            let opening = Self.distinctWords(since) >= 3 ? index.matchOpening(since) : nil
+            let anywhere = Self.distinctWords(since) >= 3 ? index.match(since, minimumWords: 3, minimumConfidence: 0.75) : nil
+            let chosen = anywhere.map { a in opening.map { a.matchedWords >= $0.matchedWords + 2 && a.confidence >= $0.confidence ? a : $0 } ?? a } ?? opening
+            if let m = chosen, m.surah != follow.surah || m.ayah <= 2 {
                 print("[Undersong] quran: a basmala, then surah \(m.surah) ayah \(m.ayah)")
                 showQuran(m, at: now)
                 return

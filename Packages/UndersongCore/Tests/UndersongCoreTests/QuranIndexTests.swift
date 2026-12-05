@@ -208,6 +208,14 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(l?.language, .arabic)
     }
 
+    func testAfterABasmalaASurahsStartIsFound() {
+        let m = index.matchOpening(heard("رحیم قل هو الله احد"))
+        XCTAssertEqual(m?.surah, 112)
+        XCTAssertEqual(m?.ayah, 1)
+        XCTAssertEqual(m?.confidence ?? 0, 1, accuracy: 0.001, "the basmala's last word heard again isn't counted")
+        XCTAssertNil(index.matchOpening(heard("ومن شر حاسد إذا حسد")), "not a surah's start")
+    }
+
     func testClipsHeardAgainAreReadOnce() {
         let kept = QuranIndex.withoutRepeatedWords(["لا إله إلا هو الحسن", "حي القيوم", "لا إله إلا هو الحسن", "حي القيوم لا تأخذه سنة"])
         XCTAssertEqual(kept.map(\.text), ["لا إله إلا هو الحسن", "حي القيوم", "", "لا تأخذه سنة"])

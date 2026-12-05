@@ -247,6 +247,29 @@ public struct QuranIndex: Sendable {
         return votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(top).map(\.key)
     }
 
+    /// The heard words as a surah's start (its first `ayahs`), after a basmala: the best of
+    /// every surah's. Looked up across the Quran, Al-Ikhlas's "قل هو الله احد" (with the
+    /// basmala's last word heard again before it) lined up as well in Al-Baqarah 222, 80%,
+    /// and that's where the card went. The basmala's own words heard again in front are left out.
+    public func matchOpening(_ heard: [HeardWord], ayahs: Int = 3, minimumWords: Int = 3, minimumConfidence: Double = 0.75) -> Match? {
+        let basmala = Set(["بسم", "الرحمن", "الرحيم", "رحمن", "رحيم", "الرحیم", "رحیم"].map { Self.fold($0) })
+        let kept = Self.withoutOpenings(heard).drop { basmala.contains(Self.fold($0.text)) }
+        let words = Self.folded(Array(kept))
+        guard !words.isEmpty else { return nil }
+        var best: Match?
+        for surah in surahs.keys.sorted() {
+            guard let lyrics = matchLyrics(surah: surah, ayahs: 1...ayahs),
+                  let r = Self.aligner(lyrics).align(words, skipAfterPause: Self.pause),
+                  r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { continue }
+            let m = Match(surah: surah, ayah: r.lineIndex + 1, confidence: r.confidence, matchedWords: r.matchedWords,
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex, heardAt: r.heardAt)
+            if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
+                best = m
+            }
+        }
+        return best
+    }
+
     /// The heard words' place in one surah around `ayah` (one before, six after), counting
     /// only the words of the Quran among them: a recitation picked up again with other
     /// speech around it (a translation read after each ayah, a talk going through it).
