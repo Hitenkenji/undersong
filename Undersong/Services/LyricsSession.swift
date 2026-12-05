@@ -2242,7 +2242,10 @@ final class LyricsSession {
         let unconfirmed = phase == .following && !remixFollowed && now - lastMatchAt > 30 && now - lastVoiceWordAt > 45 && !singingMatchesCurrentSong()
         // A remix's own part (words not in the lyrics) with the song known: nothing to find.
         // Captions need no song found: the phone's own sound is all they need.
-        let stuck = !isCaptions && (phase == .listening || (phase == .transcribing && remixReturnKey == nil) || unplaced || unconfirmed)
+        // Nor while the phone's sound gives clear words with no song named: the mic's turn
+        // left 20 s of Arabic speech without a line.
+        let wordsFlowing = now - lastCloudTextAt < 20
+        let stuck = !isCaptions && (((phase == .listening || (phase == .transcribing && remixReturnKey == nil)) && !wordsFlowing) || unplaced || unconfirmed)
         var yield = micUsable && phoneSound && micPreferred
         if now >= micTrialUntil, !micTrialReported {
             micTrialReported = true
@@ -4034,12 +4037,12 @@ final class LyricsSession {
     /// ~30 s, or 60 s while recognition keeps guessing, show and translate the words as
     /// they're sung instead of waiting. Naming carries on meanwhile and switches to the
     /// real lyrics when it finds them.
-    private func fallBackToHeardWords(_ text: String) {
+    private func fallBackToHeardWords(_ text: String, now atOnce: Bool = false) {
         let now = SessionClock.now
         // A mashup with none of its songs ready yet: it moves on quickly, so don't wait as long.
         let wait: TimeInterval = mashupMode && songLyrics.isEmpty && timelineSongs.isEmpty ? 15 : 30
-        guard phase == .listening, song == nil, now - listeningSince > wait, !isIdentifyingByWords || now - listeningSince > 60,
-              pendingVerification == nil, Self.isMeaningful(text) else { return }
+        guard phase == .listening, song == nil, atOnce || now - listeningSince > wait, atOnce || !isIdentifyingByWords || now - listeningSince > 60,
+              pendingVerification == nil, Self.isMeaningful(text), !heardBeforeArabic(text) else { return }
         let candidatePending = recentMatches.contains { now - $0.clock < 45 } && tentativeSong != nil
         guard !candidatePending || now - listeningSince > 60 else { return }
         print("[Undersong] no song named after \(Int(now - listeningSince)) s: translating the words as they're sung")
@@ -4049,6 +4052,12 @@ final class LyricsSession {
         tentativeSong = nil
         beginTranscribing()
         appendHeardLine(text)
+    }
+
+    /// The words are known to be Arabic, and this was written in another script: heard before
+    /// that was known (as Hindi), or by the phone's recogniser still set to another language.
+    private func heardBeforeArabic(_ text: String) -> Bool {
+        !isCaptions && sungInArabic && !Script.detect(in: text).isRightToLeft
     }
 
     /// Speech recognition on music sometimes returns English-sounding filler written in
@@ -4136,7 +4145,7 @@ final class LyricsSession {
         }
         // UnderSong, no song named yet: a clip now and then heard in whatever language it's
         // in, so a recitation is recognised (it's written in Hindi or Urdu otherwise).
-        singing.probesLanguage = isCaptions ? quranFollow == nil : quranIndex != nil && phase != .following
+        singing.probesLanguage = isCaptions ? quranFollow == nil : quranIndex != nil && (phase != .following || followsHeardCopy)
         singing.rehearsQuran = isCaptions
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
         // Captions with the spoken language not yet heard: Whisper names it from the first
@@ -5166,7 +5175,7 @@ final class LyricsSession {
     }
 
     private func appendHeardLine(_ heard: String, startsNewLine: Bool = false) {
-        guard var lyrics else { return }
+        guard var lyrics, !heardBeforeArabic(heard) else { return }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
@@ -5319,6 +5328,9 @@ final class LyricsSession {
         return true
     }
 
+    /// Following only the words heard the last time this song played (no copy online).
+    private var followsHeardCopy: Bool { phase == .following && lyrics?.source == .audio }
+
     /// UnderSong: when clips heard in their own language were surely Arabic, twice within a
     /// minute (and not the Quran).
     private var arabicSungAt: [TimeInterval] = []
@@ -5328,7 +5340,7 @@ final class LyricsSession {
 
     private func heardLanguage(_ code: String, probability: Double?, text: String) {
         if !isCaptions {
-            guard phase != .following else { return }
+            guard phase != .following || followsHeardCopy else { return }
             let now = SessionClock.now
             if code == "ar" {
                 if heardAsArabic(text) { return }
@@ -5338,9 +5350,20 @@ final class LyricsSession {
                     sungInArabic = true
                     print("[Undersong] the words are in Arabic (heard so twice): written as Arabic")
                     songLanguage = .arabic
+                    // What was heard the last time this played, in another language (an Arabic
+                    // song saved as Hindi heard in Urdu letters, followed again the next time):
+                    // heard afresh.
+                    if followsHeardCopy, lyrics?.language != .arabic {
+                        print("[Undersong] what was heard last time isn't Arabic: hearing it afresh")
+                        syncNote = nil
+                        beginTranscribing()
+                    }
                     if phase == .transcribing { lyrics?.language = .arabic }
                     if transcriber.language != .arabic, micPause == nil { transcriber.start(language: .arabic) }
                     updateSinging(at: now)
+                    // No song named: the Arabic words are shown from now, not after the 30 s
+                    // wait (two Arabic replies in hand went unshown, then a stale Hindi one was).
+                    if phase == .listening { fallBackToHeardWords(text, now: true) }
                 }
             } else if (probability ?? 0) >= 0.6 {
                 arabicSungAt = []
@@ -5670,6 +5693,13 @@ final class LyricsSession {
                 showSong(to, note: true)
             case .jumped(_, let by) where phase == .following:
                 syncNote = by > 0 ? "Skipped ahead: a shorter edit of the song" : "Jumped back: a part sung again"
+            case .unknownSegment where followsHeardCopy && Self.distinctWords(heardWindow()) >= 8:
+                // Only what was heard the last time it played (misheard, maybe, or written in
+                // the wrong language), and clear singing now doesn't fit it: heard afresh.
+                print("[Undersong] the singing doesn't fit what was heard last time: hearing it afresh")
+                syncNote = nil
+                beginTranscribing()
+                return
             case .unknownSegment where phase == .following && isTitleSongShown:
                 // A title on screen (or shared) named this song: the intro's backing vocals
                 // or a few unclear words don't outweigh it.
