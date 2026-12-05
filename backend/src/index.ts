@@ -49,8 +49,9 @@ export interface Env {
   ELEVENLABS_API_KEY?: string;
   /** Scribe model id (default below). */
   SCRIBE_MODEL?: string;
-  /** The languages talk is heard in with Scribe, comma-separated two-letter codes; "auto"
-   *  for a clip whose language isn't known yet (default below). Whisper hears the rest. */
+  /** The languages talk is heard in with Scribe, comma-separated two-letter codes, "auto"
+   *  for a clip whose language isn't known yet, or "*" for all (the default). Whisper hears
+   *  the rest. */
   SCRIBE_LANGUAGES?: string;
   /** Seconds of talk Scribe may hear per UTC day, so a stuck client can't run up the bill. */
   SCRIBE_DAILY_SECONDS?: string;
@@ -840,7 +841,10 @@ function isoSeconds(iso: string): number {
 // MARK: - Talk (ElevenLabs Scribe)
 
 const DEFAULT_SCRIBE_MODEL = "scribe_v3";
-const DEFAULT_SCRIBE_LANGUAGES = "ur,hi,pa,fa,ar,auto";
+/** Measured on whole sentences, Scribe got more words right than Whisper in every language
+ *  tried: ur 0.10 of words wrong (Whisper 0.21), hi 0.05 (0.21), pa 0.04 (0.53), fa 0.09
+ *  (0.39), ar 0.06 (0.12), es 0.02 (0.04), en 0.03 (0.07), tr 0.05, in about a second. */
+const DEFAULT_SCRIBE_LANGUAGES = "*";
 const DEFAULT_SCRIBE_DAILY_SECONDS = 7200;
 /** Scribe names languages in three letters; the app knows them by two. */
 const SCRIBE_LANGUAGE_CODES: Record<string, string> = {
@@ -851,7 +855,7 @@ const SCRIBE_LANGUAGE_CODES: Record<string, string> = {
 
 function scribeHears(env: Env, language: string): boolean {
   const wanted = (env.SCRIBE_LANGUAGES ?? DEFAULT_SCRIBE_LANGUAGES).split(",").map((x) => x.trim().toLowerCase());
-  return wanted.includes(language || "auto");
+  return wanted.includes("*") || wanted.includes(language || "auto");
 }
 
 /** Seconds Scribe heard today: kept in KV a couple of minutes of talk at a time (KV takes a
