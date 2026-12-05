@@ -4026,9 +4026,6 @@ final class LyricsSession {
         // in, so a recitation is recognised (it's written in Hindi or Urdu otherwise).
         singing.probesLanguage = isCaptions ? quranFollow == nil : quranIndex != nil && phase != .following
         singing.rehearsQuran = isCaptions
-        // A recitation's words are the surah's own: a clip that reads like its word list is
-        // the recitation, not the prompt read back.
-        singing.checksPromptEcho = quranFollow == nil
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
         // Captions with the spoken language not yet heard: Whisper names it from the first
         // clip (friends talking Turkish while Capiche is set to Urdu), instead of writing it
@@ -4037,6 +4034,9 @@ final class LyricsSession {
         // Captions keep everything said, quiet voices across a table too.
         singing.keepsEverything = isCaptions
         singing.hearsQuietSpeech = isCaptions
+        // Talk is heard in clips that end where the speaker pauses; a recitation being
+        // followed keeps its steady clips.
+        singing.cutsAtPauses = isCaptions && quranFollow == nil
         // Urdu and Hindi sound alike: heard as the one the listener reads (the first of the
         // two in their languages: Urdu on a new phone, which lists Urdu then Hindi).
         let reads = settings.listeningLanguages.first { $0 == .urdu || $0 == .hindi }
@@ -4044,14 +4044,24 @@ final class LyricsSession {
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
         let promptKey = remixReturnKey ?? (phase == .following && (songUnplaced || isRemixVideo) ? song?.stableKey : nil)
+        // A recitation's words are the surah's own: a clip that reads like its word list is
+        // the recitation, not the prompt read back.
+        singing.checksPromptEcho = quranFollow == nil
+        // A talk on the deen: the names and phrases it uses, spelled as they should be, so
+        // "Nabi alaihis salaam" isn't heard as a name ("Aslam").
+        let vocabulary = isCaptions && religiousTalk ? language.flatMap(IslamicVocabulary.prompt(for:)) : nil
         if let key = promptKey, let words = promptLyrics(key) {
             singing.prompt = words
-        } else if isCaptions, religiousTalk, let words = language.flatMap(IslamicVocabulary.prompt(for:)) {
-            // A talk on the deen: the names and phrases it uses, spelled as they should be,
-            // so "Nabi alaihis salaam" isn't heard as a name ("Aslam").
-            singing.prompt = words
+        } else if isCaptions, quranFollow == nil {
+            // Talk: what was just said, then the clip is heard as the next words of it (a
+            // name spelled the same way again, a sentence carried on), as Whisper does over a
+            // long recording. A clip that only says it again is dropped (`echoes`); one that
+            // shares its words isn't taken for the prompt read back.
+            let said = (lyrics?.lines.suffix(2) ?? []).map(\.text)
+            singing.prompt = TalkPrompt.make(vocabulary: vocabulary, said: said)
+            if said.contains(where: { !$0.isEmpty }) { singing.checksPromptEcho = false }
         } else {
-            singing.prompt = nil
+            singing.prompt = vocabulary
         }
         // The song or video's name, and the last line heard: context for the listener online.
         singing.songTitle = mashupName ?? lastScreenTitle ?? song.map { "\($0.title) by \($0.artist)" }

@@ -64,6 +64,11 @@ final class CloudSinging: @unchecked Sendable {
     var keepsEverything = false
     /// The server takes up to 600 KB of WAV, about 18.7 s.
     static let longestClip = 18.0
+    /// Captions of talk (not a recitation being followed, whose clips keep a steady pace):
+    /// a clip ends where the speaker pauses, so it holds whole phrases. Whisper hears a
+    /// sentence cut at a fixed 5 s about twice as badly as the whole of it. Set by the session.
+    var cutsAtPauses = false
+    static let phrase = PhraseCuts.current
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -157,6 +162,30 @@ final class CloudSinging: @unchecked Sendable {
             let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
             if samples.count > hold { samples.removeFirst(samples.count - hold) }
             samplesEndClock = now
+            // Talk, once the first words are out: a clip from the last cut to where the speaker
+            // pauses (see `PhraseCuts`).
+            if cutsAtPauses, keepsEverything, clipsThisRun >= 2, failures == 0 {
+                let rate = Self.sampleRate, rule = Self.phrase
+                guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
+                let take = min(samples.count, unsent)
+                var cut: Int
+                if take >= Int(rule.longest * rate) {
+                    cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
+                } else {
+                    guard let pause = Self.pauseAtEnd(of: samples, span: take),
+                          pause >= (take < Int(rule.longPauseUntil * rate) ? rule.longPause : rule.shortPause) else { return nil }
+                    // Into the pause by up to 0.2 s: the clip ends on the hush after the last
+                    // word, and the next one starts with the rest of it.
+                    let quiet = Int(pause * rate)
+                    cut = samples.count - quiet + min(quiet / 2, Int(0.2 * rate))
+                }
+                cut = max(samples.count - take + 1, min(samples.count, cut))
+                inFlight += 1
+                clipsThisRun += 1
+                lastSent = now
+                unsent = samples.count - cut
+                return (Array(samples[(samples.count - take)..<cut]), samples.count - cut)
+            }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
             guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
             inFlight += 1
@@ -203,6 +232,39 @@ final class CloudSinging: @unchecked Sendable {
             if sum < best { best = sum; bestFirst = first }
         }
         return start + bestFirst * frame + span * frame / 2
+    }
+
+    /// How long the end of `samples` has been a pause, in seconds (a multiple of 30 ms),
+    /// judged against the voice in its last `span` samples: a moment is quiet below the
+    /// geometric mean of the voice (the loudest fifth of the 30 ms moments) and the hush
+    /// (the quietest fifth, taken as no less than a thirtieth of the voice: the phone's own
+    /// sound is digital silence between words). Nil when there's no voice in the span
+    /// (silence, or a steady hum).
+    static func pauseAtEnd(of samples: [Int16], span: Int) -> TimeInterval? {
+        let frame = Int(sampleRate * 0.03)
+        let count = min(samples.count, span) / frame
+        guard count >= 20 else { return nil }
+        var levels: [Double] = []
+        levels.reserveCapacity(count)
+        var i = samples.count - count * frame
+        while i + frame <= samples.count {
+            var sum = 0.0
+            for k in i..<(i + frame) { let x = Double(samples[k]); sum += x * x }
+            levels.append((sum / Double(frame)).squareRoot() / 32768)
+            i += frame
+        }
+        let sorted = levels.sorted(by: >)
+        let fifth = max(1, count / 5)
+        let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
+        let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
+        guard voice >= 0.002, voice >= hush * 3 else { return nil }
+        let quiet = (voice * max(hush, voice / 30)).squareRoot()
+        var frames = 0
+        for level in levels.reversed() {
+            guard level < quiet else { break }
+            frames += 1
+        }
+        return Double(frames) * 0.03
     }
 
     private func send(_ clip: [Int16], endingAt end: TimeInterval) {
@@ -690,5 +752,31 @@ enum SongSuggester {
         }
         print("[Undersong] songs with these words: \(found.map { "\($0.title) / \($0.artist)" }.joined(separator: "; "))")
         return found
+    }
+}
+
+/// Where talk clips end (captions): none shorter than `shortest` seconds; until
+/// `longPauseUntil` a clip waits for a pause of `longPause` (a sentence ending, a breath),
+/// then one of `shortPause` will do, and at `longest` it's cut at its quietest moment anyway.
+/// Test builds take others from UNDERSONG_PHRASE_CUTS, "4,8,12,0.5,0.25" in that order.
+struct PhraseCuts: Sendable {
+    var shortest: TimeInterval = 4
+    var longPauseUntil: TimeInterval = 8
+    var longest: TimeInterval = 12
+    var longPause: TimeInterval = 0.5
+    var shortPause: TimeInterval = 0.25
+
+    static var current: PhraseCuts {
+        var cuts = PhraseCuts()
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_PHRASE_CUTS"] {
+            let values = given.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            if values.count == 5, values[0] >= 1, values[0] <= values[1], values[1] <= values[2], values[2] <= CloudSinging.longestClip {
+                cuts = PhraseCuts(shortest: values[0], longPauseUntil: values[1], longest: values[2], longPause: values[3], shortPause: values[4])
+                print("[Undersong] talk clips: \(given)")
+            }
+        }
+        #endif
+        return cuts
     }
 }
