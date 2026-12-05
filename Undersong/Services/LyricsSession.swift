@@ -324,6 +324,10 @@ final class LyricsSession {
     private(set) var playbackStop: PlaybackStop?
     /// The moment playback stopped: the lyrics are shown as they were then.
     private var heldAt: TimeInterval?
+    /// When the pause was noticed: only a match after it says the song plays again. (A
+    /// match from the last of the sound, handled after the quiet began, flipped the pause
+    /// on and off every tick: 20 times in 3 s after a test song ended.)
+    private var pausedAt: TimeInterval = 0
 
     /// When the sound went quiet, if it's quiet now. The phone's own sound goes silent
     /// the moment a video is paused; the mic only hears it as a clear drop in level.
@@ -426,6 +430,7 @@ final class LyricsSession {
             } else if let quiet {
                 playbackStop = .paused
                 heldAt = quiet
+                pausedAt = now
                 print("[Undersong] the music stopped \(String(format: "%.1f", now - quiet)) s ago: lyrics paused there")
             }
         case .paused:
@@ -433,7 +438,7 @@ final class LyricsSession {
             if playedToEnd(at: now, quiet: quiet != nil) { markEnded(at: now); return }
             // Recognition placing the song again means it's playing (heard by the mic,
             // if the phone itself went quiet).
-            let placedSince = heldAt.map { lastCurrentMatchAt > $0 } ?? false
+            let placedSince = heldAt != nil && lastCurrentMatchAt > pausedAt
             guard quiet == nil || placedSince, let since = heldAt else { return }
             // Carry on from the same spot: the song didn't move while it was paused. A
             // fresh match already says where it is.
@@ -3031,6 +3036,9 @@ final class LyricsSession {
                 tentativeSong = looksForeign(identity) ? nil : identity
                 print("[Undersong] verifying \(identity.title) against the singing")
                 Task { await self.verifyPending() }
+            } else if viaMic {
+                // Another match in step: it may settle the check now, not at the next 2 s look.
+                Task { await self.verifyPending() }
             }
             return
         }
@@ -5032,6 +5040,12 @@ final class LyricsSession {
                 pendingVerification = nil
                 tentativeSong = nil
             }
+        } else if playbackChain(p.group) >= 3, !(words >= 10 && (match?.confidence ?? 0) < 0.25) {
+            // Recognition heard it three times in step with the clock, and the few words caught
+            // over the music don't say otherwise: it's the song. (Through the mic, Baazigar was
+            // matched ten times in 27 s while 3 to 5 words a clip proved nothing, and it was
+            // never shown: half the mic songs showed nothing at all.)
+            accept(p, why: "recognition heard it \(playbackChain(p.group)) times in step, and the \(words) words heard don't disagree")
         } else if p.early {
             // Recognition wasn't sure: never accept or reject on silence; give up after 30 s.
             if now - p.since > 30 { pendingVerification = nil }
