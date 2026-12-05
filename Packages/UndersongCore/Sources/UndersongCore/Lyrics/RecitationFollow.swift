@@ -124,7 +124,7 @@ public struct RecitationFollow: Sendable, Equatable {
     /// their voice heard since (`voiced`): the pauses between ayahs, and the sound stopping,
     /// don't move it on. Into the next ayah only once the voice paused near where this one
     /// should end and came back: the first pause from 85% of the way on; from halfway on,
-    /// only one clearly longer than a breath and as long as this reciter's pause at an
+    /// only one clearly longer than a breath and nearly as long as this reciter's pause at an
     /// ayah's end (`endPause`: the pace is known roughly, and a reciter can finish early);
     /// any pause after the place heard, or just before it (its word's time is known to a
     /// second or so), when that place is the ayah's last word or so. Or a good while after
@@ -206,7 +206,7 @@ public struct RecitationFollow: Sendable, Equatable {
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
                            marks: [TimeInterval] = [], atLastWord: Bool = true) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
-        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
+        let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = max(2.5, endPause * 2)
         let breath = max(0.35, endPause * Self.chainedEndPause)
         if expected < 1.5, !fromItsStart {
             // At its last word, any pause from a little before it (its time is known to a
@@ -264,6 +264,10 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Past the next ayah, a pause ends an ayah only if it's at least this share of the
     /// reciter's end pause.
     static let chainedEndPause = 0.6
+    /// From halfway on, a pause this share of the reciter's end pause and more (and 1.5 s at
+    /// least) ends the ayah: their pauses there vary. Minshawi's 1.81 s at al-Mulk 5's end,
+    /// 76% of the way, his learnt 2 s, was taken for a breath and the card waited 5.5 s.
+    static let nearlyAnEndPause = 0.85
     /// Well past where the pace puts the ayah's end (`wellPastTheEnd`), a pause this long
     /// ends it whatever the reciter's end pause: Alafasy's are 0.8 to 4.8 s on al-Mulk (2.9 s,
     /// as learnt), and his 0.81 s one at the 3rd's end (140 to 180% of the way), taken for a

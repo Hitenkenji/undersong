@@ -251,6 +251,11 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(found?.surah, 67)
         XCTAssertEqual(found?.ayah, 1)
         XCTAssertEqual(three.matchOpening(words, unique: true)?.surah, 67, "not two surahs' starts as good")
+        // "له الملك" in a clip of its own, read on from the clips before it: two short words as
+        // folded ("له ملك"), but not as said.
+        let clips = [("تبارك", 5.5), ("ك", 6.8), ("الذي", 7.4), ("به.", 8.6), ("له", 10.0), ("الملك", 10.8)]
+            .map { HeardWord(text: $0.0, time: $0.1) }
+        XCTAssertEqual(three.recitedWords(clips, run: .max).suffix(2).map(\.text), ["له", "الملك"])
     }
 
     func testClipsHeardAgainAreReadOnce() {

@@ -226,16 +226,19 @@ public struct QuranIndex: Sendable {
     public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
         let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
         let folded = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 } }
+        // How long each word is as said, its article too (folded, "الملك" is "ملك").
+        let said = words.map { TextNormalizer.tokens($0.text).joined().count }
         let quranic = folded.map { $0.allSatisfy { wordSurahs[$0] != nil } }
         let mostly = words.count >= 3 && Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count)
         let shortest = mostly ? 2 : run
         var out: [HeardWord] = []
         var start = 0
         // Words k and k + 1 follow each other as in the Quran (two short ones, "من رب", only
-        // next to longer ones that do).
+        // next to longer ones that do). Short as said, not as folded: Husary's "له الملك", a
+        // clip of its own after "ك الذي به.", was left out as two short words ("له ملك").
         func follows(_ k: Int, short: Bool) -> Bool {
             let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
-            return (short || a.count + b.count >= 6) && pairs[a + " " + b] != nil
+            return (short || said[k] + said[k + 1] >= 6) && pairs[a + " " + b] != nil
         }
         // Two words found together in only a few places ("ونیسرک لیسرا"): a short ayah, or
         // one half heard. "رسول الله", said in every talk, is in the Quran too often to tell.

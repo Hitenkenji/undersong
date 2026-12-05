@@ -173,6 +173,12 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(h.endPause, 2.3, accuracy: 0.001)
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 1.8)]) == (1, 3))
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
+        // Nearly as long as theirs: Minshawi's 1.81 s at al-Mulk 5's end (76%), his learnt 2 s.
+        var m = lettered()
+        m.noteEndPause(2.0)
+        m.noteEndPause(2.0)
+        XCTAssertTrue(m.predicted(voiced: 2.7, pauses: [pause(1.7, 1.81)]) == (2, 1))
+        XCTAssertTrue(m.predicted(voiced: 2.7, pauses: [pause(1.7, 1.6)]) == (1, 3))
         // Well past where the pace puts the end (132%), a pause of 0.6 s or more ends it,
         // however long the reciter's usually are; short of that (91%, 114%), not: the last word
         // drawn out.
