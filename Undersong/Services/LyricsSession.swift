@@ -1161,8 +1161,10 @@ final class LyricsSession {
         // begins. What's said since it is looked up across the Quran; read with the basmala,
         // its "الرحمن الرحيم" lined up with Al-Fatiha's third ayah as going back, and the change
         // to Al-Ikhlas took 12 to 26 s.
+        // Over the last half minute, not only the last 12 s: the basmala's clip came back on
+        // its own, and Al-Ikhlas's first words 6 s later, by when it was out of them.
         if follow.surah != 1 || follow.ayah >= 2,
-           let end = Self.openingEnd(in: recent.filter { $0.time > follow.heardAt + 0.5 }) {
+           let end = Self.openingEnd(in: (cloud.isEmpty ? recent : cloudWords.filter { $0.time >= now - 30 }).filter { $0.time > follow.heardAt + 0.5 }) {
             let since = heard.filter { $0.time > end + 0.05 }
             // A surah's first ayahs first: "قل هو الله احد" lined up as well in Al-Baqarah 222.
             // Elsewhere only on clearly more words (a reciter resuming mid-surah after one).
