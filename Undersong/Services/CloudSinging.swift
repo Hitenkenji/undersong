@@ -331,18 +331,20 @@ final class CloudSinging: @unchecked Sendable {
 
     /// The voice's pauses from `start` to now that it came back after, at least `shortest`
     /// long: for each, the seconds of voice from `anchor` to where it began (less than 0
-    /// for one before it).
-    func voicePauses(from start: TimeInterval, relativeTo anchor: TimeInterval, shortest: TimeInterval = 0.35) -> [TimeInterval] {
+    /// for one before it), and how long it was.
+    func voicePauses(from start: TimeInterval, relativeTo anchor: TimeInterval, shortest: TimeInterval = 0.35) -> [RecitationFollow.VoicePause] {
         lock.withLock {
             guard let base = voicedTotalLocked(at: anchor) else { return [] }
-            var out: [TimeInterval] = []
+            var out: [RecitationFollow.VoicePause] = []
             var quietFrom: (at: TimeInterval, total: TimeInterval)?
             var previous: (at: TimeInterval, total: TimeInterval)?
             for mark in voicedMarks[firstMark(after: start)...] {
                 if let p = previous {
                     if mark.total > p.total {
                         // The voice again: after a pause long enough to count.
-                        if let q = quietFrom, p.at - q.at >= shortest { out.append(q.total - base) }
+                        if let q = quietFrom, p.at - q.at >= shortest {
+                            out.append(RecitationFollow.VoicePause(at: q.total - base, length: p.at - q.at))
+                        }
                         quietFrom = nil
                     } else if quietFrom == nil {
                         quietFrom = p

@@ -30,6 +30,20 @@ public struct RecitationFollow: Sendable, Equatable {
     /// A reciter's usual seconds of voice per letter, before theirs is learnt: about
     /// Alafasy's murattal (al-Mulk's 2nd ayah, 53 letters, took 13.8 s with its pause).
     public static let usualSecondsPerLetter = 0.2
+    /// A pause in the reciter's voice that the voice came back after: where it began, in
+    /// seconds of voice from the place last heard (less than 0 before it), and how long.
+    public struct VoicePause: Sendable, Equatable {
+        public var at: TimeInterval
+        public var length: TimeInterval
+        public init(at: TimeInterval, length: TimeInterval) {
+            self.at = at
+            self.length = length
+        }
+    }
+    /// The shortest pause taken for an ayah's end, away from its last word: a reciter's
+    /// breath inside an ayah is shorter (Alafasy's at an ayah's end are about a second).
+    public static let ayahEndPause: TimeInterval = 0.6
+
     /// Places heard, in letters into the surah, with the seconds of voice heard by then.
     private var voicedPlaces: [VoicedPlace] = []
     struct VoicedPlace: Sendable, Equatable {
@@ -73,14 +87,15 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Where the reciter has likely got to, from the last place heard, by the seconds of
     /// their voice heard since (`voiced`): the pauses between ayahs, and the sound stopping,
     /// don't move it on. Into the next ayah only once the voice paused near where this one
-    /// should end and came back (`pauses`: the voiced seconds at which each pause since
-    /// began; less than 0 for one just before the place heard, whose time is known to a
-    /// second or so: it counts when that place is at the ayah's last word or so), or a good
-    /// while after it should have ended with the voice still going (a reciter who runs ayahs
-    /// together; not `voiceOn` false, the sound ended or paused). No further than the end
-    /// of the next ayah, nor than 12 s of voice on; at the end of this ayah while something
-    /// else comes between ayahs, or `holding`.
-    public func predicted(voiced: TimeInterval, pauses: [TimeInterval], holding: Bool = false, voiceOn: Bool = true) -> (ayah: Int, word: Int) {
+    /// should end and came back: one as long as `ayahEndPause`, from halfway there on (the
+    /// pace is known roughly, and an ayah's last word is drawn out); any pause after the
+    /// place heard, or just before it (its word's time is known to a second or so), when
+    /// that place is the ayah's last word or so. Or a good while after it should have ended
+    /// with the voice still going (a reciter who runs ayahs together; not `voiceOn` false,
+    /// the sound ended or paused). No further than the end of the next ayah, nor than 12 s
+    /// of voice on; at the end of this ayah while something else comes between ayahs, or
+    /// `holding`.
+    public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true) -> (ayah: Int, word: Int) {
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle.
@@ -91,10 +106,13 @@ public struct RecitationFollow: Sendable, Equatable {
         var target: Int
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = pauses.first(where: { ($0 >= expected * 0.85 || (expected < 1.5 && $0 >= -1.2)) && $0 <= lead }) {
+        } else if let pause = pauses.first(where: { pause in
+            guard pause.at <= lead else { return false }
+            return expected < 1.5 ? pause.at >= -1.2 : pause.at >= expected * 0.5 && pause.length >= Self.ayahEndPause
+        }) {
             // The next ayah began when the voice came back after that pause.
-            target = thisEnd + Int((lead - pause) / pace)
-        } else if voiceOn, lead >= expected * 1.25 + 0.5 {
+            target = thisEnd + Int((lead - pause.at) / pace)
+        } else if voiceOn, lead >= expected * 1.5 + 1 {
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)

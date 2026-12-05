@@ -5684,7 +5684,7 @@ final class LyricsSession {
                 if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
                     print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, pauses at %@",
                                  follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "",
-                                 pauses.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
+                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", ")))
                 }
                 #endif
             } else {
