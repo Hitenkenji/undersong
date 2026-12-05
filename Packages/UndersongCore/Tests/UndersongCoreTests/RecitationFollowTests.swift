@@ -102,8 +102,7 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0)]) == (2, 1))
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (2, 1), "a short one too, that near the end")
         // No pause, but well past where it should end: a reciter running ayahs together.
-        XCTAssertTrue(f.predicted(voiced: 3.0, pauses: []) == (1, 3))
-        XCTAssertTrue(f.predicted(voiced: 3.5, pauses: []) == (2, 2))
+        XCTAssertTrue(f.predicted(voiced: 4.0, pauses: []) == (1, 3), "an ayah's end is drawn out")
         XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (2, 3))
         // Not once the voice has stopped: the sound ended, or a pause not over yet.
         XCTAssertTrue(f.predicted(voiced: 4.5, pauses: [], voiceOn: false) == (1, 3))

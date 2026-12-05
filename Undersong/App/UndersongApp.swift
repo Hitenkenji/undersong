@@ -41,7 +41,10 @@ struct UndersongApp: App {
             // Share to Undersong opens undersong://lyrics after leaving a title in the App Group.
             .onOpenURL { _ in session?.checkTitleHint() }
             .onChange(of: scenePhase) { _, phase in
-                guard phase == .active, let session else { return }
+                guard phase == .active else { return }
+                // The server's listener woken now, not when Start is tapped (see `prewarm`).
+                if settings.recogniseSingingOnline { CloudSinging.prewarm() }
+                guard let session else { return }
                 session.checkTitleHint()
                 // "Start Undersong" from Control Center, Shortcuts or Back Tap.
                 let asked = SharedStore.defaults.double(forKey: SharedStore.Key.startListeningAt)
@@ -60,6 +63,7 @@ struct UndersongApp: App {
                     settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
                 }
                 #endif
+                if settings.recogniseSingingOnline { CloudSinging.prewarm() }
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)

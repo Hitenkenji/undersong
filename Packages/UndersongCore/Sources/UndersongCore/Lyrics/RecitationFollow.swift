@@ -124,7 +124,9 @@ public struct RecitationFollow: Sendable, Equatable {
         } else if let pause = endOfAyah(in: pauses, expected: expected, lead: lead) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause.at) / pace)
-        } else if voiceOn, lead >= expected * 1.25 + 0.5 {
+        } else if voiceOn, lead >= expected * 1.5 + 1 {
+            // Not sooner: a reciter's last words are drawn out longer than their pace says
+            // (Husary's 3rd ayah of al-Mulk ran on at 125% + 0.5 s, 2.7 s before it ended).
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)

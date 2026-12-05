@@ -51,6 +51,10 @@ final class CloudSinging: @unchecked Sendable {
     /// ones are, at 2 to 4.5 s: a reciter draws words out without pausing, and al-Mulk's
     /// first ayah went in one 9.8 s clip, placed 12 s after it began.
     var recitationLikely = false
+    /// The opening (the ta'awwudh or basmala) just heard, no surah found yet: the first ayah's
+    /// clip is cut sooner still (see `recitationPhrases`). Not after an ayah quoted in a talk,
+    /// whose words after it are heard better in longer clips.
+    var recitationStarting = false
     /// Set by the session while it follows a recitation with a translation read after each
     /// ayah: heard in the translation's language, a clip with the next ayah in it can drop
     /// the ayah ("ونيسرك لليسرى" went unheard inside a clip of Urdu), so each clip with
@@ -94,6 +98,11 @@ final class CloudSinging: @unchecked Sendable {
     /// 1.5 to 3 s, the first line came no sooner, and Spanish was heard worse: 0.083 WER
     /// against 0.052, a short clip's words garbled or split.)
     static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
+    /// A recitation likely starting (the opening heard, no surah found yet): its first ayah
+    /// has no pause in it to cut at, and waiting for 4.5 s of it before sending (al-Mulk's
+    /// first words were sent 4.8 s into the ayah) left the surah found 8.5 s after it began.
+    /// Four of Alafasy's words take about 3.5 s.
+    static let recitationPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3, longest: 3.5, longPause: 0.35, shortPause: 0.25)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -126,6 +135,28 @@ final class CloudSinging: @unchecked Sendable {
     /// of silence before the first clip, so the first words don't wait on that (the first
     /// replies took twice as long as the rest).
     func warmUp() {
+        Self.wake()
+    }
+
+    /// When the server's listener was last woken (see `prewarm`).
+    nonisolated(unsafe) private static var lastWokenAt: TimeInterval = -1000
+    private static let wakeLock = NSLock()
+
+    /// Wakes the server's listener when the app opens or comes back, before Start is tapped:
+    /// a cold start held a recitation's first reply 5.5 s (the others took 2 to 4 s), and
+    /// the surah was found 10.8 s in. At most once a minute.
+    static func prewarm() {
+        let now = SessionClock.now
+        let due = wakeLock.withLock { () -> Bool in
+            guard now - lastWokenAt > 60 else { return false }
+            lastWokenAt = now
+            return true
+        }
+        if due { wake() }
+    }
+
+    private static func wake() {
+        wakeLock.withLock { lastWokenAt = SessionClock.now }
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
         components.queryItems = [URLQueryItem(name: "engine", value: "whisper")]
@@ -198,7 +229,7 @@ final class CloudSinging: @unchecked Sendable {
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
                 let rate = Self.sampleRate
-                var rule = clipsThisRun < 2 || recitationLikely ? Self.firstPhrases : Self.phrase
+                var rule = recitationStarting ? Self.recitationPhrases : clipsThisRun < 2 || recitationLikely ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 // Speech after a silence (a video's pause, the room between turns): the silence
@@ -210,7 +241,7 @@ final class CloudSinging: @unchecked Sendable {
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
                 if silence >= Int(1.5 * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
-                    rule = Self.firstPhrases
+                    if !recitationStarting { rule = Self.firstPhrases }
                 }
                 let spoken = take - silence
                 let full = take >= Int(Self.phrase.longest * rate)

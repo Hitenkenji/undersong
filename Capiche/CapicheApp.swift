@@ -12,6 +12,7 @@ struct CapicheApp: App {
     @State private var translator = TranslationCoordinator()
     @State private var pip = LyricsPiPController()
     @State private var session: LyricsSession?
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         #if DEBUG
@@ -46,6 +47,9 @@ struct CapicheApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.saffron)
             .background(TranslationHost(coordinator: translator))
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, settings.recogniseSingingOnline { CloudSinging.prewarm() }
+            }
             .task {
                 // Capiche only captions: the floating window's play button starts captions too.
                 settings.listenMode = .captions
@@ -76,6 +80,8 @@ struct CapicheApp: App {
                     settings.quranFont = font
                 }
                 #endif
+                // The server's listener woken now, not when Start is tapped (see `prewarm`).
+                if settings.recogniseSingingOnline { CloudSinging.prewarm() }
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)

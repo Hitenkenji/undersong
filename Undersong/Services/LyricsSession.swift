@@ -962,6 +962,7 @@ final class LyricsSession {
             || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
         singing.recitationLikely = quranFollow == nil
             && (openingHeardAt.map { now - $0 < 20 } == true || recitedAt.map { now - $0 < 20 } == true)
+        singing.recitationStarting = quranFollow == nil && openingHeardAt.map { now - $0 < 20 } == true
         // Waiting through a translation for the next ayah: heard as Urdu, a clip with it in
         // can drop it (Al-A'la's 8th and 9th), so the clips are heard as Arabic too.
         singing.expectsAyah = quranFollow?.waitsBetweenAyahs == true
