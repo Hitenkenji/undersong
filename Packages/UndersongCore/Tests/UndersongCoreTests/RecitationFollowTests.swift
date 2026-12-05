@@ -27,6 +27,16 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(at: 100) == (4, 3))
     }
 
+    func testThePaceCanBeLearntFromTheVoicedSecondsAlone() {
+        var f = follow()
+        // 4 words in 6 s, 2 s of it a pause between the ayahs: 1 s a word of voice.
+        f.heard(ayah: 2, word: 0, at: 6, elapsed: 4)
+        XCTAssertEqual(f.secondsPerWord, 1, accuracy: 0.001)
+        XCTAssertEqual(f.heardAt, 6)
+        // Moved on by 2 voiced seconds: two words on, whatever the clock says.
+        XCTAssertTrue(f.predicted(at: f.heardAt + 2) == (2, 2))
+    }
+
     func testThePaceIsLearntOnlyGoingForward() {
         var f = follow(ayah: 2, word: 0, at: 0)
         f.heard(ayah: 3, word: 0, at: 4)   // 4 words in 4 s

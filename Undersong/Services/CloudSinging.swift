@@ -169,6 +169,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
+        noteVoice(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)), at: now)
         let clip: (samples: [Int16], held: Int, leadIn: Int, carried: Bool)? = lock.withLock {
             // No sound came for a while (the phone's sound stops arriving when nothing plays):
             // what's held is from before that, and mustn't be sent with what's said next.
@@ -276,6 +277,57 @@ final class CloudSinging: @unchecked Sendable {
             return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0, false)
         }
         if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn, carried: clip.carried) }
+    }
+
+    /// The level of each piece of sound over the last few seconds, and the seconds of it
+    /// that were a voice, noted as they add up (see `voicedSeconds`).
+    private var recentLevels: [Double] = []
+    private var voicedTotal: TimeInterval = 0
+    private var voicedMarks: [(at: TimeInterval, total: TimeInterval)] = []
+
+    /// Whether this piece of sound is a voice, judged against the last few seconds' loudest
+    /// and quietest (as `momentsAndQuiet` does): the pauses between a reciter's ayahs, and
+    /// the end of the sound, don't add to `voicedTotal`.
+    private func noteVoice(_ piece: UnsafeBufferPointer<Int16>, at now: TimeInterval) {
+        guard !piece.isEmpty else { return }
+        var sum = 0.0
+        for x in piece { let v = Double(x); sum += v * v }
+        let level = (sum / Double(piece.count)).squareRoot() / 32768
+        let seconds = Double(piece.count) / Self.sampleRate
+        lock.withLock {
+            recentLevels.append(level)
+            if recentLevels.count > 80 { recentLevels.removeFirst(recentLevels.count - 80) }
+            let sorted = recentLevels.sorted(by: >)
+            let fifth = max(1, sorted.count / 5)
+            let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
+            let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
+            // Without a voice standing out of the hush: sound all along (a voice that hasn't
+            // paused yet, or steady noise) counts, digital silence doesn't.
+            let voiced = voice >= 0.001 && voice >= hush * 2.5
+                ? level >= (voice * max(hush, voice / 30)).squareRoot()
+                : level >= 0.002
+            if voiced { voicedTotal += seconds }
+            voicedMarks.append((now, voicedTotal))
+            if let first = voicedMarks.first, now - first.at > 180 { voicedMarks.removeFirst(min(voicedMarks.count - 1, 50)) }
+        }
+    }
+
+    /// Seconds of voice heard from `start` to `end` (no further than the last sound heard:
+    /// the sound stopping stops it too). Nil when `start` is before what's noted.
+    func voicedSeconds(from start: TimeInterval, to end: TimeInterval) -> TimeInterval? {
+        lock.withLock {
+            guard let first = voicedMarks.first, start >= first.at, end > start else { return end > start ? nil : 0 }
+            func total(at time: TimeInterval) -> TimeInterval {
+                // The last mark at or before `time` (marks are in time order).
+                var lo = 0, hi = voicedMarks.count - 1
+                while lo < hi {
+                    let mid = (lo + hi + 1) / 2
+                    if voicedMarks[mid].at <= time { lo = mid } else { hi = mid - 1 }
+                }
+                return voicedMarks[lo].total
+            }
+            return max(0, total(at: end) - total(at: start))
+        }
     }
 
     /// Talk: a clip heard as made up or as nothing, sent while no other clip was cut since.

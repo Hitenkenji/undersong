@@ -1245,7 +1245,8 @@ final class LyricsSession {
         if moved {
             print("[Undersong] quran: \(follow.surah):\(ayah)\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : "")")
         }
-        follow.heard(ayah: ayah, word: word, at: heardAt)
+        // The pace in seconds of the reciter's voice, pauses left out, as the card moves on by.
+        follow.heard(ayah: ayah, word: word, at: heardAt, elapsed: singing.voicedSeconds(from: follow.heardAt, to: heardAt))
         quranFollow = follow
         for a in min(firstAyah, ayah)...ayah where !quranHeard.contains(a) { quranHeard.append(a) }
         if moved { keepRecited() }
@@ -1304,6 +1305,10 @@ final class LyricsSession {
 
     private func showQuran(_ m: QuranIndex.Match, at now: TimeInterval, interludes seeded: [TimeInterval] = []) {
         guard let plain = quranIndex?.lyrics(surah: m.surah) else { return }
+        // The basmala on its own, misheard past `withoutOpenings`: every surah but one opens
+        // with it, so it isn't Al-Fatiha until Al-Fatiha goes on. (Placed at 1:1, Al-Mulk's
+        // first ayah, heard next, took 4 s more to place as a change of surah.)
+        if m.surah == 1, m.ayah <= 1, quranFollow?.surah != 1 { return }
         // The surah just left, heard again from the next ayah or two: what came between was
         // said between ayahs (a translation read after each, or a talk on them). The
         // captions of it stay in the transcript, after the ayahs heard before.
@@ -5644,7 +5649,11 @@ final class LyricsSession {
             // next ayah while it's read. Nor before a second place is heard: the words come
             // in clips, and a translation may be on its way.
             let held = !follow.waitsBetweenAyahs && (follow.paceSamples == 0 || otherSpeechAt.contains { $0 > follow.heardAt })
-            var place = follow.predicted(at: now, holding: held)
+            // Moved on by the seconds the reciter's voice has been heard since: not in the pauses
+            // between ayahs (Alafasy's next ayah showed up to 3 s before he began it), nor once
+            // the sound has stopped (an ayah never recited showed after the end).
+            let voiced = singing.voicedSeconds(from: follow.heardAt, to: now)
+            var place = follow.predicted(at: voiced.map { follow.heardAt + $0 } ?? now, holding: held)
             // Run on into the next ayah, then a translation began and the card waits at the
             // end of the one heard: it stays on the ayah it moved to rather than stepping back.
             // Only a place heard since (a repeat) takes it back.

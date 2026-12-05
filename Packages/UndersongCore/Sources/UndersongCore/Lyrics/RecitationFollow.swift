@@ -65,10 +65,13 @@ public struct RecitationFollow: Sendable, Equatable {
     }
 
     /// A newer heard place: the pace is learnt from how far it is from the last one.
-    public mutating func heard(ayah newAyah: Int, word newWord: Int, at time: TimeInterval) {
+    /// `elapsed`: the time between the two places to learn it from, when it isn't all of it
+    /// (only the seconds the reciter's voice was heard, the pauses left out: the card is then
+    /// moved on by those too, see `predicted`).
+    public mutating func heard(ayah newAyah: Int, word newWord: Int, at time: TimeInterval, elapsed: TimeInterval? = nil) {
         let from = absolute(ayah: ayah, word: word), to = absolute(ayah: newAyah, word: newWord)
         if to > from, time - heardAt >= 2, !waitsBetweenAyahs || newAyah == ayah {
-            let sample = min(2.5, max(0.35, (time - heardAt) / Double(to - from)))
+            let sample = min(2.5, max(0.35, (elapsed ?? (time - heardAt)) / Double(to - from)))
             secondsPerWord = paceSamples == 0 ? sample : secondsPerWord * 0.7 + sample * 0.3
             paceSamples += 1
         }
