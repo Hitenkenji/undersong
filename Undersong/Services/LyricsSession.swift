@@ -5384,6 +5384,7 @@ final class LyricsSession {
 
     private func tick() {
         let now = SessionClock.now
+        if isCaptions { singing.sendHeldTalk(at: now) }
         if let p = pendingVerification, now - lastVerifyCheck > 2 {
             lastVerifyCheck = now
             if rejectedGroups[p.group] == nil || now - p.since < 60 { Task { await verifyPending() } }

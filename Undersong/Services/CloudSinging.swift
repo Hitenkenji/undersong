@@ -208,6 +208,24 @@ final class CloudSinging: @unchecked Sendable {
         if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate) }
     }
 
+    /// Talk: what's held since the last cut, once no sound has come for a moment (the
+    /// phone's sound stops arriving in a silence; a video paused): sent now, rather than
+    /// waiting for a pause that's never measured, then dropped as stale when sound returns.
+    /// Called by the session several times a second.
+    func sendHeldTalk(at now: TimeInterval) {
+        let held: (clip: [Int16], end: TimeInterval)? = lock.withLock {
+            guard cutsAtPauses, keepsEverything, isWanted, !samples.isEmpty, inFlight < maxInFlight,
+                  unsent >= Int(0.5 * Self.sampleRate), now - samplesEndClock > 0.7 else { return nil }
+            let clip = Array(samples.suffix(min(samples.count, unsent)))
+            unsent = 0
+            inFlight += 1
+            clipsThisRun += 1
+            lastSent = now
+            return (clip, samplesEndClock)
+        }
+        if let held { send(held.clip, endingAt: held.end) }
+    }
+
     /// The middle of the quietest 150 ms from `start` to the end of `samples` (the end itself
     /// when there's less than that). A pause between words lasts that long; the hush of a
     /// consonant inside a word doesn't, so a clip isn't cut mid-word.
@@ -257,7 +275,7 @@ final class CloudSinging: @unchecked Sendable {
         let fifth = max(1, count / 5)
         let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
         let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
-        guard voice >= 0.002, voice >= hush * 3 else { return nil }
+        guard voice >= 0.001, voice >= hush * 3 else { return nil }
         let quiet = (voice * max(hush, voice / 30)).squareRoot()
         var frames = 0
         for level in levels.reversed() {
@@ -306,7 +324,8 @@ final class CloudSinging: @unchecked Sendable {
         let voice = levels.voice, hush = levels.floor
         // A quiet voice still rises well above the hush between its words; room tone and
         // hum stay level.
-        let risesFromHush = voice >= 0.002 && voice >= hush * 4
+        // (A soft voice in a video, its pauses digital silence, is as low as 0.0012.)
+        let risesFromHush = voice >= 0.0012 && voice >= hush * 4
         guard rms >= 0.006 || voice >= Self.quietVoice || risesFromHush else {
             print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice)), hush \(String(format: "%.4f", hush))), not sent")
             // Look again in a second rather than a whole clip's time: someone starting to
