@@ -57,7 +57,7 @@ export interface Env {
 }
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-const DEFAULT_GEMINI_FALLBACK = "gemini-2.5-flash";
+const DEFAULT_GEMINI_FALLBACK = "gemini-3.5-flash";
 /** Models that said "quota exceeded", until when (per Worker instance): skipped till then. */
 const geminiOverQuota = new Map<string, number>();
 /** Models that refused a thinking level: the one they take instead ("" for none). */
@@ -428,10 +428,11 @@ async function gemini(env: Env, wanted: string, system: string, parts: unknown[]
     });
   };
   let r = await call(true);
-  // Over this model's quota: use the fallback model for the next 10 minutes.
-  if (r.status === 429 && model !== fallback && deadline - Date.now() > 2000) {
-    geminiOverQuota.set(model, Date.now() + 10 * 60_000);
-    console.log(`gemini ${model} over quota: using ${fallback}`);
+  // Over this model's quota: use the fallback model for the next 10 minutes. Retired for this
+  // key (404, "no longer available to new users"): for the next day.
+  if ((r.status === 429 || r.status === 404) && model !== fallback && deadline - Date.now() > 2000) {
+    geminiOverQuota.set(model, Date.now() + (r.status === 404 ? 24 * 60 : 10) * 60_000);
+    console.log(`gemini ${model} ${r.status === 404 ? "not available" : "over quota"}: using ${fallback}`);
     model = fallback;
     r = await call(true);
   }
