@@ -1071,6 +1071,22 @@ final class LyricsSession {
             }
             var found: QuranIndex.Match?
             var foundIn: [HeardWord] = []
+            // Just after a basmala: the words since it as a surah's start, from three of them
+            // (Al-Mulk's "تبارك الذي بيده" placed nothing until four or more were heard, a clip
+            // later). Only one surah's start, and not one the title rules out.
+            for words in [heard, spaced] where found == nil {
+                guard let end = Self.openingEnd(in: words.filter { $0.time >= now - 20 }) else { continue }
+                // Not the praise a talk opens with after it ("الحمد لله رب العالمين"), as Al-Fatiha's 2nd.
+                let since = QuranIndex.withoutHonorifics(words.filter { $0.time > end + 0.05 })
+                guard Self.distinctWords(since) >= 3,
+                      let m = index.matchOpening(since, minimumWords: 3, minimumConfidence: 0.75, unique: true),
+                      surahsInTitle.isEmpty || surahsInTitle.contains(m.surah),
+                      m.heardAt.map({ now - $0 <= 30 }) ?? true else { continue }
+                if quranLeft.map({ $0.surah == m.surah && now - $0.at < Self.quranResumeWindow }) == true { continue }
+                found = m
+                foundIn = since
+                print("[Undersong] quran: after a basmala, the start of surah \(m.surah)")
+            }
             let titled = windows.isEmpty ? [] : surahsInTitle
             for window in windows {
                 guard var m = Self.match(window.words, minimum: window.minimum, confidence: window.confidence, titled: titled, in: index) else { continue }

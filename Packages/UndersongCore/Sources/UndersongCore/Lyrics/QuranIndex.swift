@@ -251,12 +251,15 @@ public struct QuranIndex: Sendable {
     /// every surah's. Looked up across the Quran, Al-Ikhlas's "قل هو الله احد" (with the
     /// basmala's last word heard again before it) lined up as well in Al-Baqarah 222, 80%,
     /// and that's where the card went. The basmala's own words heard again in front are left out.
-    public func matchOpening(_ heard: [HeardWord], ayahs: Int = 3, minimumWords: Int = 3, minimumConfidence: Double = 0.75) -> Match? {
+    /// `unique`: nil when another surah's start lines up just as well ("قل أعوذ برب": two).
+    public func matchOpening(_ heard: [HeardWord], ayahs: Int = 3, minimumWords: Int = 3, minimumConfidence: Double = 0.75,
+                             unique: Bool = false) -> Match? {
         let basmala = Set(["بسم", "الرحمن", "الرحيم", "رحمن", "رحيم", "الرحیم", "رحیم"].map { Self.fold($0) })
         let kept = Self.withoutOpenings(heard).drop { basmala.contains(Self.fold($0.text)) }
         let words = Self.folded(Array(kept))
         guard !words.isEmpty else { return nil }
         var best: Match?
+        var tied = false
         for surah in surahs.keys.sorted() {
             guard let lyrics = matchLyrics(surah: surah, ayahs: 1...ayahs),
                   let r = Self.aligner(lyrics).align(words, skipAfterPause: Self.pause),
@@ -265,9 +268,12 @@ public struct QuranIndex: Sendable {
                           firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex, heardAt: r.heardAt)
             if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
                 best = m
+                tied = false
+            } else if let b = best, m.matchedWords == b.matchedWords, abs(m.confidence - b.confidence) < 0.001 {
+                tied = true
             }
         }
-        return best
+        return unique && tied ? nil : best
     }
 
     /// The heard words' place in one surah around `ayah` (one before, six after), counting

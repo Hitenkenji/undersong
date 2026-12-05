@@ -214,6 +214,8 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(m?.ayah, 1)
         XCTAssertEqual(m?.confidence ?? 0, 1, accuracy: 0.001, "the basmala's last word heard again isn't counted")
         XCTAssertNil(index.matchOpening(heard("ومن شر حاسد إذا حسد")), "not a surah's start")
+        XCTAssertNil(index.matchOpening(heard("قل أعوذ برب"), unique: true), "Al-Falaq's or An-Nas's")
+        XCTAssertEqual(index.matchOpening(heard("قل أعوذ برب الناس"), unique: true)?.surah, 114)
     }
 
     func testClipsHeardAgainAreReadOnce() {
