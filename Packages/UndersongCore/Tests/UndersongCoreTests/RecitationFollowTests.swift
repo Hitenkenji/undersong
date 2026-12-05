@@ -95,13 +95,15 @@ final class RecitationFollowTests: XCTestCase {
         let f = lettered()
         // This ayah should end after 2.2 s of voice: without a pause, it stays at its end.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: []) == (1, 3))
-        // A pause well before it should end doesn't move it on, nor a breath near the end.
+        // A pause well before it should end doesn't move it on, nor a breath short of 85%.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.5)]) == (1, 3))
-        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (1, 3))
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(1.5, 0.4)]) == (1, 3))
         // The voice paused about where it ends and came back: the next ayah, from then.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0)]) == (2, 1))
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (2, 1), "a short one too, that near the end")
         // No pause, but well past where it should end: a reciter running ayahs together.
-        XCTAssertTrue(f.predicted(voiced: 3.5, pauses: []) == (1, 3))
+        XCTAssertTrue(f.predicted(voiced: 3.0, pauses: []) == (1, 3))
+        XCTAssertTrue(f.predicted(voiced: 3.5, pauses: []) == (2, 2))
         XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (2, 3))
         // Not once the voice has stopped: the sound ended, or a pause not over yet.
         XCTAssertTrue(f.predicted(voiced: 4.5, pauses: [], voiceOn: false) == (1, 3))
@@ -119,11 +121,14 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(lettered().predicted(voiced: 2.7, pauses: [pause(-0.3), pause(1.5, 0.4)]) == (1, 3))
     }
 
-    func testPastTheEndWithoutALongPauseTheLongestOnTheWayEndsIt() {
+    func testFromHalfwayOnlyAClearlyLongPauseEndsTheAyah() {
         let f = lettered()
-        let pauses = [pause(1.2, 0.3), pause(1.8, 0.45)]
-        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: pauses) == (1, 3), "not yet 130% of the way")
-        XCTAssertTrue(f.predicted(voiced: 3.1, pauses: pauses) == (2, 2))
+        // Breaths inside Ayat al-Kursi, as long as its ends' pauses, crossed it 3.5 to 14.5 s early.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(1.2, 0.3), pause(1.5, 1.0)]) == (1, 3))
+        // A reciter finishing sooner than the pace said, with a long pause.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(1.2, 1.6)]) == (2, 2))
+        // Not before halfway.
+        XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(0.9, 2.0)]) == (1, 3))
     }
 
     func testTheRecitersEndPauseIsLearnt() {
@@ -133,8 +138,15 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(f.endPause, 0.6, accuracy: 0.001, "one heard, with the usual one")
         f.noteEndPause(0.42)
         XCTAssertEqual(f.endPause, 0.41, accuracy: 0.001)
-        // Sudais's short pauses then end an ayah.
+        // Sudais's short pauses end an ayah where it should end.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.35)]) == (2, 1))
+        // Husary's long ones: from halfway, only a pause as long as his at an ayah's end.
+        var h = lettered()
+        h.noteEndPause(2.2)
+        h.noteEndPause(2.4)
+        XCTAssertEqual(h.endPause, 2.3, accuracy: 0.001)
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 1.8)]) == (1, 3))
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
     }
 
     func testByVoiceItHoldsAtTheAyahsEndWhileSomethingElseIsSaid() {

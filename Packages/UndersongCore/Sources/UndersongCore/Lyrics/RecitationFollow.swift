@@ -101,16 +101,15 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Where the reciter has likely got to, from the last place heard, by the seconds of
     /// their voice heard since (`voiced`): the pauses between ayahs, and the sound stopping,
     /// don't move it on. Into the next ayah only once the voice paused near where this one
-    /// should end and came back, from halfway there on (the pace is known roughly, and an
-    /// ayah's last word is drawn out): the first about as long as this reciter's pause at
-    /// an ayah's end (`endPause`); once 130% of the way is past without one, the longest
-    /// pause on the way (a reciter whose pauses are alike everywhere); any pause after the
-    /// place heard, or just before it (its word's time is known to a second or so), when
-    /// that place is the ayah's last word or so. Or a good while after it should have ended
-    /// with the voice still going (a reciter who runs ayahs together; not `voiceOn` false,
-    /// the sound ended or paused). No further than the end of the next ayah, nor than 12 s
-    /// of voice on; at the end of this ayah while something else comes between ayahs, or
-    /// `holding`.
+    /// should end and came back: the first pause from 85% of the way on; from halfway on,
+    /// only one clearly longer than a breath and as long as this reciter's pause at an
+    /// ayah's end (`endPause`: the pace is known roughly, and a reciter can finish early);
+    /// any pause after the place heard, or just before it (its word's time is known to a
+    /// second or so), when that place is the ayah's last word or so. Or a good while after
+    /// it should have ended with the voice still going (a reciter who runs ayahs together;
+    /// not `voiceOn` false, the sound ended or paused). No further than the end of the next
+    /// ayah, nor than 12 s of voice on; at the end of this ayah while something else comes
+    /// between ayahs, or `holding`.
     public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true) -> (ayah: Int, word: Int) {
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
@@ -125,7 +124,7 @@ public struct RecitationFollow: Sendable, Equatable {
         } else if let pause = endOfAyah(in: pauses, expected: expected, lead: lead) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause.at) / pace)
-        } else if voiceOn, lead >= expected * 1.5 + 1 {
+        } else if voiceOn, lead >= expected * 1.25 + 0.5 {
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)
@@ -148,13 +147,16 @@ public struct RecitationFollow: Sendable, Equatable {
     }
 
     /// The pause the ayah being recited ended at, if one has come (see `predicted(voiced:)`).
+    /// Breaths inside an ayah are as long as the pauses at its ends for most reciters (as the
+    /// app hears them, 0.4 to 1 s inside Ayat al-Kursi, 0.8 to 4.8 s at al-Mulk's ends):
+    /// where the pause comes says more than how long it is. Crossing at any pause as long as
+    /// the reciter's end pause from halfway on put the card 3.5 to 14.5 s early on Ayat
+    /// al-Kursi; from 85% on, it was within 0.6 s.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
         if expected < 1.5 { return heard.first { $0.at >= -1.2 } }
-        let way = heard.filter { $0.at >= expected * 0.5 }
-        if let pause = way.first(where: { $0.length >= endPause * 0.8 }) { return pause }
-        guard lead >= expected * 1.3 else { return nil }
-        return way.filter { $0.at <= expected * 1.3 }.max { $0.length < $1.length }
+        let long = max(1.5, endPause)
+        return heard.first { $0.at >= expected * 0.85 || ($0.at >= expected * 0.5 && $0.length >= long) }
     }
 
     /// Seconds per word from where the recitation was first heard to the last place heard,
