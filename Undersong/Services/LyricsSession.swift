@@ -1416,6 +1416,7 @@ final class LyricsSession {
         lyrics = captions
         phase = .transcribing
         lastCaptionLine = nil
+        lastCaptionWordAt = nil
         position = captions.lines.last.map { .init(lineIndex: $0.id, lineProgress: 1, wordIndex: $0.words.count - 1) }
         for clip in cloudClips where clip.time >= since - 1 { appendHeardLine(clip.text) }
     }
@@ -2062,7 +2063,7 @@ final class LyricsSession {
                 }
                 if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
                    Self.isMeaningful(text), self.lyrics?.lines.last?.text != text {
-                    self.appendHeardLine(text)
+                    if self.isCaptions { self.appendCaptions(words) } else { self.appendHeardLine(text) }
                 } else {
                     self.fallBackToHeardWords(text)
                 }
@@ -5001,7 +5002,22 @@ final class LyricsSession {
         return copies.filter { $0.source != .audio }
     }
 
-    private func appendHeardLine(_ heard: String) {
+    /// Captions: a clip's words as lines, a new one where the speech paused or a sentence
+    /// ended (see `CaptionBreaks`), so a conversation reads turn by turn.
+    private func appendCaptions(_ words: [HeardWord]) {
+        for (i, part) in CaptionBreaks.split(words).enumerated() {
+            guard let first = part.first else { continue }
+            // Silence since the last line's last word: someone answering, or a new thought.
+            let afterPause = i > 0 || lastCaptionWordAt.map { first.time - $0 >= CaptionBreaks.pause } ?? false
+            appendHeardLine(part.map(\.text).joined(separator: " "), startsNewLine: afterPause)
+        }
+        if let last = words.last?.time { lastCaptionWordAt = last }
+    }
+
+    /// Captions: when the last word written out was said.
+    private var lastCaptionWordAt: TimeInterval?
+
+    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false) {
         guard var lyrics else { return }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
@@ -5061,9 +5077,9 @@ final class LyricsSession {
         // Captions: a sentence the clips cut in two reads as one line. Its first half keeps
         // the English it had until the whole sentence's comes. Clips come every 5 to 8 s; a
         // phrase of the deen cut in two ("…صلی" | "اللہ علیہ وسلم نے…") always joins, or its
-        // second half reads as a sentence about someone else.
+        // second half reads as a sentence about someone else. After a pause it's a new line.
         if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
-           (now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110)
+           (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110)
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
                                          || IslamicVocabulary.continuesHonorific(text))) {
             let before = lyrics.lines[last]
@@ -5610,10 +5626,12 @@ final class LyricsSession {
         if hearing, embeddedVideo == nil, level < 0.02 {
             if quietSince == nil { quietSince = now }
             // With the floating window or screen reading on, the user is clearly in the
-            // middle of something (choosing the next video, an ad): wait much longer.
-            let limit: TimeInterval = pip.isActive || isScreenReading ? 300 : 90
+            // middle of something (choosing the next video, an ad): wait much longer. A
+            // conversation can go quiet for a while (a meal, a long think): longer still.
+            let limit: TimeInterval = isCaptions ? 600 : pip.isActive || isScreenReading ? 300 : 90
             if let q = quietSince, now - q > limit {
-                syncNote = "Stopped listening: no music for \(Int(limit / 60)) minute\(limit >= 120 ? "s" : "")"
+                syncNote = isCaptions ? "Stopped listening: no one spoke for \(Int(limit / 60)) minutes"
+                    : "Stopped listening: no music for \(Int(limit / 60)) minute\(limit >= 120 ? "s" : "")"
                 print("[Undersong] auto-stop after \(Int(limit)) s of silence")
                 stop(keepPiP: true)
             }
@@ -5692,6 +5710,7 @@ final class LyricsSession {
         appAudio.isYielding = false
         cloudWords = []
         lastCaptionLine = nil
+        lastCaptionWordAt = nil
         unshownHeard = []
         religiousTalk = false
         spokenLanguage = nil

@@ -1,0 +1,62 @@
+import XCTest
+@testable import UndersongCore
+
+final class CaptionBreaksTests: XCTestCase {
+    /// Words said `gap` seconds apart, from `start`.
+    private func words(_ text: String, start: TimeInterval = 0, gap: TimeInterval = 0.4) -> [HeardWord] {
+        text.split(separator: " ").enumerated().map { HeardWord(text: String($1), time: start + Double($0) * gap) }
+    }
+
+    private func lines(_ parts: [[HeardWord]]) -> [String] {
+        parts.map { $0.map(\.text).joined(separator: " ") }
+    }
+
+    func testSteadySpeechStaysOneLine() {
+        let heard = words("bugün hava çok güzel değil mi bence de")
+        XCTAssertEqual(lines(CaptionBreaks.split(heard)), ["bugün hava çok güzel değil mi bence de"])
+    }
+
+    func testAPauseStartsANewLine() {
+        // Someone answers after a second and a half's silence.
+        let heard = words("ne zaman geliyorsun yarın", start: 0) + words("belki cumartesi günü gelirim", start: 3.6)
+        XCTAssertEqual(lines(CaptionBreaks.split(heard)), ["ne zaman geliyorsun yarın", "belki cumartesi günü gelirim"])
+    }
+
+    func testASentenceEndStartsANewLine() {
+        let heard = words("nasılsın bugün iyi misin? iyiyim sağ ol sen")
+        XCTAssertEqual(lines(CaptionBreaks.split(heard)), ["nasılsın bugün iyi misin?", "iyiyim sağ ol sen"])
+    }
+
+    func testUrduAndArabicFullStops() {
+        XCTAssertTrue(CaptionBreaks.endsSentence("ہے۔"))
+        XCTAssertTrue(CaptionBreaks.endsSentence("كيف؟"))
+        XCTAssertTrue(CaptionBreaks.endsSentence("है।"))
+        XCTAssertTrue(CaptionBreaks.endsSentence("好。"))
+        XCTAssertFalse(CaptionBreaks.endsSentence("hello,"))
+        let heard = words("آپ کیسے ہیں؟ میں ٹھیک ہوں شکریہ")
+        XCTAssertEqual(lines(CaptionBreaks.split(heard)), ["آپ کیسے ہیں؟", "میں ٹھیک ہوں شکریہ"])
+    }
+
+    func testAShortReplyStaysWithItsNeighbour() {
+        // "Evet." alone is too short to read or translate on its own: it stays with what
+        // follows rather than becoming a line of one word.
+        let heard = words("evet.", start: 0) + words("ama önce annemi aramam lazım", start: 2.5)
+        XCTAssertEqual(CaptionBreaks.split(heard).count, 1)
+        // And a pause right before the last two words doesn't strand them.
+        let tail = words("dün akşam sinemaya gittik", start: 0) + words("çok güzeldi", start: 4)
+        XCTAssertEqual(CaptionBreaks.split(tail).count, 1)
+    }
+
+    func testSeveralTurnsInOneLongClip() {
+        // A clip that caught up after a slow connection: three turns.
+        let heard = words("akşam yemeğe ne yapalım", start: 0)
+            + words("bilmiyorum makarna olabilir", start: 4)
+            + words("tamam ben alışverişe giderim", start: 8)
+        XCTAssertEqual(lines(CaptionBreaks.split(heard)),
+                       ["akşam yemeğe ne yapalım", "bilmiyorum makarna olabilir", "tamam ben alışverişe giderim"])
+    }
+
+    func testNothingHeard() {
+        XCTAssertTrue(CaptionBreaks.split([]).isEmpty)
+    }
+}
