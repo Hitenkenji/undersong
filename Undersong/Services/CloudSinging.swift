@@ -219,8 +219,11 @@ final class CloudSinging: @unchecked Sendable {
             }
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
-            // Captions: the first words on screen sooner, from two shorter clips first.
-            let seconds = keepsEverything && clipsThisRun < 2 ? min(clipSeconds, Self.firstClip) : clipSeconds
+            // Captions: the first words on screen sooner, from two shorter clips first. Music
+            // not named yet: the first two at 4 s, so a recitation is known sooner (Ayat
+            // al-Kursi's first clip went 9.3 s in, and the surah was found at 24 s). Not a
+            // song's spot checks, whose longer clips keep its timing.
+            let seconds = clipsThisRun < 2 && (keepsEverything || probesLanguage) ? min(clipSeconds, keepsEverything ? Self.firstClip : 4) : clipSeconds
             let keep = Int(seconds * Self.sampleRate)
             let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
             if samples.count > hold { samples.removeFirst(samples.count - hold) }

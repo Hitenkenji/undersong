@@ -931,7 +931,7 @@ final class LyricsSession {
     }
 
     /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
-    private var arabicHeard: [(text: String, at: TimeInterval)] = []
+    private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool)] = []
 
     /// `heard`: recited words heard before the switch, to place the recitation with at once.
     private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = []) {
@@ -2156,7 +2156,7 @@ final class LyricsSession {
             Task { @MainActor in self?.heardLanguage(code, probability: probability, text: text) }
         }
         singing.onArabicProbe = { [weak self] text in
-            Task { @MainActor in _ = self?.heardAsArabic(text) }
+            Task { @MainActor in _ = self?.heardAsArabic(text, asked: true) }
         }
         singing.onWords = { [weak self] heard in
             // The online words' times run a little early: measured against LRCLIB line
@@ -4169,7 +4169,7 @@ final class LyricsSession {
         let settling = wordsOnly && (shown < 120 || lastScreenTitle.map(MediaTitleParser.changesSpeed) == true)
         // A recitation is followed by its words alone, all along.
         let needsNaming = mashupMode || phase == .transcribing || pendingVerification != nil || spotCheck || unplaced || followsWords || settling
-            || (phase == .listening && now - listeningSince > 4) || quranFollow != nil
+            || (phase == .listening && now - listeningSince > 1.5) || quranFollow != nil
         let wantClips = settings.recogniseSingingOnline && CloudConfig.baseURL != nil && hearing && isActive && needsNaming
         #if DEBUG
         if wantClips != singing.isWanted {
@@ -5374,12 +5374,18 @@ final class LyricsSession {
     /// UnderSong, no song named: a clip of the Quran's words, heard as Arabic, is a recitation.
     /// Short ayahs (Ad-Duha's) fill a clip with two or three words: the last 45 s of clips
     /// heard as Arabic are read together too. True when it's now followed as one.
-    private func heardAsArabic(_ text: String) -> Bool {
+    /// `asked`: heard as Arabic because it was asked to be (see `CloudSinging.probeLanguage`),
+    /// not because it sounded Arabic. Those are read together on their own as well: read with
+    /// the others' words, "هو الحي القيوم" and "لا تأخذه سنة ولا نوم" (Ayat al-Kursi, 6 s
+    /// apart) went unnoticed, and the recitation was found 5 s later from the next clip.
+    private func heardAsArabic(_ text: String, asked: Bool = false) -> Bool {
         guard !isCaptions, phase != .following, let index = quranIndex else { return false }
         let now = SessionClock.now
-        arabicHeard.append((text, now))
+        arabicHeard.append((text, now, asked))
         arabicHeard.removeAll { $0.at < now - 45 }
-        guard Self.isRecited(text, in: index) || Self.isRecited(arabicHeard.map(\.text).joined(separator: " "), in: index) else { return false }
+        let readings = [text, arabicHeard.filter(\.asked).map(\.text).joined(separator: " "),
+                        arabicHeard.suffix(2).map(\.text).joined(separator: " "), arabicHeard.map(\.text).joined(separator: " ")]
+        guard readings.contains(where: { Self.isRecited($0, in: index) }) else { return false }
         // What was heard goes on to the recitation's card, so it's placed at once rather than
         // heard afresh. (Each clip took about 5 s, answered a second or two after it ended.)
         let carried = arabicHeard.flatMap { OnDeviceSpeechWords.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
