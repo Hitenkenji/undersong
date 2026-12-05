@@ -190,7 +190,9 @@ final class CloudSinging: @unchecked Sendable {
                 // is let go, so the first words go as soon as they make a phrase rather than
                 // with the silence counted as one (and the recogniser isn't handed seconds of
                 // nothing to make words up in).
-                let hush = Int(Self.hushAtStart(of: samples, span: min(samples.count, unsent)) * rate) - Int(0.5 * rate)
+                // (Only a second and more of it: a shorter one is the pause between words.)
+                let silence = Self.hushAtStart(of: samples, span: min(samples.count, unsent))
+                let hush = silence >= 1 ? Int(silence * rate) - Int(0.5 * rate) : 0
                 if hush > 0 {
                     unsent -= hush
                     // Two seconds and more of it: talk after a pause, or a new turn, starts
@@ -303,13 +305,18 @@ final class CloudSinging: @unchecked Sendable {
         return Double(frames) * 0.03
     }
 
-    /// How long the last `span` samples are quiet before the first word, in seconds (a
-    /// multiple of 30 ms): 0 when there's no voice in them to judge by.
+    /// How long the last `span` samples are silent before the first word, in seconds (a
+    /// multiple of 30 ms): 0 when there's no voice in them to judge by. Silent is near the
+    /// floor (the room's hiss, or the phone's digital silence), not merely under the voice:
+    /// judged against the voice, a sentence's soft start counted as hush once louder words
+    /// came after it, and was let go a little more at each look (3 s of speech after a
+    /// pause were lost).
     static func hushAtStart(of samples: [Int16], span: Int) -> TimeInterval {
         guard let moments = momentsAndQuiet(of: samples, span: span) else { return 0 }
+        let silent = min(moments.quiet, max(moments.hush * 3, 0.0015))
         var frames = 0
         for level in moments.levels {
-            guard level < moments.quiet else { break }
+            guard level < silent else { break }
             frames += 1
         }
         return Double(frames) * 0.03
@@ -319,7 +326,7 @@ final class CloudSinging: @unchecked Sendable {
     /// under: the geometric mean of the voice (the loudest fifth of the moments) and the hush
     /// (the quietest fifth, taken as no less than a thirtieth of the voice: the phone's own
     /// sound is digital silence between words). Nil when no voice stands out of the hush.
-    static func momentsAndQuiet(of samples: [Int16], span: Int) -> (levels: [Double], quiet: Double)? {
+    static func momentsAndQuiet(of samples: [Int16], span: Int) -> (levels: [Double], quiet: Double, hush: Double)? {
         let frame = Int(sampleRate * 0.03)
         let count = min(samples.count, span) / frame
         guard count >= 20 else { return nil }
@@ -337,7 +344,7 @@ final class CloudSinging: @unchecked Sendable {
         let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
         let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
         guard voice >= 0.001, voice >= hush * 2.5 else { return nil }
-        return (levels, (voice * max(hush, voice / 30)).squareRoot())
+        return (levels, (voice * max(hush, voice / 30)).squareRoot(), hush)
     }
 
     /// `leadIn`: samples at the start that the clip before held already, sent for context;
