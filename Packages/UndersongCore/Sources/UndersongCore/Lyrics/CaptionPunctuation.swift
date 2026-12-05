@@ -34,3 +34,25 @@ public enum CaptionPunctuation {
         return out
     }
 }
+
+/// Speech recognisers trained mostly on Arabic write Urdu and Farsi with Arabic's own
+/// letter forms: ي and ك for the ی and ک every Urdu and Farsi reader expects, and Urdu's
+/// ہ as Arabic ه. They look alike in some fonts but not in Nastaliq, and search and copy
+/// treat them as different letters. Each is written as the language writes it.
+public enum ScriptLetters {
+    public static func standard(_ text: String, for language: SongLanguage?) -> String {
+        let urdu = language == .urdu || language == .punjabi
+        guard urdu || language == .persian else { return text }
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x064A, 0x0649: out.append("\u{06CC}")       // ي ى → ی
+            case 0x0643: out.append("\u{06A9}")               // ك → ک
+            case 0x0647 where urdu: out.append("\u{06C1}")    // ه → ہ (Farsi keeps ه)
+            case 0x0640: continue                             // tatweel
+            default: out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+}

@@ -5040,7 +5040,7 @@ final class LyricsSession {
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
-        let text = isCaptions ? CaptionPunctuation.native(heard, language: language) : heard
+        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(heard, for: language), language: language) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
