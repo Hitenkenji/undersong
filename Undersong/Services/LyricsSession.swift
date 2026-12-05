@@ -978,12 +978,15 @@ final class LyricsSession {
     private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = [],
                             startsAt: (surah: Int, at: TimeInterval)? = nil) {
         switchingMode = true
+        let switchedAt = SessionClock.now
         Task { [weak self] in
             guard let self else { return }
             self.stop(keepPiP: true)
             await self.start(captions: captions, title: title)
             self.recitationFromMusic = captions ? SessionClock.now : nil
             self.switchingMode = false
+            // The reciter went on while listening restarted.
+            if captions { self.singing.countAsVoice(since: switchedAt) }
             if captions, !heard.isEmpty, self.isActive {
                 self.noteRecited(heard)
                 self.lastQuranCheck = 0

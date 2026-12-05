@@ -189,7 +189,8 @@ public struct RecitationFollow: Sendable, Equatable {
                            marks: [TimeInterval] = []) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }
         if expected < 1.5, !fromItsStart { return heard.first { $0.at >= -1.2 } }
-        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2), breath = max(0.35, endPause * Self.chainedEndPause)
+        let long = max(1.5, endPause), veryLong = max(2.5, endPause * 2)
+        let breath = max(0.35, min(Self.longestBreath, endPause * Self.chainedEndPause))
         func atAMark(_ p: VoicePause) -> Bool {
             marks.contains { $0 < expected && abs(p.at - $0) < abs(p.at - expected) }
         }
@@ -233,6 +234,10 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Past the next ayah, a pause ends an ayah only if it's at least this share of the
     /// reciter's end pause.
     static let chainedEndPause = 0.6
+    /// From 85% of the way on, a pause this long ends the ayah whatever the reciter's end
+    /// pause: Alafasy's are 0.8 to 4.8 s on al-Mulk (2.9 s, as learnt), and his 0.81 s one
+    /// at the 3rd's end, taken for a breath, left the card 2.5 s late.
+    static let longestBreath = 0.6
 
     /// The longest pause taken for a reciter's, between ayahs (see `endOfAyah`).
     static let longestEndPause: TimeInterval = 8

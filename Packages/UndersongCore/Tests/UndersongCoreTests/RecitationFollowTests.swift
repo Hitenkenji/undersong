@@ -165,6 +165,9 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(h.endPause, 2.3, accuracy: 0.001)
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 1.8)]) == (1, 3))
         XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(1.2, 2.4)]) == (2, 2))
+        // Near the end, a pause of 0.6 s or more ends it, however long the reciter's usually are.
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.0, 0.8)]) == (2, 1))
+        XCTAssertTrue(h.predicted(voiced: 2.7, pauses: [pause(2.0, 0.5)]) == (1, 3))
     }
 
     func testABreathWhereTheMushafMarksAPauseIsntTheAyahsEnd() {

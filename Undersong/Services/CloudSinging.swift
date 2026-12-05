@@ -229,7 +229,7 @@ final class CloudSinging: @unchecked Sendable {
         appendLock.lock()
         defer { appendLock.unlock() }
         let wanted = isWanted
-        guard wanted || prerollSeconds > 0 else {
+        if !wanted, prerollSeconds <= 0 {
             lock.withLock {
                 samples.removeAll(keepingCapacity: true)
                 unsent = 0
@@ -237,8 +237,9 @@ final class CloudSinging: @unchecked Sendable {
                 heldOver = nil
                 lastBreak = SessionClock.now
             }
-            return
         }
+        // The voice is noted while no clips are wanted too: the seconds before clips start
+        // after a switch to following a recitation are the reciter's, not a pause.
         if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
         guard let converter else { return }
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 64
@@ -253,9 +254,11 @@ final class CloudSinging: @unchecked Sendable {
         }
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
+        noteVoice(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)), at: now)
         guard wanted else {
             // Kept for the first clip, nothing sent yet (see `prerollSeconds`).
             let preroll = Int(prerollSeconds * Self.sampleRate)
+            guard preroll > 0 else { return }
             lock.withLock {
                 if now - samplesEndClock > 2 { samples.removeAll(keepingCapacity: true) }
                 samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
@@ -268,7 +271,6 @@ final class CloudSinging: @unchecked Sendable {
             }
             return
         }
-        noteVoice(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)), at: now)
         let clip: (samples: [Int16], held: Int, leadIn: Int, carried: Bool)? = lock.withLock {
             // No sound came for a while (the phone's sound stops arriving when nothing plays):
             // what's held is from before that, and mustn't be sent with what's said next.
@@ -416,6 +418,32 @@ final class CloudSinging: @unchecked Sendable {
             if voiced { voicedTotal += seconds }
             voicedMarks.append((now, voicedTotal))
             if let first = voicedMarks.first, now - first.at > 180 { voicedMarks.removeFirst(min(voicedMarks.count - 1, 50)) }
+        }
+    }
+
+    /// No sound came from `start` until it came again (listening stopped and started again,
+    /// to follow a recitation heard): the reciter went on meanwhile, so it counts as voice,
+    /// not as a pause. (Counted as one, 6 s long, al-Mulk's 2nd ayah came 4.2 s late.) Sound
+    /// may have come again before this is called: the seconds go in where the gap was, and
+    /// what's noted after it moves up by them. Not over 15 s.
+    func countAsVoice(since start: TimeInterval) {
+        let now = SessionClock.now
+        lock.withLock {
+            let i = firstMark(after: start)
+            guard i > 0 else { return }
+            let before = voicedMarks[i - 1]
+            let from = max(start, before.at)
+            let until = i < voicedMarks.count ? voicedMarks[i].at : now
+            let gap = until - from
+            guard gap > 0, gap < 15 else { return }
+            var later = i
+            if before.at < from {
+                voicedMarks.insert((from, before.total), at: i)
+                later += 1
+            }
+            for k in later..<voicedMarks.count { voicedMarks[k].total += gap }
+            voicedTotal += gap
+            if later == voicedMarks.count { voicedMarks.append((now, voicedTotal)) }
         }
     }
 
