@@ -78,7 +78,16 @@ final class CloudSinging: @unchecked Sendable {
     /// Samples heard since the last clip was cut.
     private var unsent = 0
     private var lastSent: TimeInterval = 0
-    private var inFlight = false
+    /// Clips sent and not answered yet. Captions send the next clip while earlier ones are
+    /// still out (a slow reply mustn't hold up what's said meanwhile), and pass their words
+    /// on in the order they were said (see `answer`).
+    private var inFlight = 0
+    private var maxInFlight: Int { keepsEverything ? 4 : 1 }
+    private var sentCount = 0
+    private var passedOn = 0
+    private var answered: [Int: (at: TimeInterval, pass: () -> Void)] = [:]
+    /// How long a reply waits for a slower one sent before it: then that one is let go.
+    static let orderWait: TimeInterval = 12
     private var converter: AVAudioConverter?
     private var failures = 0
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: CloudSinging.sampleRate, channels: 1, interleaved: true)!
@@ -117,8 +126,8 @@ final class CloudSinging: @unchecked Sendable {
             if samples.count > hold { samples.removeFirst(samples.count - hold) }
             samplesEndClock = now
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : clipSeconds
-            guard !inFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
-            inFlight = true
+            guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
+            inFlight += 1
             lastSent = now
             if failures > 0, !keepsEverything {
                 unsent = 0
@@ -166,22 +175,27 @@ final class CloudSinging: @unchecked Sendable {
     private func send(_ clip: [Int16], endingAt end: TimeInterval) {
         guard let base = CloudConfig.baseURL,
               var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else {
-            lock.withLock { inFlight = false }
+            lock.withLock { inFlight -= 1 }
             return
         }
         var query: [URLQueryItem] = []
         if let language { query.append(URLQueryItem(name: "language", value: language)) }
         let prompt = self.prompt
+        let before = self.before
         if let prompt, !prompt.isEmpty { query.append(URLQueryItem(name: "prompt", value: prompt)) }
         if let title = songTitle, !title.isEmpty { query.append(URLQueryItem(name: "song", value: String(title.prefix(200)))) }
         if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
         if !query.isEmpty { components.queryItems = query }
-        guard let url = components.url else { return }
+        guard let url = components.url else {
+            lock.withLock { inFlight -= 1 }
+            return
+        }
         // The same clip heard as Arabic, without the hints in the spoken language.
         var arabic = components
         arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" } + [URLQueryItem(name: "language", value: "ar")]
         let arabicURL = language == "ar" ? nil : arabic.url
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        // Captions: a late reply is still the words said, and later clips aren't waiting on it.
+        var request = URLRequest(url: url, timeoutInterval: keepsEverything ? 40 : 20)
         request.httpMethod = "POST"
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
@@ -193,7 +207,7 @@ final class CloudSinging: @unchecked Sendable {
         let voice = hearsQuietSpeech ? Self.voiceLevel(clip) : 0
         guard rms >= 0.006 || voice >= Self.quietVoice else {
             print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice))), not sent")
-            lock.withLock { inFlight = false }
+            lock.withLock { inFlight -= 1 }
             return
         }
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
@@ -208,15 +222,22 @@ final class CloudSinging: @unchecked Sendable {
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
         let samplesSent = clip.count
+        let seq: Int = lock.withLock {
+            sentCount += 1
+            return sentCount
+        }
+        // Captions: a slow reply is raced by Whisper alone after a few seconds.
+        let hedge: TimeInterval? = keepsEverything ? Self.hedgeAfter : nil
         Task { [weak self] in
-            defer { self?.lock.withLock { self?.inFlight = false } }
-            guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-                self?.noteFailure("network", samples: samplesSent)
+            // What to pass on, once every clip sent before this one has been.
+            var pass: (() -> Void)?
+            defer { self?.answer(seq, pass) }
+            guard let (data, status) = await Self.reply(to: request, hedgeAfter: hedge) else {
+                self?.noteFailure("network", samples: samplesSent, seq: seq)
                 return
             }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")", samples: status == 413 ? 0 : samplesSent)
+                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")", samples: status == 413 ? 0 : samplesSent, seq: seq)
                 return
             }
             self?.lock.withLock { self?.failures = 0 }
@@ -230,8 +251,7 @@ final class CloudSinging: @unchecked Sendable {
                 var asWanted = components
                 asWanted.queryItems = (components.queryItems ?? []).filter { $0.name != "language" } + [URLQueryItem(name: "language", value: wanted)]
                 again.url = asWanted.url
-                if let (data, response) = try? await URLSession.shared.data(for: again),
-                   (response as? HTTPURLResponse)?.statusCode == 200,
+                if let (data, status) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let wantedText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
                     print("[Undersong] singing online: heard as \(heardCode), again as \(wanted): \(wantedText.prefix(80))")
@@ -252,8 +272,7 @@ final class CloudSinging: @unchecked Sendable {
             if let arabicURL, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
                 var again = request
                 again.url = arabicURL
-                if let (data, response) = try? await URLSession.shared.data(for: again),
-                   (response as? HTTPURLResponse)?.statusCode == 200,
+                if let (data, status) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty,
                    !Self.isMadeUp(arabicText), !Self.mixesScripts(arabicText) {
@@ -276,14 +295,80 @@ final class CloudSinging: @unchecked Sendable {
             // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
             // list it was given read back in its own order: not singing.
             let echo = self?.checksPromptEcho ?? true
+            let sure = (used["languageProbability"] as? NSNumber)?.doubleValue
+            let captions = self?.keepsEverything ?? false
             if Self.isMadeUp(text) || Self.isOnlyMusicTag(text) || Self.mixesScripts(text) || (echo && Self.repeatsPrompt(text, prompt: prompt))
-                || Self.loopsOverQuiet(text, level: rms) {
+                || Self.loopsOverQuiet(text, level: rms) || Self.isStockAlone(text, level: rms, languageProbability: sure)
+                || (captions && Self.echoes(text, before: before)) {
                 print("[Undersong] singing online: ignored a made-up phrase")
                 return
             }
             let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
-            if !words.isEmpty { self?.onWords?(words) }
+            if !words.isEmpty { pass = { [weak self] in self?.onWords?(words) } }
         }
+    }
+
+    /// The online listener first tries the clearest hearing there is, which can take 20 s
+    /// and more when it's busy; Whisper alone (`engine=whisper`) answers in a second or two.
+    static let hedgeAfter: TimeInterval = 5
+
+    /// The reply and its status. With `hedgeAfter`, the same request goes to Whisper alone
+    /// if there's no answer by then, and the first good answer is used.
+    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int)? {
+        func fetch(_ r: URLRequest) async -> (Data, Int)? {
+            guard let (data, response) = try? await URLSession.shared.data(for: r) else { return nil }
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        guard let delay, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request) }
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "engine", value: "whisper")]
+        var whisper = request
+        whisper.url = parts.url
+        return await withTaskGroup(of: (Data, Int)?.self) { group in
+            group.addTask { await fetch(request) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(delay))
+                if Task.isCancelled { return nil }
+                return await fetch(whisper)
+            }
+            var result: (Data, Int)?
+            for await answer in group {
+                if let answer, answer.1 == 200 {
+                    result = answer
+                    break
+                }
+                if result == nil { result = answer }
+            }
+            group.cancelAll()
+            return result
+        }
+    }
+
+    /// A clip's reply came (or failed): its words are passed on once every clip sent before
+    /// it has been, or once it has waited `orderWait` for a slower one, which is let go.
+    private func answer(_ seq: Int, _ pass: (() -> Void)?) {
+        let now = SessionClock.now
+        var late = false
+        let ready: [() -> Void] = lock.withLock {
+            inFlight = max(0, inFlight - 1)
+            guard seq > passedOn else {
+                late = pass != nil
+                return []
+            }
+            answered[seq] = (now, pass ?? {})
+            if let oldest = answered.values.map({ $0.at }).min(), now - oldest > Self.orderWait,
+               let first = answered.keys.min(), first > passedOn + 1 {
+                passedOn = first - 1
+            }
+            var out: [() -> Void] = []
+            while let next = answered.removeValue(forKey: passedOn + 1) {
+                passedOn += 1
+                out.append(next.pass)
+            }
+            return out
+        }
+        if late { print("[Undersong] singing online: a reply came after later ones were shown: left out") }
+        for p in ready { p() }
     }
 
     /// The clip once more, with no language and no hints, only to hear which language it's in.
@@ -316,7 +401,36 @@ final class CloudSinging: @unchecked Sendable {
                                 // Arabic and Urdu: "subscribe to the channel", "thanks for watching",
                                 // and a subtitler's credit Whisper learnt from films.
                                 "اشتركوا في القناة", "اشترك في القناة", "الاشتراك في القناة", "شكرا للمشاهدة",
-                                "شكرا على المشاهدة", "نانسي قنقر", "سبسکرائب", "سبسکرائیب"]
+                                "شكرا على المشاهدة", "نانسي قنقر", "سبسکرائب", "سبسکرائیب",
+                                // Subtitle credits and sign-offs in the other languages heard.
+                                "altyazı m.k", "izlediğiniz için teşekkür", "abone olmayı unutmayın", "sous-titres réalisés",
+                                "sous-titrage", "merci d'avoir regardé", "subtítulos realizados", "subtitulado por",
+                                "gracias por ver el video", "legendas pela comunidade", "obrigado por assistir",
+                                "시청해주셔서 감사합니다", "구독과 좋아요", "mbc 뉴스", "请不吝点赞", "订阅", "субтитры сделал",
+                                "субтитры создавал", "редактор субтитров", "terima kasih telah menonton",
+                                "دیکھنے کا شکریہ", "obuna bo'ling"]
+
+    /// What Whisper writes for a clip with no voice in it, on its own: "Thank you.", "you".
+    static let stockAlone = ["thank you", "thanks", "you", "bye", "thank you very much", "teşekkürler",
+                             "teşekkür ederim", "merci", "gracias", "obrigado", "شكرا", "спасибо", "감사합니다",
+                             "谢谢", "ありがとうございました", "terima kasih"].map(TextNormalizer.normalize)
+
+    /// A stock phrase alone, from a clip Whisper wasn't sure held speech (its language
+    /// guess unsure) or that was barely there: made up, though the words are real ones.
+    static func isStockAlone(_ text: String, level: Double, languageProbability: Double?) -> Bool {
+        guard stockAlone.contains(TextNormalizer.normalize(text)) else { return false }
+        return level < 0.01 || (languageProbability ?? 1) < 0.5
+    }
+
+    /// Whisper, given the last line as context, writes it (or its end) again over a clip
+    /// with no clear voice: the whole clip a run of that line's words in its order.
+    static func echoes(_ text: String, before: String?) -> Bool {
+        guard let before else { return false }
+        let heard = TextNormalizer.tokens(text), last = TextNormalizer.tokens(before)
+        guard heard.count >= 2, heard.count <= last.count else { return false }
+        for i in 0...(last.count - heard.count) where Array(last[i..<(i + heard.count)]) == heard { return true }
+        return false
+    }
 
     /// One or two words over and over ("झाल झाल झाल झाल") from a quiet clip: the engine
     /// looping on nothing. A loud clip can really be a chorus ("haare haare haare").
@@ -387,11 +501,13 @@ final class CloudSinging: @unchecked Sendable {
         return OnDeviceSpeechWords.spread(text, from: clipStart, to: clipEnd)
     }
 
-    /// `samples`: the failed clip's length, sent again with the next one (captions).
-    private func noteFailure(_ why: String, samples count: Int = 0) {
+    /// `samples`: the failed clip's length, sent again with the next one (captions), when
+    /// no clip has been cut since: the next one then starts where it did. (A clip already
+    /// out after it holds the sound that followed, not the failed clip's.)
+    private func noteFailure(_ why: String, samples count: Int = 0, seq: Int? = nil) {
         let n: Int = lock.withLock {
             failures += 1
-            if keepsEverything { unsent += count }
+            if keepsEverything, seq == nil || seq == sentCount { unsent += count }
             return failures
         }
         if n <= 3 || n % 10 == 0 { print("[Undersong] singing online failed (\(n)): \(why)") }
