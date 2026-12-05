@@ -37,6 +37,9 @@ final class SurahNamesTests: XCTestCase {
         XCTAssertEqual(SurahNames.namedInRecitation("Al-Balad, Ash-Shams, Al-Lail, Ad-Duha, Ash-Sharh, and At-Tin"), [90, 91, 92, 93, 94, 95])
         XCTAssertEqual(SurahNames.namedInRecitation("Surah Yaseen | Mishary Alafasy"), [36])
         XCTAssertEqual(SurahNames.namedInRecitation("Mishary Alafasy"), [])
+        // Shazam's French spellings, and a part number.
+        XCTAssertEqual(SurahNames.namedInRecitation("Yassine, pt. 2"), [36])
+        XCTAssertEqual(SurahNames.named(in: "Sourate Ar-Rahmane"), [55])
     }
 
     func testOnlyANameAfterTheWordSurah() {

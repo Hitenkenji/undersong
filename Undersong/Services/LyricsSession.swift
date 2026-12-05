@@ -4415,6 +4415,20 @@ final class LyricsSession {
         if found == nil, CloudConfig.baseURL != nil, settings.recogniseSingingOnline {
             // Ask which songs have these lines, then check each against its real lyrics.
             let suggestions = await SongSuggester.suggest(text: roman, language: language?.rawValue)
+            // Two or more of them recitations of one surah (Ya-Sin, its meaning read in English
+            // between the ayahs: "Surah Yasin / Holy Quran", "Ya. Sin / Coran"): followed as
+            // the Quran.
+            if !isCaptions, QuranLibrary.isAvailable, isActive {
+                let recited = suggestions.filter(Self.isRecitationTrack).map { ($0, SurahNames.namedInRecitation($0.title)) }
+                let counts = Dictionary(recited.flatMap { Set($0.1) }.map { ($0, 1) }, uniquingKeysWith: +)
+                if let best = counts.max(by: { $0.value < $1.value }), best.value >= 2,
+                   let track = recited.first(where: { $0.1.contains(best.key) })?.0 {
+                    recognisedRecitationTitle = track.title
+                    titledSurahs = nil
+                    followRecitation(because: "songs with these words are recitations of surah \(best.key)", title: track.title)
+                    return
+                }
+            }
             found = await check(suggestions, heard: heard, heardRoman: heardRoman)
         }
         if found == nil {
@@ -5442,6 +5456,9 @@ final class LyricsSession {
     /// apart) went unnoticed, and the recitation was found 5 s later from the next clip.
     private func heardAsArabic(_ text: String, asked: Bool = false) -> Bool {
         guard !isCaptions, phase != .following, let index = quranIndex else { return false }
+        // Asked for Arabic, Whisper can still write what it heard in English (a recitation's
+        // meaning read out between its ayahs).
+        guard Script.detect(in: text).isRightToLeft else { return false }
         let now = SessionClock.now
         arabicHeard.append((text, now, asked))
         arabicHeard.removeAll { $0.at < now - 45 }

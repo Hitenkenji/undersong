@@ -51,6 +51,8 @@ public enum SurahNames {
     static func latinKey(_ word: String) -> String {
         var s = String(word.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
             .filter { $0.isASCII && $0.isLetter })
+        // French spellings end in a silent e ("Yassine", "Rahmane"): no name in the list does.
+        if s.count > 4, s.hasSuffix("e"), let before = s.dropLast().last, !"aeiou".contains(before) { s.removeLast() }
         for (a, b) in [("ee", "i"), ("oo", "u"), ("ou", "u"), ("th", "s"), ("dh", "z"), ("ay", "ai"), ("aw", "au"), ("e", "a"), ("iy", "i")] {
             s = s.replacingOccurrences(of: a, with: b)
         }
