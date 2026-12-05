@@ -62,6 +62,15 @@ struct CapicheApp: App {
                 if SimulatedPlay.isOn {
                     settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
                 }
+                // Test plays in each language: what Settings says is spoken (UNDERSONG_SIM_SPOKEN=tr
+                // or ur,hi; Urdu and Hindi when unset, as on a new phone) and translated into.
+                if let spoken = ProcessInfo.processInfo.environment["UNDERSONG_SIM_SPOKEN"] {
+                    let languages = spoken.split(separator: ",").compactMap { SongLanguage(rawValue: String($0)) }
+                    if !languages.isEmpty { settings.listeningLanguages = languages }
+                }
+                if let target = ProcessInfo.processInfo.environment["UNDERSONG_SIM_TARGET"].flatMap(SongLanguage.init(rawValue:)) {
+                    settings.targetLanguage = target
+                }
                 // Test plays in each Quran font: UNDERSONG_QURAN_FONT=pdmsSaleem and so on.
                 if let font = ProcessInfo.processInfo.environment["UNDERSONG_QURAN_FONT"].flatMap(QuranFont.init(rawValue:)) {
                     settings.quranFont = font

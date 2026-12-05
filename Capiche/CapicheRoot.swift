@@ -9,7 +9,7 @@ enum CapicheTab: Hashable { case listen, watch, apps, transcripts }
 struct CapicheRoot: View {
     @Environment(LyricsSession.self) private var session
     @Environment(\.modelContext) private var modelContext
-    @State private var tab = CapicheTab.listen
+    @State private var tab = CapicheRoot.firstTab
     /// A YouTube link pasted in Apps, for Watch to play.
     @State private var watchLink: String?
 
@@ -34,6 +34,21 @@ struct CapicheRoot: View {
             }
         }
         .onAppear { session.attach(modelContext: modelContext) }
+    }
+
+    /// Listen; test builds open another with UNDERSONG_CAPICHE_TAB=watch, apps or transcripts
+    /// (for screenshots on the Mac's Simulator).
+    nonisolated private static var firstTab: CapicheTab {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["UNDERSONG_CAPICHE_TAB"] {
+        case "watch": return .watch
+        case "apps": return .apps
+        case "transcripts": return .transcripts
+        default: return .listen
+        }
+        #else
+        return .listen
+        #endif
     }
 }
 
