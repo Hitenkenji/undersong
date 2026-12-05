@@ -893,6 +893,28 @@ function writtenInDevanagari(text: string): boolean {
   return devanagari > arabic;
 }
 
+const URDU_LETTERS_SCHEMA = {
+  type: "OBJECT",
+  required: ["words"],
+  properties: { words: { type: "ARRAY", items: { type: "STRING" } } },
+};
+
+/** Hindustani heard as Urdu but written in Devanagari, word for word in Urdu letters with
+ *  Urdu's own spelling (text only: a second or so). Nil unless every word comes back, in
+ *  Urdu letters, in the same order. */
+async function urduLetters(env: Env, words: string[]): Promise<string[] | null> {
+  const system = [
+    "You rewrite Urdu that was written in Devanagari into Urdu script, word for word, for live captions.",
+    "- Use standard Urdu spelling: Arabic and Persian words as Urdu writes them (ع ح ق ص ض ط ظ ث ذ ژ), ے ی ہ ھ ں as Urdu uses them.",
+    "- Never translate, add, drop, merge or split words. Answer with exactly as many words as given, in the same order.",
+    "- A word already in another script (an English word in Latin letters) stays as it is.",
+  ].join("\n");
+  const out = await gemini(env, env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, system, [{ text: JSON.stringify(words) }],
+    URDU_LETTERS_SCHEMA, 1024, 3500, "minimal");
+  const result: string[] = Array.isArray(out?.words) ? out.words.map((w: unknown) => String(w ?? "").trim()) : [];
+  return result.length === words.length && result.every((w) => w && !writtenInDevanagari(w)) ? result : null;
+}
+
 /** Writes down what's said in a clip with Scribe, each word with its time in the clip. */
 async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language: string, context = 0): Promise<{
   text: string; language: string | null; languageProbability: number | null;
@@ -965,6 +987,8 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   // Talk clips can start with the last seconds of the clip before, so the words at the cut
   // are heard in context: the words said in that lead-in are left out of the answer.
   const context = Math.min(5, Math.max(0, Number(url.searchParams.get("context")) || 0));
+  // Why Scribe didn't answer a talk clip, for the app's log.
+  let scribeSkipped: string | undefined;
   // Talk (captions) in a language Scribe hears better, while today's allowance lasts.
   if (env.ELEVENLABS_API_KEY && url.searchParams.get("kind") === "talk" && url.searchParams.get("engine") !== "whisper"
       && scribeHears(env, language)) {
@@ -975,15 +999,33 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
         const heard = await hearWithScribe(env, bytes, language, context);
         await recordScribeSeconds(env, day, Math.max(0, (bytes.length - 44) / 32000));
         // Scribe writes a short clip of Urdu in Devanagari now and then, though asked for
-        // Urdu: Whisper hears that one (in Urdu letters) instead.
+        // Urdu. Its words are still the best heard: written again in Urdu letters, word for
+        // word (Whisper, hearing those clips instead, got a fifth of Urdu's words wrong where
+        // Scribe got a tenth). Whisper hears the clip only when that fails.
         if ((language === "ur" || heard.language === "ur") && writtenInDevanagari(heard.text)) {
+          const urdu = env.GEMINI_API_KEY && heard.words.length
+            ? await urduLetters(env, heard.words.map((w) => w.w)).catch((e) => {
+                console.error("urdu letters failed", e instanceof Error ? e.message.slice(0, 200) : e);
+                return null;
+              })
+            : null;
+          if (urdu) {
+            const words = heard.words.map((w, i) => ({ ...w, w: urdu[i] }));
+            const text = urdu.join(" ");
+            const segments = heard.segments.length ? [{ ...heard.segments[0], t: text }] : [];
+            return json({ ...heard, text, words, segments, language: "ur", dropped: 0, engine: "scribe", rewritten: "urdu-letters" });
+          }
           console.log("scribe wrote Urdu in Devanagari: Whisper hears this clip");
+          scribeSkipped = "devanagari";
         } else {
           return json({ ...heard, dropped: 0, engine: "scribe" });
         }
       } catch (e) {
         console.error("scribe hearing failed", e instanceof Error ? e.message.slice(0, 200) : e);
+        scribeSkipped = e instanceof Error && /abort/i.test(e.name + e.message) ? "slow" : "error";
       }
+    } else {
+      scribeSkipped = "daily-allowance";
     }
   }
   let binary = "";
@@ -998,7 +1040,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
         (url.searchParams.get("song") || "").slice(0, 200).trim(),
         (url.searchParams.get("prompt") || "").slice(0, 400).trim(),
         (url.searchParams.get("before") || "").slice(0, 300).trim());
-      return json({ ...heard, words: [], dropped: 0, engine: "gemini" });
+      return json({ ...heard, words: [], dropped: 0, engine: "gemini", ...(scribeSkipped ? { scribeSkipped } : {}) });
     } catch (e) {
       console.error("gemini hearing failed", e instanceof Error ? e.message.slice(0, 200) : e);
     }
@@ -1043,7 +1085,8 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     let kept = { text, words, segments };
     if (context > 0) kept = afterLeadIn(text, words, segments, context);
     return json({ ...kept, language: out?.transcription_info?.language || language || null,
-      languageProbability: typeof probability === "number" ? probability : null, dropped, engine: "whisper" });
+      languageProbability: typeof probability === "number" ? probability : null, dropped, engine: "whisper",
+      ...(scribeSkipped ? { scribeSkipped } : {}) });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Transcription failed";
     return json({ error: message }, /4006|quota|neurons/i.test(message) ? 429 : 502);
