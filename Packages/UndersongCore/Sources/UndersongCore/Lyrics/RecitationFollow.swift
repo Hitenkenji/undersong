@@ -130,9 +130,11 @@ public struct RecitationFollow: Sendable, Equatable {
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
         } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
-                                        expected: expected, lead: lead) {
-            // The next ayah began when the voice came back after that pause.
-            target = thisEnd + Int((lead - pause.at) / pace)
+                                        expected: expected, lead: max(0, voiced)) {
+            // The next ayah began when the voice came back after that pause. (A pause more than
+            // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
+            // last heard in it, and the card waited past it, 3 s into the next ayah.)
+            target = thisEnd + Int(min(max(0, voiced) - pause.at, 12) / pace)
         } else if voiceOn, !firstPlace, lead >= expected * 1.5 + 1 {
             // Not sooner: a reciter's last words are drawn out longer than their pace says
             // (Husary's 3rd ayah of al-Mulk ran on at 125% + 0.5 s, 2.7 s before it ended).
