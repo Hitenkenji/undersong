@@ -118,6 +118,19 @@ final class CloudSinging: @unchecked Sendable {
         #endif
         return 5
     }()
+    /// A shorter silence (between sentences, or one speaker answering another): only the
+    /// clip after it is cut sooner, at 3 to 6 s (test builds take the cuts from
+    /// UNDERSONG_RESUME_PHRASE_CUTS, the silence from UNDERSONG_RESUME_AFTER). With the full
+    /// phrase's 12 s after a 2 s silence, Turkish came back 14.4 s after it (it was at once
+    /// with a restart after 1.5 s), and English and Spanish lines came a second later.
+    static let resumePhrases = PhraseCuts.given(in: "UNDERSONG_RESUME_PHRASE_CUTS")
+        ?? PhraseCuts(shortest: 3, longPauseUntil: 5, longest: 6, longPause: 0.4, shortPause: 0.25)
+    static let resumeAfter: TimeInterval = {
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_RESUME_AFTER"].flatMap(Double.init), given >= 0.5 { return given }
+        #endif
+        return 1.5
+    }()
     /// A recitation likely starting (the opening heard, no surah found yet): its first ayah
     /// has no pause in it to cut at, and waiting for 4.5 s of it before sending (al-Mulk's
     /// first words were sent 4.8 s into the ayah) left the surah found 8.5 s after it began.
@@ -275,12 +288,16 @@ final class CloudSinging: @unchecked Sendable {
                 // before the first word goes with it, but isn't counted as phrase, so the first
                 // words go as soon as they make one. (None of it is let go: a soft first word
                 // can look like hush, and 2 to 3 s of speech after each pause were lost that
-                // way.) A second and a half of it or more: talk after a pause, or a new turn,
-                // starts afresh, its first phrases sooner.
+                // way.) Five seconds of it or more: talk after a pause starts afresh, its first
+                // two phrases sooner; a second and a half or more, the first one only.
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
+                var ruleName = recitationStarting ? "recitation" : clipsThisRun < 2 || recitationLikely ? "first" : "phrase"
                 if silence >= Int(Self.restartAfter * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
-                    if !recitationStarting { rule = Self.firstPhrases }
+                    if !recitationStarting { rule = Self.firstPhrases; ruleName = "first" }
+                } else if silence >= Int(Self.resumeAfter * rate), Self.resumePhrases.longest < rule.longest {
+                    rule = Self.resumePhrases
+                    ruleName = "resume"
                 }
                 let spoken = take - silence
                 let full = take >= Int(Self.phrase.longest * rate)
@@ -302,7 +319,7 @@ final class CloudSinging: @unchecked Sendable {
                 // Ending this long before the newest sound (what's after the cut waits for the next clip).
                 print(String(format: "[Undersong] talk: clip of %.1f s cut %@ (%.1f s of silence before the first word, %@ rule), ending %.1f s before now",
                              Double(cut - (samples.count - take)) / rate, forced ? "at its longest" : "at a pause",
-                             Double(silence) / rate, recitationStarting ? "recitation" : clipsThisRun < 2 || recitationLikely ? "first" : "phrase",
+                             Double(silence) / rate, ruleName,
                              Double(samples.count - cut) / rate))
                 #endif
                 inFlight += 1
