@@ -354,6 +354,16 @@ final class CloudSinging: @unchecked Sendable {
         }
     }
 
+    /// A voice was heard in the last moment (`within` seconds before `now`): not the sound
+    /// stopped, nor a pause.
+    func voiceIsOn(at now: TimeInterval, within: TimeInterval = 0.4) -> Bool {
+        lock.withLock {
+            guard let last = voicedMarks.last, now - last.at < within else { return false }
+            guard let before = voicedTotalLocked(at: now - within) else { return last.total > 0 }
+            return last.total > before
+        }
+    }
+
     /// The index of the first mark after `time` (the count when there's none).
     private func firstMark(after time: TimeInterval) -> Int {
         var lo = 0, hi = voicedMarks.count

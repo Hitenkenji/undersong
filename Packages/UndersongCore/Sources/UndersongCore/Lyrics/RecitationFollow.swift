@@ -75,10 +75,12 @@ public struct RecitationFollow: Sendable, Equatable {
     /// don't move it on. Into the next ayah only once the voice paused near where this one
     /// should end and came back (`pauses`: the voiced seconds at which each pause since
     /// began; less than 0 for one just before the place heard, whose time is known to a
-    /// second or so), or a good while after it should have ended (a reciter who runs ayahs
-    /// together). No further than the end of the next ayah, nor than 12 s of voice on; at
-    /// the end of this ayah while something else comes between ayahs, or `holding`.
-    public func predicted(voiced: TimeInterval, pauses: [TimeInterval], holding: Bool = false) -> (ayah: Int, word: Int) {
+    /// second or so: it counts when that place is at the ayah's last word or so), or a good
+    /// while after it should have ended with the voice still going (a reciter who runs ayahs
+    /// together; not `voiceOn` false, the sound ended or paused). No further than the end
+    /// of the next ayah, nor than 12 s of voice on; at the end of this ayah while something
+    /// else comes between ayahs, or `holding`.
+    public func predicted(voiced: TimeInterval, pauses: [TimeInterval], holding: Bool = false, voiceOn: Bool = true) -> (ayah: Int, word: Int) {
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle.
@@ -89,10 +91,10 @@ public struct RecitationFollow: Sendable, Equatable {
         var target: Int
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = pauses.first(where: { $0 >= expected * 0.8 - 0.8 && $0 <= lead }) {
+        } else if let pause = pauses.first(where: { ($0 >= expected * 0.85 || (expected < 1.5 && $0 >= -1.2)) && $0 <= lead }) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause) / pace)
-        } else if lead >= expected * 1.25 + 0.5 {
+        } else if voiceOn, lead >= expected * 1.25 + 0.5 {
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)
@@ -172,7 +174,7 @@ public struct RecitationFollow: Sendable, Equatable {
     }
 
     /// The pace per letter, from the earliest place heard of the last few, 8 letters back or
-    /// more, taken together with the usual pace as if over 20 letters (a word's time is known
+    /// more, taken together with the usual pace as if over 40 letters (a word's time is known
     /// to a second or so: close places alone can be far off). Going back (a repeat) starts it
     /// over; with something else said between ayahs, only places in the same ayah count.
     private mutating func learnLetterPace(ayah newAyah: Int, word newWord: Int, voicedTotal: TimeInterval?) {
@@ -185,7 +187,7 @@ public struct RecitationFollow: Sendable, Equatable {
         voicedPlaces.append(place)
         voicedPlaces = Array(voicedPlaces.suffix(12))
         guard let from = voicedPlaces.first, place.letter - from.letter >= 8, place.voiced > from.voiced else { return }
-        let prior = 20.0
+        let prior = 40.0
         let pace = (Self.usualSecondsPerLetter * prior + place.voiced - from.voiced) / (prior + Double(place.letter - from.letter))
         secondsPerLetter = min(0.4, max(0.04, pace))
     }

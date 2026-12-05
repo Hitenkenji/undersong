@@ -1110,6 +1110,20 @@ final class LyricsSession {
             r.lineIndex += lo - 1
             r.firstLineIndex = r.firstLineIndex.map { $0 + lo - 1 }
             quranMissSince = nil
+            // Nothing newer placed by all the words together: the newest ones on their own, in
+            // this ayah. Words the reciter went back over (al-Mulk's "كلما ألقي فيها فوج",
+            // heard twice) line up with the first time, and the card ran on from there into an
+            // ayah never recited.
+            if r.heardAt <= follow.heardAt + 0.5 {
+                let newest = QuranIndex.folded(recent.filter { $0.time > follow.heardAt + 0.5 })
+                if Self.distinctWords(newest) >= 3,
+                   let own = QuranIndex.aligner(near).align(newest, near: follow.ayah - lo, skipAfterPause: QuranIndex.pause),
+                   own.matchedWords >= 3, own.confidence >= 0.6, own.lineIndex + lo == follow.ayah,
+                   own.wordIndex >= follow.word - 6, own.heardAt > follow.heardAt + 0.5 {
+                    advance(&follow, ayah: follow.ayah, word: own.wordIndex, firstAyah: follow.ayah, heardAt: own.heardAt, index: index)
+                    return
+                }
+            }
             guard r.heardAt >= follow.heardAt else { return }
             var ayah = r.lineIndex + 1
             var first = (r.firstLineIndex ?? r.lineIndex) + 1
@@ -5665,7 +5679,7 @@ final class LyricsSession {
                 // From a little before the place heard: its word's time is known to a second or so,
                 // and the pause after an ayah's last word can come before it.
                 let pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
-                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held)
+                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now))
                 #if DEBUG
                 if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
                     print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, pauses at %@",

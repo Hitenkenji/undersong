@@ -96,6 +96,8 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [2.0]) == (2, 1))
         // No pause, but well past where it should end: a reciter running ayahs together.
         XCTAssertTrue(f.predicted(voiced: 3.5, pauses: []) == (2, 2))
+        // Not once the voice has stopped: the sound ended, or a pause not over yet.
+        XCTAssertTrue(f.predicted(voiced: 3.5, pauses: [], voiceOn: false) == (1, 3))
         // Never past the end of the next ayah.
         XCTAssertTrue(f.predicted(voiced: 11, pauses: [2.0]) == (2, 3))
     }
@@ -105,7 +107,9 @@ final class RecitationFollowTests: XCTestCase {
         // pause after it began before then.
         let f = lettered(word: 3)
         XCTAssertTrue(f.predicted(voiced: 0.4, pauses: [-0.3]) == (2, 1))
-        XCTAssertTrue(f.predicted(voiced: 0.4, pauses: [-1.0]) == (1, 3), "a pause well before it is another one")
+        XCTAssertTrue(f.predicted(voiced: 0.4, pauses: [-1.5]) == (1, 3), "a pause well before it is another one")
+        // Mid-ayah, only a pause after the place heard, and near where the ayah ends.
+        XCTAssertTrue(lettered().predicted(voiced: 2.7, pauses: [-0.3, 1.5]) == (1, 3))
     }
 
     func testByVoiceItHoldsAtTheAyahsEndWhileSomethingElseIsSaid() {
@@ -120,12 +124,12 @@ final class RecitationFollowTests: XCTestCase {
         f.seedVoiced(10)
         f.heard(ayah: 1, word: 2, at: 2, voicedTotal: 10.8)   // 6 letters: too few to learn from
         XCTAssertNil(f.secondsPerLetter)
-        // 30 letters in 4.5 s of voice, with the usual 0.2 as if over 20: 8.5 s over 50.
+        // 30 letters in 4.5 s of voice, with the usual 0.2 as if over 40: 12.5 s over 70.
         f.heard(ayah: 3, word: 2, at: 8, voicedTotal: 14.5)
-        XCTAssertEqual(f.secondsPerLetter ?? 0, 0.17, accuracy: 0.001)
+        XCTAssertEqual(f.secondsPerLetter ?? 0, 12.5 / 70, accuracy: 0.0001)
         // Back (a repeat): learnt afresh from there.
         f.heard(ayah: 2, word: 0, at: 12, voicedTotal: 16)
-        XCTAssertEqual(f.secondsPerLetter ?? 0, 0.17, accuracy: 0.001)
+        XCTAssertEqual(f.secondsPerLetter ?? 0, 12.5 / 70, accuracy: 0.0001)
     }
 
     func testLettersThatDontFitTheWordsAreLeftOut() {
