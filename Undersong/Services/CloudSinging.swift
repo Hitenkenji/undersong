@@ -675,7 +675,7 @@ final class CloudSinging: @unchecked Sendable {
         // (2 to 3 s) sooner. Let go when the first reply isn't the Quran.
         let early = lock.withLock { clipsThisRun <= 2 }
         let speculates = rehearsQuran && (recitationNearby || expectsAyah || early)
-        let speculative: Task<(Data, Int)?, Never>? = speculates
+        let speculative: Task<(Data, Int, Bool)?, Never>? = speculates
             ? arabicRequest.map { again in Task { await Self.reply(to: again, hedgeAfter: hedge) } } : nil
         Task { [weak self] in
             // What to pass on, once every clip sent before this one has been.
@@ -683,7 +683,7 @@ final class CloudSinging: @unchecked Sendable {
             defer { self?.answer(seq, pass) }
             // Not wanted after all (the first reply isn't recited, or failed): let it go.
             defer { speculative?.cancel() }
-            guard let (data, status) = await Self.reply(to: request, hedgeAfter: hedge) else {
+            guard let (data, status, hedged) = await Self.reply(to: request, hedgeAfter: hedge) else {
                 self?.noteFailure("network", samples: samplesSent, seq: seq)
                 return
             }
@@ -692,8 +692,10 @@ final class CloudSinging: @unchecked Sendable {
                 return
             }
             self?.lock.withLock { self?.failures = 0 }
+            // Answered by the hedge: the first choice was slow still. (Taken as Whisper's
+            // answer, the next clips weren't raced, and one Scribe reply took 19 s.)
             if let engine = body["engine"] as? String {
-                let slow = engine != "whisper"
+                let slow = hedged || engine != "whisper"
                 Self.engineLock.withLock { Self.firstChoiceIsSlow = slow }
             }
             var used = body
@@ -706,7 +708,7 @@ final class CloudSinging: @unchecked Sendable {
                 var asWanted = components
                 asWanted.queryItems = (components.queryItems ?? []).filter { $0.name != "language" } + [URLQueryItem(name: "language", value: wanted)]
                 again.url = asWanted.url
-                if let (data, status) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
+                if let (data, status, _) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let wantedText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
                     print("[Undersong] singing online: heard as \(heardCode), again as \(wanted): \(wantedText.prefix(80))")
@@ -731,9 +733,9 @@ final class CloudSinging: @unchecked Sendable {
                     let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
                     if !words.isEmpty { self?.onArabic?(words) }
                 }
-                var reheard: (Data, Int)?
+                var reheard: (Data, Int, Bool)?
                 if let speculative { reheard = await speculative.value } else { reheard = await Self.reply(to: arabicRequest, hedgeAfter: hedge) }
-                if let (data, status) = reheard, status == 200,
+                if let (data, status, _) = reheard, status == 200,
                    let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty,
                    !Self.isMadeUp(arabicText), !Self.mixesScripts(arabicText) {
@@ -787,9 +789,10 @@ final class CloudSinging: @unchecked Sendable {
     /// doubled the load (the first replies took 10 s).
     nonisolated(unsafe) private static var firstChoiceIsSlow = false
 
-    /// The reply and its status. With `hedgeAfter`, the same request goes to Whisper alone
-    /// if there's no answer by then, and the first good answer is used.
-    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int)? {
+    /// The reply, its status, and whether Whisper alone answered it as the hedge. With
+    /// `hedgeAfter`, the same request goes to Whisper alone if there's no answer by then, and
+    /// the first good answer is used.
+    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int, Bool)? {
         func fetch(_ r: URLRequest) async -> (Data, Int)? {
             do {
                 let (data, response) = try await URLSession.shared.data(for: r)
@@ -807,18 +810,18 @@ final class CloudSinging: @unchecked Sendable {
         // already, a second request would only add to its load.
         let racing = engineLock.withLock { firstChoiceIsSlow }
         guard let delay, racing, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request) }
+              !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request).map { ($0.0, $0.1, false) } }
         parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "engine", value: "whisper")]
         var whisper = request
         whisper.url = parts.url
-        return await withTaskGroup(of: (Data, Int)?.self) { group in
-            group.addTask { await fetch(request) }
+        return await withTaskGroup(of: (Data, Int, Bool)?.self) { group in
+            group.addTask { await fetch(request).map { ($0.0, $0.1, false) } }
             group.addTask {
                 try? await Task.sleep(for: .seconds(delay))
                 if Task.isCancelled { return nil }
-                return await fetch(whisper)
+                return await fetch(whisper).map { ($0.0, $0.1, true) }
             }
-            var result: (Data, Int)?
+            var result: (Data, Int, Bool)?
             for await answer in group {
                 if let answer, answer.1 == 200 {
                     result = answer
