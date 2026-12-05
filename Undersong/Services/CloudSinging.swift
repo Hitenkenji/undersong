@@ -280,6 +280,9 @@ final class CloudSinging: @unchecked Sendable {
         if let prompt, !prompt.isEmpty { query.append(URLQueryItem(name: "prompt", value: prompt)) }
         if let title = songTitle, !title.isEmpty { query.append(URLQueryItem(name: "song", value: String(title.prefix(200)))) }
         if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
+        // Talk, not singing or a recitation: the server hears it with the engine best at talk
+        // in its language (Scribe for Urdu and Hindi, Whisper where that's as good).
+        if cutsAtPauses { query.append(URLQueryItem(name: "kind", value: "talk")) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else {
             lock.withLock { inFlight -= 1 }

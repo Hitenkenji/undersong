@@ -44,12 +44,24 @@ export interface Env {
   GEMINI_MODEL?: string;
   /** Used while the main model is over its quota (a free-tier key allows the newest model little). */
   GEMINI_FALLBACK_MODEL?: string;
+  /** ElevenLabs API key (a secret): Scribe, its speech-to-text, hears talk far better than
+   *  Whisper in the languages Whisper is weakest in (Urdu: 0.10 of words wrong, not 0.21). */
+  ELEVENLABS_API_KEY?: string;
+  /** Scribe model id (default below). */
+  SCRIBE_MODEL?: string;
+  /** The languages talk is heard in with Scribe, comma-separated two-letter codes; "auto"
+   *  for a clip whose language isn't known yet (default below). Whisper hears the rest. */
+  SCRIBE_LANGUAGES?: string;
+  /** Seconds of talk Scribe may hear per UTC day, so a stuck client can't run up the bill. */
+  SCRIBE_DAILY_SECONDS?: string;
 }
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const DEFAULT_GEMINI_FALLBACK = "gemini-2.5-flash";
 /** Models that said "quota exceeded", until when (per Worker instance): skipped till then. */
 const geminiOverQuota = new Map<string, number>();
+/** Models that refused a thinking level: the one they take instead ("" for none). */
+const geminiThinking = new Map<string, string>();
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CACHE_TTL = 60 * 60 * 24 * 90;
@@ -397,13 +409,16 @@ async function gemini(env: Env, wanted: string, system: string, parts: unknown[]
   let model = (geminiOverQuota.get(wanted) ?? 0) > Date.now() && fallback !== wanted ? fallback : wanted;
   const deadline = Date.now() + timeoutMs;
   const started = Date.now();
+  // A model that refused the level asked for ("minimal" on gemini-3.8-flash) is asked with
+  // the one it took from then on, without a wasted call each time.
+  const level = () => geminiThinking.get(model) ?? thinkingLevel;
   const call = async (thinking: boolean) => {
     // Default temperature: Gemini 3 models can loop (repeating a line until the answer is
     // cut off) when it's lowered.
     const generationConfig: Record<string, unknown> = {
       responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: maxTokens,
     };
-    if (thinking) generationConfig.thinkingConfig = { thinkingLevel };
+    if (thinking && level()) generationConfig.thinkingConfig = { thinkingLevel: level() };
     return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!.trim() },
@@ -425,10 +440,11 @@ async function gemini(env: Env, wanted: string, system: string, parts: unknown[]
     await new Promise((done) => setTimeout(done, 300));
     r = await call(true);
   }
-  if (r.status === 400) {
+  for (let tries = 0; r.status === 400 && tries < 2; tries++) {
     const why = await r.text();
     if (!/thinking/i.test(why)) throw new HttpError(502, `Gemini 400: ${why.slice(0, 160)}`);
-    r = await call(false);
+    geminiThinking.set(model, level() === "minimal" ? "low" : "");
+    r = await call(true);
   }
   if (!r.ok) throw new HttpError(r.status === 429 ? 429 : 502, `Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
   const body = (await r.json()) as any;
@@ -820,6 +836,92 @@ function isoSeconds(iso: string): number {
   return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0;
 }
 
+// MARK: - Talk (ElevenLabs Scribe)
+
+const DEFAULT_SCRIBE_MODEL = "scribe_v3";
+const DEFAULT_SCRIBE_LANGUAGES = "ur,hi,pa,fa,ar,auto";
+const DEFAULT_SCRIBE_DAILY_SECONDS = 7200;
+/** Scribe names languages in three letters; the app knows them by two. */
+const SCRIBE_LANGUAGE_CODES: Record<string, string> = {
+  urd: "ur", hin: "hi", pan: "pa", fas: "fa", pes: "fa", per: "fa", ara: "ar", arb: "ar", eng: "en", spa: "es",
+  tur: "tr", por: "pt", kor: "ko", fra: "fr", fre: "fr", rus: "ru", uzb: "uz", uzn: "uz", cmn: "zh", zho: "zh",
+  chi: "zh", jpn: "ja", ind: "id",
+};
+
+function scribeHears(env: Env, language: string): boolean {
+  const wanted = (env.SCRIBE_LANGUAGES ?? DEFAULT_SCRIBE_LANGUAGES).split(",").map((x) => x.trim().toLowerCase());
+  return wanted.includes(language || "auto");
+}
+
+/** Seconds Scribe heard today: kept in KV a couple of minutes of talk at a time (KV takes a
+ *  limited number of writes a day), and read from it at most once a minute. */
+let scribeUnsaved = 0;
+let scribeKnown: { day: string; used: number; at: number } | null = null;
+
+async function scribeSecondsUsed(env: Env, day: string): Promise<number> {
+  if (scribeKnown?.day === day && Date.now() - scribeKnown.at < 60_000) return scribeKnown.used + scribeUnsaved;
+  const stored = env.TRANSLATIONS ? Number((await env.TRANSLATIONS.get("scribe1:" + day)) || 0)
+    : scribeKnown?.day === day ? scribeKnown.used : 0;
+  scribeKnown = { day, used: stored, at: Date.now() };
+  return stored + scribeUnsaved;
+}
+
+async function recordScribeSeconds(env: Env, day: string, seconds: number): Promise<void> {
+  scribeUnsaved += seconds;
+  if (scribeUnsaved < 120) return;
+  const add = scribeUnsaved;
+  scribeUnsaved = 0;
+  const stored = env.TRANSLATIONS ? Number((await env.TRANSLATIONS.get("scribe1:" + day)) || 0)
+    : scribeKnown?.day === day ? scribeKnown.used : 0;
+  if (env.TRANSLATIONS) await env.TRANSLATIONS.put("scribe1:" + day, String(Math.round(stored + add)), { expirationTtl: 60 * 60 * 48 });
+  scribeKnown = { day, used: stored + add, at: Date.now() };
+}
+
+/** Writes down what's said in a clip with Scribe, each word with its time in the clip. */
+async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language: string): Promise<{
+  text: string; language: string | null; languageProbability: number | null;
+  words: { w: string; s: number; e: number }[]; segments: { t: string; s: number; e: number }[];
+}> {
+  const form = new FormData();
+  form.append("model_id", env.SCRIBE_MODEL || DEFAULT_SCRIBE_MODEL);
+  form.append("file", new Blob([bytes], { type: "audio/wav" }), "clip.wav");
+  if (language) form.append("language_code", language);
+  form.append("tag_audio_events", "false");
+  // A slow answer is let go: Whisper hears the clip instead, while it's still news.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  let r: Response;
+  try {
+    r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+      method: "POST",
+      headers: { "xi-api-key": env.ELEVENLABS_API_KEY!.trim() },
+      body: form,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!r.ok) throw new Error(`Scribe HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const out: any = await r.json();
+  const words: { w: string; s: number; e: number }[] = [];
+  for (const w of Array.isArray(out?.words) ? out.words : []) {
+    if (w?.type && w.type !== "word") continue;
+    const t = typeof w?.text === "string" ? w.text.trim() : "";
+    if (!t || typeof w.start !== "number") continue;
+    words.push({ w: t, s: w.start, e: typeof w.end === "number" ? w.end : w.start });
+  }
+  let text = String(out?.text || "").trim();
+  if (isWhisperHallucination(text)) {
+    text = "";
+    words.length = 0;
+  }
+  const code = typeof out?.language_code === "string" ? out.language_code.toLowerCase() : "";
+  const heard = SCRIBE_LANGUAGE_CODES[code] ?? (code.length === 2 ? code : language || null);
+  const probability = out?.language_probability;
+  const segments = text && words.length ? [{ t: text, s: words[0].s, e: words[words.length - 1].e }] : [];
+  return { text, language: heard, languageProbability: typeof probability === "number" ? probability : null, words, segments };
+}
+
 // MARK: - Sung words (Whisper on Workers AI)
 
 const WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
@@ -836,6 +938,21 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   if (bytes.length < 1000) return json({ error: "Clip too short" }, 400);
   if (bytes.length > MAX_CLIP_BYTES) return json({ error: "Clip too long" }, 413);
   const language = (url.searchParams.get("language") || "").slice(0, 5);
+  // Talk (captions) in a language Scribe hears better, while today's allowance lasts.
+  if (env.ELEVENLABS_API_KEY && url.searchParams.get("kind") === "talk" && url.searchParams.get("engine") !== "whisper"
+      && scribeHears(env, language)) {
+    const day = new Date().toISOString().slice(0, 10);
+    const allowed = Number(env.SCRIBE_DAILY_SECONDS) || DEFAULT_SCRIBE_DAILY_SECONDS;
+    if ((await scribeSecondsUsed(env, day)) < allowed) {
+      try {
+        const heard = await hearWithScribe(env, bytes, language);
+        await recordScribeSeconds(env, day, Math.max(0, (bytes.length - 44) / 32000));
+        return json({ ...heard, dropped: 0, engine: "scribe" });
+      } catch (e) {
+        console.error("scribe hearing failed", e instanceof Error ? e.message.slice(0, 200) : e);
+      }
+    }
+  }
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   // Gemini first when it's set up: it follows a voice through a heavy beat, where Whisper
