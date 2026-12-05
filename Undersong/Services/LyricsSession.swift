@@ -983,6 +983,7 @@ final class LyricsSession {
         Task { [weak self] in
             guard let self else { return }
             self.stop(keepPiP: true)
+            self.singing.letGoClipsInFlight()
             await self.start(captions: captions, title: title)
             self.recitationFromMusic = captions ? SessionClock.now : nil
             self.switchingMode = false
@@ -997,10 +998,16 @@ final class LyricsSession {
             // first ayah, was shown from its second, 22 s later.
             if captions, let begin = startsAt, self.isActive, self.quranFollow == nil {
                 let now = SessionClock.now
-                print("[Undersong] quran: the basmala heard, then the recitation named: surah \(begin.surah) from its start")
+                // Where the basmala ended by the voice: the pause after it. Its end as heard
+                // can be early (Scribe wrote the whole basmala from a clip that ended in its
+                // last word, 2.5 s of voice before it ended), and the time since then, taken for
+                // al-Mulk's 1st ayah, put its 2nd on the card 4.1 s early.
+                let back = self.singing.voiceBack(afterPauseFrom: begin.at - 1)
+                print(String(format: "[Undersong] quran: the basmala heard, then the recitation named: surah %d from its start%@", begin.surah,
+                             back.map { String(format: " (the voice paused after the basmala, %+.1f s from its end as heard)", $0 - begin.at) } ?? ""))
                 let first = begin.surah == 1 ? 2 : 1
                 self.showQuran(QuranIndex.Match(surah: begin.surah, ayah: first, confidence: 1, matchedWords: 0, firstAyah: first,
-                                                word: 0, heardAt: min(begin.at, now)), at: now)
+                                                word: 0, heardAt: min(back ?? begin.at, now)), at: now)
             }
         }
     }

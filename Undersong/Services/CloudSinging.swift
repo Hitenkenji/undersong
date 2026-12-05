@@ -171,6 +171,8 @@ final class CloudSinging: @unchecked Sendable {
     private var maxInFlight: Int { keepsEverything ? 4 : probesLanguage ? 2 : 1 }
     private var sentCount = 0
     private var passedOn = 0
+    /// The first clip sent since listening last restarted (see `letGoClipsInFlight`).
+    private var firstOfRun = 1
     private var answered: [Int: (at: TimeInterval, pass: () -> Void)] = [:]
     /// How long a reply waits for a slower one sent before it: then that one is let go.
     static let orderWait: TimeInterval = 12
@@ -444,6 +446,29 @@ final class CloudSinging: @unchecked Sendable {
             for k in later..<voicedMarks.count { voicedMarks[k].total += gap }
             voicedTotal += gap
             if later == voicedMarks.count { voicedMarks.append((now, voicedTotal)) }
+        }
+    }
+
+    /// When the voice came back after its first pause at least `shortest` long from `start`
+    /// on, if one came within `within` seconds of voice of it (see `voicePauses`).
+    func voiceBack(afterPauseFrom start: TimeInterval, shortest: TimeInterval = 0.35, within: TimeInterval = 3) -> TimeInterval? {
+        lock.withLock {
+            guard let base = voicedTotalLocked(at: start) else { return nil }
+            var quietFrom: (at: TimeInterval, total: TimeInterval)?
+            var previous: (at: TimeInterval, total: TimeInterval)?
+            for mark in voicedMarks[firstMark(after: start)...] {
+                if let p = previous {
+                    if mark.total > p.total {
+                        if let q = quietFrom, p.at - q.at >= shortest { return p.at }
+                        quietFrom = nil
+                        if mark.total - base > within { return nil }
+                    } else if quietFrom == nil {
+                        quietFrom = p
+                    }
+                }
+                previous = mark
+            }
+            return nil
         }
     }
 
@@ -947,7 +972,7 @@ final class CloudSinging: @unchecked Sendable {
             inFlight = max(0, inFlight - 1)
             guard seq > passedOn else {
                 late = pass != nil
-                return recited ? pass.map { [$0] } ?? [] : []
+                return recited && seq >= firstOfRun ? pass.map { [$0] } ?? [] : []
             }
             answered[seq] = (now, pass ?? {})
             return readyLocked(at: now)
@@ -957,6 +982,18 @@ final class CloudSinging: @unchecked Sendable {
                 : "[Undersong] singing online: a reply came after later ones were shown: left out")
         }
         for p in ready { p() }
+    }
+
+    /// Listening restarted (UnderSong turning to a recitation it heard, or back to songs):
+    /// the clips still out from before hold up none of the new ones' replies, and are left
+    /// out when they come. (A song clip sent 0.3 s before UnderSong turned to Al-Fatiha took
+    /// Whisper 9.9 s, and held the recitation's next four replies until it came.)
+    func letGoClipsInFlight() {
+        lock.withLock {
+            passedOn = sentCount
+            answered.removeAll()
+            firstOfRun = sentCount + 1
+        }
     }
 
     /// Replies held for a slower one sent before them, once that's waited `waitForOrder`: passed
