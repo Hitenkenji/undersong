@@ -916,13 +916,17 @@ final class LyricsSession {
 
     /// UnderSong hears the Quran being recited: it follows it as Capiche does, surah and
     /// ayah with the translation, instead of looking for a song.
-    private func followRecitation(because why: String, title: String? = nil) {
+    private func followRecitation(because why: String, title: String? = nil, carrying heard: [HeardWord] = []) {
         guard !isCaptions, isActive, QuranLibrary.isAvailable, !switchingMode else { return }
         print("[Undersong] recitation heard (\(why)): following the Quran")
-        switchMode(captions: true, title: title)
+        switchMode(captions: true, title: title, carrying: heard)
     }
 
-    private func switchMode(captions: Bool, title: String?) {
+    /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
+    private var arabicHeard: [(text: String, at: TimeInterval)] = []
+
+    /// `heard`: recited words heard before the switch, to place the recitation with at once.
+    private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = []) {
         switchingMode = true
         Task { [weak self] in
             guard let self else { return }
@@ -930,6 +934,10 @@ final class LyricsSession {
             await self.start(captions: captions, title: title)
             self.recitationFromMusic = captions ? SessionClock.now : nil
             self.switchingMode = false
+            if captions, !heard.isEmpty, self.isActive {
+                self.noteRecited(heard)
+                self.lastQuranCheck = 0
+            }
         }
     }
 
@@ -5200,9 +5208,20 @@ final class LyricsSession {
     /// listener who set Urdu first). A sure guess is enough; otherwise two in a row.
     private func heardLanguage(_ code: String, probability: Double?, text: String) {
         // UnderSong, no song named: a clip of the Quran's words, heard as Arabic, is a recitation.
+        // Short ayahs (Ad-Duha's) fill a clip with two or three words: the last 45 s of
+        // clips heard as Arabic are read together too.
         if !isCaptions {
-            if code == "ar", phase != .following, let index = quranIndex, Self.isRecited(text, in: index) {
-                followRecitation(because: "the words heard are the Quran's")
+            guard code == "ar", phase != .following, let index = quranIndex else { return }
+            let now = SessionClock.now
+            arabicHeard.append((text, now))
+            arabicHeard.removeAll { $0.at < now - 45 }
+            if Self.isRecited(text, in: index) || Self.isRecited(arabicHeard.map(\.text).joined(separator: " "), in: index) {
+                // What was heard goes on to the recitation's card, so it's placed at once
+                // rather than heard afresh. (Each clip took about 5 s, answered a second or
+                // two after it ended.)
+                let carried = arabicHeard.flatMap { CloudSinging.spread($0.text, from: $0.at - 6.5, to: $0.at - 1.5) }
+                arabicHeard = []
+                followRecitation(because: "the words heard are the Quran's", carrying: carried)
             }
             return
         }
@@ -5771,6 +5790,7 @@ final class LyricsSession {
         quranLeft = nil
         quranInterludes = []
         recitedWords = []
+        arabicHeard = []
         otherSpeechAt = []
         recitedAt = nil
         singing.recitationNearby = false

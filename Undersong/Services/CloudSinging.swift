@@ -407,12 +407,16 @@ final class CloudSinging: @unchecked Sendable {
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))\(leadIn > 0 ? String(format: ", lead-in %.1f s", Double(leadIn) / Self.sampleRate) : "")")
         let auto = language == nil
         if !auto, probesLanguage {
+            // UnderSong: its first clips too, so a recitation is known within seconds.
             let due: Bool = lock.withLock {
-                guard end - lastProbe >= Self.probeEvery else { return false }
+                guard end - lastProbe >= Self.probeEvery || (!keepsEverything && clipsThisRun <= 3) else { return false }
                 lastProbe = end
                 return true
             }
-            if due { probeLanguage(request.httpBody, base: base) }
+            // UnderSong only listens for a recitation this way: heard as Arabic, rather than
+            // in whatever language Whisper makes of it (a melodic recitation came back as
+            // "en 40%", "en 57%", and the sung language writes it out in Devanagari).
+            if due { probeLanguage(request.httpBody, base: base, asArabic: !keepsEverything && language != "ar") }
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
         let samplesSent = clip.count - leadIn
@@ -608,9 +612,9 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// The clip once more, with no language and no hints, only to hear which language it's in.
-    private func probeLanguage(_ wav: Data?, base: URL) {
+    private func probeLanguage(_ wav: Data?, base: URL, asArabic: Bool = false) {
         guard let wav, var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
-        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")]
+        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")] + (asArabic ? [URLQueryItem(name: "language", value: "ar")] : [])
         guard let url = components.url else { return }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
@@ -621,11 +625,12 @@ final class CloudSinging: @unchecked Sendable {
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let heard = body["language"] as? String else { return }
+                  let heard = asArabic ? "ar" : (body["language"] as? String) else { return }
             let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
+            guard !text.isEmpty, !Self.isMadeUp(text) else { return }
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
-            print("[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
+            print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
+                  : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
             self?.onLanguage?(heard, probability, text)
         }
     }
