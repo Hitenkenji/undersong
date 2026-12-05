@@ -5662,7 +5662,17 @@ final class LyricsSession {
             // ayahs were left 4 and 10 s early), and not once the sound has stopped.
             var place: (ayah: Int, word: Int)
             if let voiced = singing.voicedSeconds(from: follow.heardAt, to: now) {
-                place = follow.predicted(voiced: voiced, pauses: singing.voicePauses(from: follow.heardAt), holding: held)
+                // From a little before the place heard: its word's time is known to a second or so,
+                // and the pause after an ayah's last word can come before it.
+                let pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
+                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held)
+                #if DEBUG
+                if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
+                    print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, pauses at %@",
+                                 follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "",
+                                 pauses.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
+                }
+                #endif
             } else {
                 place = follow.predicted(at: now, holding: held)
             }

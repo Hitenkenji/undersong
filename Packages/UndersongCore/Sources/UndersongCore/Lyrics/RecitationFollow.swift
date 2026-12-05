@@ -25,8 +25,11 @@ public struct RecitationFollow: Sendable, Equatable {
     /// drawn out at an ayah's end several short ones' time). All 1 when not given.
     public let letters: [[Int]]
     /// Seconds of the reciter's voice per letter, pauses left out, once learnt from places
-    /// heard 30 letters or more apart (see `heard`).
+    /// heard 8 letters or more apart (see `heard`).
     public private(set) var secondsPerLetter: Double?
+    /// A reciter's usual seconds of voice per letter, before theirs is learnt: about
+    /// Alafasy's murattal (al-Mulk's 2nd ayah, 53 letters, took 13.8 s with its pause).
+    public static let usualSecondsPerLetter = 0.2
     /// Places heard, in letters into the surah, with the seconds of voice heard by then.
     private var voicedPlaces: [VoicedPlace] = []
     struct VoicedPlace: Sendable, Equatable {
@@ -60,18 +63,19 @@ public struct RecitationFollow: Sendable, Equatable {
         return before + letters[a - 1].prefix(max(0, word)).reduce(0, +)
     }
 
-    /// Seconds of voice a letter takes: as learnt, or a reciter's usual (Alafasy's is about
-    /// 0.12; Husary's slower, Sudais's quicker); a word's when letters aren't known.
+    /// Seconds of voice a letter takes: as learnt, or a reciter's usual; a word's when
+    /// letters aren't known.
     public var letterPace: Double {
         if let secondsPerLetter { return secondsPerLetter }
-        return letters.allSatisfy { $0.allSatisfy { $0 == 1 } } ? secondsPerWord : 0.12
+        return letters.allSatisfy { $0.allSatisfy { $0 == 1 } } ? secondsPerWord : Self.usualSecondsPerLetter
     }
 
     /// Where the reciter has likely got to, from the last place heard, by the seconds of
     /// their voice heard since (`voiced`): the pauses between ayahs, and the sound stopping,
     /// don't move it on. Into the next ayah only once the voice paused near where this one
     /// should end and came back (`pauses`: the voiced seconds at which each pause since
-    /// began), or a good while after it should have ended (a reciter who runs ayahs
+    /// began; less than 0 for one just before the place heard, whose time is known to a
+    /// second or so), or a good while after it should have ended (a reciter who runs ayahs
     /// together). No further than the end of the next ayah, nor than 12 s of voice on; at
     /// the end of this ayah while something else comes between ayahs, or `holding`.
     public func predicted(voiced: TimeInterval, pauses: [TimeInterval], holding: Bool = false) -> (ayah: Int, word: Int) {
@@ -85,7 +89,7 @@ public struct RecitationFollow: Sendable, Equatable {
         var target: Int
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = pauses.first(where: { $0 >= expected * 0.8 && $0 <= lead }) {
+        } else if let pause = pauses.first(where: { $0 >= expected * 0.8 - 0.8 && $0 <= lead }) {
             // The next ayah began when the voice came back after that pause.
             target = thisEnd + Int((lead - pause) / pace)
         } else if lead >= expected * 1.25 + 0.5 {
@@ -167,10 +171,10 @@ public struct RecitationFollow: Sendable, Equatable {
         voicedPlaces = [VoicedPlace(letter: letterPlace(ayah: ayah, word: word), voiced: voicedTotal)]
     }
 
-    /// The pace per letter, from the places heard over the last 30 letters or more (one
-    /// place to the next is too short: a word's time is known to a second or so). Going
-    /// back (a repeat) starts it over; with something else said between ayahs, only places
-    /// in the same ayah count.
+    /// The pace per letter, from the earliest place heard of the last few, 8 letters back or
+    /// more, taken together with the usual pace as if over 20 letters (a word's time is known
+    /// to a second or so: close places alone can be far off). Going back (a repeat) starts it
+    /// over; with something else said between ayahs, only places in the same ayah count.
     private mutating func learnLetterPace(ayah newAyah: Int, word newWord: Int, voicedTotal: TimeInterval?) {
         guard let voicedTotal else { return }
         let place = VoicedPlace(letter: letterPlace(ayah: newAyah, word: newWord), voiced: voicedTotal)
@@ -180,11 +184,10 @@ public struct RecitationFollow: Sendable, Equatable {
         if waitsBetweenAyahs, newAyah != ayah { voicedPlaces = [] }
         voicedPlaces.append(place)
         voicedPlaces = Array(voicedPlaces.suffix(12))
-        // The latest place at least 30 letters back.
-        guard let from = voicedPlaces.last(where: { place.letter - $0.letter >= 30 }), place.voiced > from.voiced else { return }
-        let sample = (place.voiced - from.voiced) / Double(place.letter - from.letter)
-        let clamped = min(0.3, max(0.04, sample))
-        secondsPerLetter = secondsPerLetter.map { $0 * 0.5 + clamped * 0.5 } ?? clamped
+        guard let from = voicedPlaces.first, place.letter - from.letter >= 8, place.voiced > from.voiced else { return }
+        let prior = 20.0
+        let pace = (Self.usualSecondsPerLetter * prior + place.voiced - from.voiced) / (prior + Double(place.letter - from.letter))
+        secondsPerLetter = min(0.4, max(0.04, pace))
     }
 }
 
