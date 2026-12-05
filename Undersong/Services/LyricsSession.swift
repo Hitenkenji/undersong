@@ -4297,8 +4297,11 @@ final class LyricsSession {
         singing.keepsEverything = isCaptions
         singing.hearsQuietSpeech = isCaptions
         // Talk is heard in clips that end where the speaker pauses; a recitation being
-        // followed keeps its steady clips.
-        singing.cutsAtPauses = isCaptions && quranFollow == nil
+        // followed keeps its steady clips, but for when the next surah may begin (see
+        // `recitationStarting`): its short clips are cut that way. (UnderSong's steady 5 s
+        // clips while Al-Fatiha's last ayah was followed brought Al-Ikhlas's first words back
+        // 10 s after they were recited.)
+        singing.cutsAtPauses = isCaptions && (quranFollow == nil || singing.recitationStarting)
         // Urdu and Hindi sound alike: heard as the one the listener reads (the first of the
         // two in their languages: Urdu on a new phone, which lists Urdu then Hindi).
         // Punjabi is heard as Hindi too: for a listener who reads Punjabi first, either is
