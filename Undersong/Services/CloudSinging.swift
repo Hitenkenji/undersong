@@ -745,6 +745,7 @@ final class CloudSinging: @unchecked Sendable {
             defer { self?.answer(seq, pass) }
             // Not wanted after all (the first reply isn't recited, or failed): let it go.
             defer { speculative?.cancel() }
+            let askedAt = SessionClock.now
             guard let (data, status, hedged) = await Self.reply(to: request, hedgeAfter: hedge) else {
                 self?.noteFailure("network", samples: samplesSent, seq: seq)
                 return
@@ -758,6 +759,7 @@ final class CloudSinging: @unchecked Sendable {
             // answer, the next clips weren't raced, and one Scribe reply took 19 s.)
             if let engine = body["engine"] as? String {
                 let slow = hedged || engine != "whisper"
+                if hedged { print(String(format: "[Undersong] singing online: answered by the Whisper race after %.1f s", SessionClock.now - askedAt)) }
                 Self.engineLock.withLock { Self.firstChoiceIsSlow = slow }
             }
             var used = body
@@ -844,7 +846,14 @@ final class CloudSinging: @unchecked Sendable {
 
     /// The online listener first tries the clearest hearing there is, which can take 20 s
     /// and more when it's busy; Whisper alone (`engine=whisper`) answers in a second or two.
-    static let hedgeAfter: TimeInterval = 5
+    /// (Test builds take it from UNDERSONG_HEDGE_AFTER: Whisper's answer is the worse one in
+    /// Urdu, Hindi, Punjabi and Farsi, so how often it wins matters there.)
+    static let hedgeAfter: TimeInterval = {
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_HEDGE_AFTER"].flatMap(Double.init), given >= 1 { return given }
+        #endif
+        return 5
+    }()
     private static let engineLock = NSLock()
     /// Whether the server's own choice of engine answered as the slower one last time. Not
     /// until a reply says so: while the server is waking up, racing Whisper with itself only
