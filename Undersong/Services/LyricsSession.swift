@@ -873,6 +873,15 @@ final class LyricsSession {
         return surahs
     }
 
+    /// A simulated play's log: words lined up a way off from the place, not taken.
+    private func logUnplaced(_ r: AlignmentResult, from follow: RecitationFollow, why: String) {
+        #if DEBUG
+        guard SimulatedPlay.isOn else { return }
+        print(String(format: "[Undersong] quran: not placed at %.1f s, from %d:%d: %d:%d, %d words, %d%%, %@",
+                     SimulatedPlay.elapsed, follow.ayah, follow.word, r.lineIndex + 1, r.wordIndex, r.matchedWords, Int(r.confidence * 100), why))
+        #endif
+    }
+
     /// The place the words `found` was found from line up at as well, in the passage the
     /// words recited lately (or heard lately) point to, when that's elsewhere and more of
     /// them line up there. Not the surah just left: its words are still among them.
@@ -986,7 +995,13 @@ final class LyricsSession {
             || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
         singing.recitationLikely = quranFollow == nil
             && (openingHeardAt.map { now - $0 < 20 } == true || recitedAt.map { now - $0 < 20 } == true)
-        singing.recitationStarting = quranFollow == nil && openingHeardAt.map { now - $0 < 20 } == true
+        // Short clips as a recitation starts, and as the next surah may: a basmala heard while
+        // following one, or its last ayah reached (al-Ikhlas's first words came back 8 s after
+        // they were recited, in a 7 s clip, and its first two ayahs never showed).
+        // (Not with a translation read after each ayah: its words are heard better whole.)
+        let lastAyah = quranFollow.map { !$0.waitsBetweenAyahs && $0.ayah >= $0.wordCounts.count && now - $0.heardAt < 60 } == true
+        singing.recitationStarting = (quranFollow == nil && openingHeardAt.map { now - $0 < 20 } == true)
+            || (quranFollow != nil && (nextOpeningHeardAt.map { now - $0 < 15 } == true || lastAyah))
         // Waiting through a translation for the next ayah: heard as Urdu, a clip with it in
         // can drop it (Al-A'la's 8th and 9th), so the clips are heard as Arabic too.
         singing.expectsAyah = quranFollow?.waitsBetweenAyahs == true
@@ -1195,8 +1210,18 @@ final class LyricsSession {
             // the next ayah ahead, or back by one or more: only on clear words, not a look-alike.
             let skipped = follow.absolute(ayah: ayah, word: r.wordIndex) - follow.absolute(ayah: follow.ayah, word: follow.word)
             let pace = max(follow.secondsPerWord, follow.overallSecondsPerWord ?? 0)
-            if ayah > follow.ayah + 2, Double(skipped) * pace * 0.5 > r.heardAt - follow.heardAt { return }
-            if ayah > follow.ayah + 1 || ayah < follow.ayah, r.matchedWords < 4 || r.confidence < 0.6 { return }
+            if ayah > follow.ayah + 2, Double(skipped) * pace * 0.5 > r.heardAt - follow.heardAt {
+                logUnplaced(r, from: follow, why: "too far ahead for the pace")
+                return
+            }
+            // Ahead of the place heard by the next ayah, but not of the card (moved on by the
+            // reciter's pauses): Al-Fatiha's 4th ayah, heard as "الحین مالک یوم الدین", 58%,
+            // placed nothing while the card showed the 3rd, and the 4th and 5th never showed.
+            let shown = quranCardFloor.flatMap { $0.surah == follow.surah ? $0.ayah : nil } ?? follow.ayah
+            if ayah > max(follow.ayah, shown) + 1 || ayah < follow.ayah, r.matchedWords < 4 || r.confidence < 0.6 {
+                logUnplaced(r, from: follow, why: "not clear enough that far from the place")
+                return
+            }
             advance(&follow, ayah: ayah, word: r.wordIndex, firstAyah: first, heardAt: r.heardAt, index: index)
             return
         }
@@ -2205,9 +2230,9 @@ final class LyricsSession {
                 // next 2 s check (the ayah, or the one after it, shows up to 2 s sooner).
                 if self.isCaptions { self.lastQuranCheck = 0 }
                 // The ta'awwudh or basmala: a recitation may be starting.
-                if self.isCaptions, self.quranFollow == nil,
+                if self.isCaptions,
                    QuranIndex.withoutOpenings(words).count <= words.count - 4 || Self.isLatinOpening(words.map(\.text).joined(separator: " ")) {
-                    self.openingHeardAt = SessionClock.now
+                    if self.quranFollow == nil { self.openingHeardAt = SessionClock.now } else { self.nextOpeningHeardAt = SessionClock.now }
                 }
                 if self.isCaptions, let index = self.quranIndex {
                     // A recited clip, or other speech (a translation between ayahs).
@@ -5401,6 +5426,9 @@ final class LyricsSession {
     private var languageSettled = false
     /// When the ta'awwudh or basmala was last heard in captions.
     private var openingHeardAt: TimeInterval?
+    /// When the ta'awwudh or basmala was last heard while a surah was being followed: the
+    /// next surah may be starting.
+    private var nextOpeningHeardAt: TimeInterval?
 
     /// Whisper heard the captions' clip in `code` ("ur"): a video in another language than
     /// expected is written out in its own language from then on (an English talk for a
@@ -6075,6 +6103,7 @@ final class LyricsSession {
         heardLanguages = []
         languageSettled = false
         openingHeardAt = nil
+        nextOpeningHeardAt = nil
         livePreview = nil
         quranFollow = nil
         quranHeard = []
