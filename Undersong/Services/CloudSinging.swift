@@ -43,6 +43,11 @@ final class CloudSinging: @unchecked Sendable {
     /// Set by the session: a recitation's opening or ayahs were heard lately, so a clip with
     /// fewer of the Quran's words may be its next ayah.
     var recitationNearby = false
+    /// Set by the session: a recitation may be starting (its opening, or the Quran's words,
+    /// heard in the last 20 s), and isn't placed yet. Talk clips are then cut as the first
+    /// ones are, at 2 to 4.5 s: a reciter draws words out without pausing, and al-Mulk's
+    /// first ayah went in one 9.8 s clip, placed 12 s after it began.
+    var recitationLikely = false
     /// Set by the session while it follows a recitation with a translation read after each
     /// ayah: heard in the translation's language, a clip with the next ayah in it can drop
     /// the ayah ("ونيسرك لليسرى" went unheard inside a clip of Urdu), so each clip with
@@ -190,7 +195,7 @@ final class CloudSinging: @unchecked Sendable {
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
                 let rate = Self.sampleRate
-                var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
+                var rule = clipsThisRun < 2 || recitationLikely ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 // Speech after a silence (a video's pause, the room between turns): the silence
@@ -313,18 +318,56 @@ final class CloudSinging: @unchecked Sendable {
     /// the sound stopping stops it too). Nil when `start` is before what's noted.
     func voicedSeconds(from start: TimeInterval, to end: TimeInterval) -> TimeInterval? {
         lock.withLock {
-            guard let first = voicedMarks.first, start >= first.at, end > start else { return end > start ? nil : 0 }
-            func total(at time: TimeInterval) -> TimeInterval {
-                // The last mark at or before `time` (marks are in time order).
-                var lo = 0, hi = voicedMarks.count - 1
-                while lo < hi {
-                    let mid = (lo + hi + 1) / 2
-                    if voicedMarks[mid].at <= time { lo = mid } else { hi = mid - 1 }
-                }
-                return voicedMarks[lo].total
-            }
-            return max(0, total(at: end) - total(at: start))
+            guard end > start else { return 0 }
+            guard let a = voicedTotalLocked(at: start), let b = voicedTotalLocked(at: end) else { return nil }
+            return max(0, b - a)
         }
+    }
+
+    /// The seconds of voice heard in all by `time`. Nil when `time` is before what's noted.
+    func voicedTotal(at time: TimeInterval) -> TimeInterval? {
+        lock.withLock { voicedTotalLocked(at: time) }
+    }
+
+    /// The voice's pauses from `start` to now that it came back after, at least `shortest`
+    /// long: for each, the seconds of voice from `start` to where it began.
+    func voicePauses(from start: TimeInterval, shortest: TimeInterval = 0.35) -> [TimeInterval] {
+        lock.withLock {
+            guard let base = voicedTotalLocked(at: start) else { return [] }
+            var out: [TimeInterval] = []
+            var quietFrom: (at: TimeInterval, total: TimeInterval)?
+            var previous: (at: TimeInterval, total: TimeInterval)?
+            for mark in voicedMarks[firstMark(after: start)...] {
+                if let p = previous {
+                    if mark.total > p.total {
+                        // The voice again: after a pause long enough to count.
+                        if let q = quietFrom, p.at - q.at >= shortest { out.append(max(0, q.total - base)) }
+                        quietFrom = nil
+                    } else if quietFrom == nil {
+                        quietFrom = p
+                    }
+                }
+                previous = mark
+            }
+            return out
+        }
+    }
+
+    /// The index of the first mark after `time` (the count when there's none).
+    private func firstMark(after time: TimeInterval) -> Int {
+        var lo = 0, hi = voicedMarks.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if voicedMarks[mid].at <= time { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    /// `voicedTotal(at:)`, with the lock held.
+    private func voicedTotalLocked(at time: TimeInterval) -> TimeInterval? {
+        guard let first = voicedMarks.first, time >= first.at else { return nil }
+        // The last mark at or before `time`.
+        return voicedMarks[firstMark(after: time) - 1].total
     }
 
     /// Talk: a clip heard as made up or as nothing, sent while no other clip was cut since.
