@@ -241,6 +241,10 @@ final class CloudSinging: @unchecked Sendable {
                 return
             }
             self?.lock.withLock { self?.failures = 0 }
+            if let engine = body["engine"] as? String {
+                let slow = engine != "whisper"
+                Self.engineLock.withLock { Self.firstChoiceIsSlow = slow }
+            }
             var used = body
             var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
@@ -311,15 +315,30 @@ final class CloudSinging: @unchecked Sendable {
     /// The online listener first tries the clearest hearing there is, which can take 20 s
     /// and more when it's busy; Whisper alone (`engine=whisper`) answers in a second or two.
     static let hedgeAfter: TimeInterval = 5
+    private static let engineLock = NSLock()
+    /// Whether the server's own choice of engine answered as the slower one last time.
+    nonisolated(unsafe) private static var firstChoiceIsSlow = true
 
     /// The reply and its status. With `hedgeAfter`, the same request goes to Whisper alone
     /// if there's no answer by then, and the first good answer is used.
     static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int)? {
         func fetch(_ r: URLRequest) async -> (Data, Int)? {
-            guard let (data, response) = try? await URLSession.shared.data(for: r) else { return nil }
-            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            do {
+                let (data, response) = try await URLSession.shared.data(for: r)
+                return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            } catch {
+                let e = error as NSError
+                // A racer let go once the other answered isn't a failure worth noting.
+                if !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) {
+                    print("[Undersong] singing online: request error \(e.domain) \(e.code): \(e.localizedDescription)")
+                }
+                return nil
+            }
         }
-        guard let delay, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        // Only while the server's first choice is the slower engine: when it's Whisper
+        // already, a second request would only add to its load.
+        let racing = engineLock.withLock { firstChoiceIsSlow }
+        guard let delay, racing, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request) }
         parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "engine", value: "whisper")]
         var whisper = request
@@ -418,9 +437,15 @@ final class CloudSinging: @unchecked Sendable {
     /// A stock phrase alone, from a clip Whisper wasn't sure held speech (its language
     /// guess unsure) or that was barely there: made up, though the words are real ones.
     static func isStockAlone(_ text: String, level: Double, languageProbability: Double?) -> Bool {
-        guard stockAlone.contains(TextNormalizer.normalize(text)) else { return false }
+        let folded = TextNormalizer.normalize(text)
+        if noiseAlone.contains(folded) { return true }
+        guard stockAlone.contains(folded) else { return false }
         return level < 0.01 || (languageProbability ?? 1) < 0.5
     }
+
+    /// What Whisper writes for music or noise with no voice ("موسیقی", "music", and a
+    /// string it gives for plain noise): never a clip's only words when someone speaks.
+    static let noiseAlone = ["music", "موسیقی", "موسيقى", "موسیقی ملایم", "pym jbz"].map(TextNormalizer.normalize)
 
     /// Whisper, given the last line as context, writes it (or its end) again over a clip
     /// with no clear voice: the whole clip a run of that line's words in its order.
