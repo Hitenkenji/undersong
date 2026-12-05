@@ -1,0 +1,903 @@
+import AVFoundation
+import UndersongCore
+
+/// "Recognise singing online": sends short clips of the music to Undersong's backend,
+/// where Whisper writes down the sung words (`POST /v1/transcribe`). Apple's speech
+/// recognition is made for talking and can't follow singing over music; Whisper can,
+/// and the words then name the song (a mashup's parts, or songs Shazam doesn't know).
+///
+/// Off unless the listener turns it on in Settings. Clips are sent only while Undersong
+/// is trying to name a song, and the backend doesn't keep them.
+final class CloudSinging: @unchecked Sendable {
+    /// Heard words, stamped on the session clock across the clip they came from.
+    var onWords: (@Sendable ([HeardWord]) -> Void)?
+    /// Set by the session: true while a song needs naming and the listener allowed it.
+    var isWanted = false
+    var language: String?
+    /// The current song's words (when it's known but not yet placed, or a remix): Whisper
+    /// hears faint singing through a heavy beat far better when it knows the vocabulary.
+    var prompt: String?
+    /// The song (or video title) this is from, and the line heard just before: they help
+    /// the online listener make out the words.
+    var songTitle: String?
+    var before: String?
+    /// How long the sound took to reach us (mic or the phone's own sound), set by the session.
+    var latency: TimeInterval = 0
+    /// Captions: every so often the same clip goes once more with no language given, so
+    /// Whisper says which language is spoken (a video can be in any of them). Its words
+    /// aren't used: the clip in the expected language is the one shown.
+    var probesLanguage = false
+    /// The language Whisper heard (its code, "ur"), and how sure it was when it says.
+    /// With the clip's words, as heard in that language.
+    var onLanguage: (@Sendable (String, Double?, String) -> Void)?
+    /// Whether a clip that reads like the Quran is heard again as Arabic (captions). Songs
+    /// aren't: an Urdu song's Quranic words don't make it a recitation.
+    var rehearsQuran = true
+    private var lastProbe: TimeInterval = -1000
+    /// Whether a clip that reads like the prompt's word list is dropped (see `repeatsPrompt`).
+    var checksPromptEcho = true
+    /// Captions: whether text heard in another language may be a recitation (words of the
+    /// Quran written in Urdu letters, or half lost). Such a clip is heard again as Arabic.
+    /// Given whether a recitation was heard lately (`recitationNearby`).
+    var looksQuranic: (@Sendable (String, Bool) -> Bool)?
+    /// Set by the session: a recitation's opening or ayahs were heard lately, so a clip with
+    /// fewer of the Quran's words may be its next ayah.
+    var recitationNearby = false
+    /// Set by the session while it follows a recitation with a translation read after each
+    /// ayah: heard in the translation's language, a clip with the next ayah in it can drop
+    /// the ayah ("ونيسرك لليسرى" went unheard inside a clip of Urdu), so each clip with
+    /// words in it is heard as Arabic too.
+    var expectsAyah = false
+    /// Whether the clip heard again as Arabic is recited all through: then it's the one
+    /// shown. Otherwise (an ayah and a translation of it in one clip) the clip as first heard
+    /// is shown, and the Arabic goes to `onArabic`, only to find the ayah in it.
+    var isRecitation: (@Sendable (String) -> Bool)?
+    var onArabic: (@Sendable ([HeardWord]) -> Void)?
+    static let probeEvery: TimeInterval = 15
+
+    static let sampleRate = 16_000.0
+    /// Seconds of sound per clip, set by the session.
+    var clipSeconds = 8.0
+    /// Captions: nothing said is lost. While a reply is slow or a clip failed, up to
+    /// `longestClip` of sound is held and goes in the next clip, and a failed one is tried
+    /// again within seconds (not after a minute, with what was said meanwhile dropped).
+    var keepsEverything = false
+    /// The server takes up to 600 KB of WAV, about 18.7 s.
+    static let longestClip = 18.0
+    /// Captions of talk (not a recitation being followed, whose clips keep a steady pace):
+    /// a clip ends where the speaker pauses, so it holds whole phrases. Whisper hears a
+    /// sentence cut at a fixed 5 s about twice as badly as the whole of it. Set by the session.
+    var cutsAtPauses = false
+    /// Talk clips after the first: seconds of the sound before each clip sent with it, so
+    /// the words at a cut are heard in context (the server leaves out what's said in them).
+    /// Off until measured to help; test builds take it from UNDERSONG_TALK_CONTEXT.
+    var contextSeconds: TimeInterval = CloudSinging.defaultContext
+    static var defaultContext: TimeInterval {
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_TALK_CONTEXT"].flatMap(Double.init), given >= 0, given <= 5 {
+            return given
+        }
+        #endif
+        return 0
+    }
+    static let phrase = PhraseCuts.current
+    /// The first two clips of talk, and the first two after a silence: cut sooner, so the
+    /// first words (or the ayah a recitation starts at) show sooner.
+    static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
+    /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
+    /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
+    var hearsQuietSpeech = false
+    /// Captions with the language still unknown: Whisper names the language of each clip.
+    /// Given that language's code, the one to hear the clip in instead, when it's written
+    /// differently for the listener (Urdu heard as Hindi is written in Devanagari): the clip
+    /// is then heard again in that one.
+    var hearsAs: [String: String] = [:]
+    private let lock = NSLock()
+    private var samples: [Int16] = []
+    private var samplesEndClock: TimeInterval = 0
+    /// Samples heard since the last clip was cut.
+    private var unsent = 0
+    private var lastSent: TimeInterval = 0
+    /// Clips sent and not answered yet. Captions send the next clip while earlier ones are
+    /// still out (a slow reply mustn't hold up what's said meanwhile), and pass their words
+    /// on in the order they were said (see `answer`).
+    private var inFlight = 0
+    private var maxInFlight: Int { keepsEverything ? 4 : 1 }
+    private var sentCount = 0
+    private var passedOn = 0
+    private var answered: [Int: (at: TimeInterval, pass: () -> Void)] = [:]
+    /// How long a reply waits for a slower one sent before it: then that one is let go.
+    static let orderWait: TimeInterval = 12
+    /// Clips cut since listening began, and the length of the first two in captions.
+    private var clipsThisRun = 0
+    static let firstClip: TimeInterval = 3
+
+    /// Captions: opens the connection and wakes the server's listener with half a second
+    /// of silence before the first clip, so the first words don't wait on that (the first
+    /// replies took twice as long as the rest).
+    func warmUp() {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")]
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = Self.wav([Int16](repeating: 0, count: Int(Self.sampleRate) / 2))
+        Task {
+            let started = SessionClock.now
+            _ = try? await URLSession.shared.data(for: request)
+            print("[Undersong] singing online: warmed up in \(String(format: "%.1f", SessionClock.now - started)) s")
+        }
+    }
+    private var converter: AVAudioConverter?
+    private var failures = 0
+    private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: CloudSinging.sampleRate, channels: 1, interleaved: true)!
+    /// The mic and the phone's own sound arrive on different threads.
+    private let appendLock = NSLock()
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        appendLock.lock()
+        defer { appendLock.unlock() }
+        guard isWanted else {
+            lock.withLock {
+                samples.removeAll(keepingCapacity: true)
+                unsent = 0
+                clipsThisRun = 0
+            }
+            return
+        }
+        if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
+        guard let converter else { return }
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let data = out.int16ChannelData else { return }
+        let now = SessionClock.now
+        let clip: (samples: [Int16], held: Int, leadIn: Int)? = lock.withLock {
+            // No sound came for a while (the phone's sound stops arriving when nothing plays):
+            // what's held is from before that, and mustn't be sent with what's said next.
+            if now - samplesEndClock > 2, !samples.isEmpty {
+                samples.removeAll(keepingCapacity: true)
+                unsent = 0
+                // Talk after a silence starts afresh: its first phrases go sooner.
+                if cutsAtPauses { clipsThisRun = 0 }
+            }
+            samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+            unsent += Int(out.frameLength)
+            // Captions: the first words on screen sooner, from two shorter clips first.
+            let seconds = keepsEverything && clipsThisRun < 2 ? min(clipSeconds, Self.firstClip) : clipSeconds
+            let keep = Int(seconds * Self.sampleRate)
+            let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
+            if samples.count > hold { samples.removeFirst(samples.count - hold) }
+            samplesEndClock = now
+            // Talk: a clip from the last cut to where the speaker pauses (see `PhraseCuts`), the
+            // first two sooner, so the first words come quickly without being cut mid-phrase.
+            if cutsAtPauses, keepsEverything, failures == 0 {
+                let rate = Self.sampleRate
+                var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
+                guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
+                // Speech after a silence (a video's pause, the room between turns): the hush
+                // before the first word isn't part of the phrase. All but half a second of it
+                // is let go, so the first words go as soon as they make a phrase rather than
+                // with the silence counted as one (and the recogniser isn't handed seconds of
+                // nothing to make words up in).
+                // (Only a second and more of it: a shorter one is the pause between words.)
+                let silence = Self.hushAtStart(of: samples, span: min(samples.count, unsent))
+                let hush = silence >= 1 ? Int(silence * rate) - Int(0.5 * rate) : 0
+                if hush > 0 {
+                    unsent -= hush
+                    // Two seconds and more of it: talk after a pause, or a new turn, starts
+                    // afresh, its first phrases sooner.
+                    if hush >= Int(1.5 * rate) {
+                        clipsThisRun = 0
+                        rule = Self.firstPhrases
+                    }
+                    guard unsent >= Int(rule.shortest * rate) else { return nil }
+                }
+                let take = min(samples.count, unsent)
+                var cut: Int
+                if take >= Int(rule.longest * rate) {
+                    cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
+                } else {
+                    guard let pause = Self.pauseAtEnd(of: samples, span: take),
+                          pause >= (take < Int(rule.longPauseUntil * rate) ? rule.longPause : rule.shortPause) else { return nil }
+                    // Into the pause by up to 0.2 s: the clip ends on the hush after the last
+                    // word, and the next one starts with the rest of it.
+                    let quiet = Int(pause * rate)
+                    cut = samples.count - quiet + min(quiet / 2, Int(0.2 * rate))
+                }
+                cut = max(samples.count - take + 1, min(samples.count, cut))
+                inFlight += 1
+                clipsThisRun += 1
+                lastSent = now
+                unsent = samples.count - cut
+                // The end of what came before, heard again for context (see `contextSeconds`);
+                // not across a silence.
+                let leadIn = clipsThisRun > 1 && hush <= 0 ? min(Int(contextSeconds * rate), samples.count - take) : 0
+                return (Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn)
+            }
+            let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
+            guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
+            inFlight += 1
+            clipsThisRun += 1
+            lastSent = now
+            if failures > 0, !keepsEverything {
+                unsent = 0
+                return (Array(samples.suffix(keep)), 0, 0)
+            }
+            // Everything since the last clip, when the last one took a while to come back:
+            // otherwise the words said meanwhile are never heard (up to two clips' worth).
+            let take = min(samples.count, max(keep, unsent))
+            // Cut at the quietest moment of its last 45%, so a word (or an ayah and the
+            // translation read after it) isn't split between two clips: what follows the cut
+            // starts the next one. Quick speech can go a second and more without a pause.
+            let cut = Self.quietestPoint(in: samples, from: samples.count - take * 45 / 100)
+            unsent = samples.count - cut
+            return (Array(samples[(samples.count - take)..<cut]), samples.count - cut, 0)
+        }
+        if let clip { send(clip.samples, endingAt: now - Double(clip.held) / Self.sampleRate, leadIn: clip.leadIn) }
+    }
+
+    /// Talk: what's held since the last cut, once no sound has come for a moment (the
+    /// phone's sound stops arriving in a silence; a video paused): sent now, rather than
+    /// waiting for a pause that's never measured, then dropped as stale when sound returns.
+    /// Called by the session several times a second.
+    func sendHeldTalk(at now: TimeInterval) {
+        let held: (clip: [Int16], end: TimeInterval)? = lock.withLock {
+            guard cutsAtPauses, keepsEverything, isWanted, !samples.isEmpty, inFlight < maxInFlight,
+                  unsent >= Int(0.5 * Self.sampleRate), now - samplesEndClock > 0.7 else { return nil }
+            let clip = Array(samples.suffix(min(samples.count, unsent)))
+            unsent = 0
+            inFlight += 1
+            // What's said after this silence starts afresh: its first phrases go sooner.
+            clipsThisRun = 0
+            lastSent = now
+            return (clip, samplesEndClock)
+        }
+        if let held { send(held.clip, endingAt: held.end) }
+    }
+
+    /// The middle of the quietest 150 ms from `start` to the end of `samples` (the end itself
+    /// when there's less than that). A pause between words lasts that long; the hush of a
+    /// consonant inside a word doesn't, so a clip isn't cut mid-word.
+    static func quietestPoint(in samples: [Int16], from start: Int) -> Int {
+        let frame = Int(sampleRate * 0.03), span = 5
+        guard start >= 0, start + frame * span < samples.count else { return samples.count }
+        var energies: [Int] = []
+        var i = start
+        while i + frame <= samples.count {
+            var energy = 0
+            for k in i..<(i + frame) {
+                let x = Int(samples[k])
+                energy += x * x
+            }
+            energies.append(energy)
+            i += frame
+        }
+        var sum = energies.prefix(span).reduce(0, +)
+        var best = sum, bestFirst = 0
+        for first in 1..<max(1, energies.count - span + 1) {
+            sum += energies[first + span - 1] - energies[first - 1]
+            if sum < best { best = sum; bestFirst = first }
+        }
+        return start + bestFirst * frame + span * frame / 2
+    }
+
+    /// How long the end of `samples` has been a pause, in seconds (a multiple of 30 ms),
+    /// judged against the voice in its last `span` samples (see `momentsAndQuiet`). Nil when
+    /// there's no voice in the span (silence, or a steady hum).
+    static func pauseAtEnd(of samples: [Int16], span: Int) -> TimeInterval? {
+        guard let moments = momentsAndQuiet(of: samples, span: span) else { return nil }
+        var frames = 0
+        for level in moments.levels.reversed() {
+            guard level < moments.quiet else { break }
+            frames += 1
+        }
+        return Double(frames) * 0.03
+    }
+
+    /// How long the last `span` samples are silent before the first word, in seconds (a
+    /// multiple of 30 ms): 0 when there's no voice in them to judge by. Silent is near the
+    /// floor (the room's hiss, or the phone's digital silence), not merely under the voice:
+    /// judged against the voice, a sentence's soft start counted as hush once louder words
+    /// came after it, and was let go a little more at each look (3 s of speech after a
+    /// pause were lost).
+    static func hushAtStart(of samples: [Int16], span: Int) -> TimeInterval {
+        guard let moments = momentsAndQuiet(of: samples, span: span) else { return 0 }
+        let silent = min(moments.quiet, max(moments.hush * 3, 0.0015))
+        var frames = 0
+        for level in moments.levels {
+            guard level < silent else { break }
+            frames += 1
+        }
+        return Double(frames) * 0.03
+    }
+
+    /// The level of each 30 ms of the last `span` samples, and the level a moment is quiet
+    /// under: the geometric mean of the voice (the loudest fifth of the moments) and the hush
+    /// (the quietest fifth, taken as no less than a thirtieth of the voice: the phone's own
+    /// sound is digital silence between words). Nil when no voice stands out of the hush.
+    static func momentsAndQuiet(of samples: [Int16], span: Int) -> (levels: [Double], quiet: Double, hush: Double)? {
+        let frame = Int(sampleRate * 0.03)
+        let count = min(samples.count, span) / frame
+        guard count >= 20 else { return nil }
+        var levels: [Double] = []
+        levels.reserveCapacity(count)
+        var i = samples.count - count * frame
+        while i + frame <= samples.count {
+            var sum = 0.0
+            for k in i..<(i + frame) { let x = Double(samples[k]); sum += x * x }
+            levels.append((sum / Double(frame)).squareRoot() / 32768)
+            i += frame
+        }
+        let sorted = levels.sorted(by: >)
+        let fifth = max(1, count / 5)
+        let voice = sorted.prefix(fifth).reduce(0, +) / Double(fifth)
+        let hush = sorted.suffix(fifth).reduce(0, +) / Double(fifth)
+        guard voice >= 0.001, voice >= hush * 2.5 else { return nil }
+        return (levels, (voice * max(hush, voice / 30)).squareRoot(), hush)
+    }
+
+    /// `leadIn`: samples at the start that the clip before held already, sent for context;
+    /// the server leaves out what was said in them.
+    private func send(_ clip: [Int16], endingAt end: TimeInterval, leadIn: Int = 0) {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else {
+            lock.withLock { inFlight -= 1 }
+            return
+        }
+        var query: [URLQueryItem] = []
+        if let language { query.append(URLQueryItem(name: "language", value: language)) }
+        let prompt = self.prompt
+        let before = self.before
+        if let prompt, !prompt.isEmpty { query.append(URLQueryItem(name: "prompt", value: prompt)) }
+        if let title = songTitle, !title.isEmpty { query.append(URLQueryItem(name: "song", value: String(title.prefix(200)))) }
+        if let before, !before.isEmpty { query.append(URLQueryItem(name: "before", value: String(before.prefix(200)))) }
+        // Talk, not singing or a recitation: the server hears it with the engine best at talk
+        // in its language (Scribe for Urdu and Hindi, Whisper where that's as good).
+        if cutsAtPauses { query.append(URLQueryItem(name: "kind", value: "talk")) }
+        if leadIn > 0 { query.append(URLQueryItem(name: "context", value: String(format: "%.2f", Double(leadIn) / Self.sampleRate))) }
+        if !query.isEmpty { components.queryItems = query }
+        guard let url = components.url else {
+            lock.withLock { inFlight -= 1 }
+            return
+        }
+        // The same clip heard as Arabic, without the hints in the spoken language.
+        var arabic = components
+        arabic.queryItems = (components.queryItems ?? []).filter { $0.name == "song" || $0.name == "context" } + [URLQueryItem(name: "language", value: "ar")]
+        let arabicURL = language == "ar" ? nil : arabic.url
+        // Captions: a late reply is still the words said, and later clips aren't waiting on it.
+        var request = URLRequest(url: url, timeoutInterval: keepsEverything ? 40 : 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = Self.wav(Self.withoutBass(clip))
+        // How loud the new sound is (not the lead-in, heard already).
+        let fresh = leadIn > 0 ? Array(clip[min(leadIn, clip.count)...]) : clip
+        var sum = 0.0
+        for sample in fresh { let x = Double(sample); sum += x * x }
+        let rms = (sum / Double(max(1, fresh.count))).squareRoot() / 32768
+        // Near silence (a pause, a quiet bridge): the hearing engines make words up in it.
+        let levels = hearsQuietSpeech ? Self.voiceAndFloor(fresh) : (voice: 0.0, floor: 0.0)
+        let voice = levels.voice, hush = levels.floor
+        // A quiet voice still rises well above the hush between its words; room tone and
+        // hum stay level.
+        // (A soft voice in a video, its pauses digital silence, is as low as 0.0012. Someone
+        // speaking softly across a room is under 3 times the hiss between their words;
+        // steady hiss or hum on its own stays under 1.5.)
+        let risesFromHush = voice >= 0.0012 && voice >= hush * 2.5
+        guard rms >= 0.006 || voice >= Self.quietVoice || risesFromHush else {
+            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice)), hush \(String(format: "%.4f", hush))), not sent")
+            // Look again in a second rather than a whole clip's time: someone starting to
+            // speak after a pause is heard as soon as there's enough of it.
+            let again = clipSeconds - 1
+            lock.withLock {
+                inFlight -= 1
+                if keepsEverything {
+                    lastSent -= again
+                    // Talk: a silence, so what's said next starts afresh (its first phrases
+                    // go sooner, rather than waiting for a full one after the pause).
+                    clipsThisRun = cutsAtPauses ? 0 : max(0, clipsThisRun - 1)
+                }
+            }
+            return
+        }
+        print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))\(leadIn > 0 ? String(format: ", lead-in %.1f s", Double(leadIn) / Self.sampleRate) : "")")
+        let auto = language == nil
+        if !auto, probesLanguage {
+            // UnderSong: its first clips too, so a recitation is known within seconds.
+            let due: Bool = lock.withLock {
+                guard end - lastProbe >= Self.probeEvery || (!keepsEverything && clipsThisRun <= 3) else { return false }
+                lastProbe = end
+                return true
+            }
+            // UnderSong only listens for a recitation this way: heard as Arabic, rather than
+            // in whatever language Whisper makes of it (a melodic recitation came back as
+            // "en 40%", "en 57%", and the sung language writes it out in Devanagari).
+            if due { probeLanguage(request.httpBody, base: base, asArabic: !keepsEverything && language != "ar") }
+        }
+        let start = end - latency - Double(clip.count) / Self.sampleRate
+        let samplesSent = clip.count - leadIn
+        let seq: Int = lock.withLock {
+            sentCount += 1
+            return sentCount
+        }
+        // Captions: a slow reply is raced by Whisper alone after a few seconds.
+        let hedge: TimeInterval? = keepsEverything ? Self.hedgeAfter : nil
+        let arabicRequest: URLRequest? = arabicURL.map { url in
+            var again = request
+            again.url = url
+            return again
+        }
+        // Near a recitation, and for the first clips after a silence (Capiche is opened on a
+        // recitation as often as on a talk), the clip is heard as Arabic at the same time,
+        // rather than once the first reply turns out recited: the ayah is placed a round trip
+        // (2 to 3 s) sooner. Let go when the first reply isn't the Quran.
+        let early = lock.withLock { clipsThisRun <= 2 }
+        let speculates = rehearsQuran && (recitationNearby || expectsAyah || early)
+        let speculative: Task<(Data, Int)?, Never>? = speculates
+            ? arabicRequest.map { again in Task { await Self.reply(to: again, hedgeAfter: hedge) } } : nil
+        Task { [weak self] in
+            // What to pass on, once every clip sent before this one has been.
+            var pass: (() -> Void)?
+            defer { self?.answer(seq, pass) }
+            // Not wanted after all (the first reply isn't recited, or failed): let it go.
+            defer { speculative?.cancel() }
+            guard let (data, status) = await Self.reply(to: request, hedgeAfter: hedge) else {
+                self?.noteFailure("network", samples: samplesSent, seq: seq)
+                return
+            }
+            guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                self?.noteFailure("HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(100) ?? "")", samples: status == 413 ? 0 : samplesSent, seq: seq)
+                return
+            }
+            self?.lock.withLock { self?.failures = 0 }
+            if let engine = body["engine"] as? String {
+                let slow = engine != "whisper"
+                Self.engineLock.withLock { Self.firstChoiceIsSlow = slow }
+            }
+            var used = body
+            var text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            print("[Undersong] singing online (\(body["engine"] as? String ?? "?"), \(body["language"] as? String ?? "?")): \(text.prefix(80))")
+            // The language wasn't known, and Whisper heard one the listener reads in other
+            // letters (Urdu heard as Hindi): heard again in the listener's.
+            if auto, let heardCode = body["language"] as? String, let wanted = self?.hearsAs[heardCode], wanted != heardCode {
+                var again = request
+                var asWanted = components
+                asWanted.queryItems = (components.queryItems ?? []).filter { $0.name != "language" } + [URLQueryItem(name: "language", value: wanted)]
+                again.url = asWanted.url
+                if let (data, status) = await Self.reply(to: again, hedgeAfter: hedge), status == 200,
+                   let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let wantedText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    print("[Undersong] singing online: heard as \(heardCode), again as \(wanted): \(wantedText.prefix(80))")
+                    used = heard
+                    used["language"] = heardCode
+                    used["languageProbability"] = body["languageProbability"]
+                    text = wantedText
+                }
+            }
+            // A recitation heard in another language (Urdu letters, or half of it lost): heard
+            // again as Arabic, and that's what's used. Near a recitation, a clip with sound in
+            // it that comes back as a word or two (a short ayah between translations, which
+            // Urdu hearing drops: "سنقرئك فلا تنسى" came back as "لب") is heard again too.
+            let nearby = self?.recitationNearby ?? false
+            let sparse = nearby && clip.count >= 3 * Int(Self.sampleRate) && text.split(separator: " ").count <= 2
+            let ayahDue = (self?.expectsAyah ?? false) && !text.isEmpty && clip.count >= 2 * Int(Self.sampleRate)
+            let rehears = self?.rehearsQuran ?? false
+            if let arabicRequest, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
+                // With no Arabic hearing under way already: an ayah in the first reply (in Urdu's
+                // letters, say) is lined up with the Quran now, while it's heard again.
+                if speculative == nil, !text.isEmpty, self?.isRecitation?(text) == true {
+                    let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+                    if !words.isEmpty { self?.onArabic?(words) }
+                }
+                var reheard: (Data, Int)?
+                if let speculative { reheard = await speculative.value } else { reheard = await Self.reply(to: arabicRequest, hedgeAfter: hedge) }
+                if let (data, status) = reheard, status == 200,
+                   let heard = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let arabicText = (heard["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !arabicText.isEmpty,
+                   !Self.isMadeUp(arabicText), !Self.mixesScripts(arabicText) {
+                    if self?.isRecitation?(arabicText) ?? true {
+                        print("[Undersong] singing online: heard again as Arabic: \(arabicText.prefix(80))")
+                        used = heard
+                        text = arabicText
+                    } else {
+                        print("[Undersong] singing online: heard again as Arabic, partly recited: \(arabicText.prefix(80))")
+                        let words = Self.words(in: heard, text: arabicText, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+                        if !words.isEmpty { self?.onArabic?(words) }
+                    }
+                }
+            }
+            // Sent with no language: Whisper said which one it heard.
+            if auto, self?.probesLanguage == true,
+               let heard = body["language"] as? String, !text.isEmpty {
+                self?.onLanguage?(heard, (body["languageProbability"] as? NSNumber)?.doubleValue, text)
+            }
+            // Whisper's made-up sign-offs over music ("ご視聴ありがとうございました"), or the word
+            // list it was given read back in its own order: not singing.
+            let echo = self?.checksPromptEcho ?? true
+            let sure = (used["languageProbability"] as? NSNumber)?.doubleValue
+            let captions = self?.keepsEverything ?? false
+            if Self.isMadeUp(text) || Self.isOnlyMusicTag(text) || Self.mixesScripts(text) || (echo && Self.repeatsPrompt(text, prompt: prompt))
+                || Self.loopsOverQuiet(text, level: rms) || Self.isStockAlone(text, level: rms, languageProbability: sure)
+                || (captions && Self.echoes(text, before: before)) {
+                print("[Undersong] singing online: ignored a made-up phrase")
+                return
+            }
+            let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
+            if !words.isEmpty { pass = { [weak self] in self?.onWords?(words) } }
+        }
+    }
+
+    /// The online listener first tries the clearest hearing there is, which can take 20 s
+    /// and more when it's busy; Whisper alone (`engine=whisper`) answers in a second or two.
+    static let hedgeAfter: TimeInterval = 5
+    private static let engineLock = NSLock()
+    /// Whether the server's own choice of engine answered as the slower one last time. Not
+    /// until a reply says so: while the server is waking up, racing Whisper with itself only
+    /// doubled the load (the first replies took 10 s).
+    nonisolated(unsafe) private static var firstChoiceIsSlow = false
+
+    /// The reply and its status. With `hedgeAfter`, the same request goes to Whisper alone
+    /// if there's no answer by then, and the first good answer is used.
+    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int)? {
+        func fetch(_ r: URLRequest) async -> (Data, Int)? {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: r)
+                return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            } catch {
+                let e = error as NSError
+                // A racer let go once the other answered isn't a failure worth noting.
+                if !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) {
+                    print("[Undersong] singing online: request error \(e.domain) \(e.code): \(e.localizedDescription)")
+                }
+                return nil
+            }
+        }
+        // Only while the server's first choice is the slower engine: when it's Whisper
+        // already, a second request would only add to its load.
+        let racing = engineLock.withLock { firstChoiceIsSlow }
+        guard let delay, racing, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request) }
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "engine", value: "whisper")]
+        var whisper = request
+        whisper.url = parts.url
+        return await withTaskGroup(of: (Data, Int)?.self) { group in
+            group.addTask { await fetch(request) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(delay))
+                if Task.isCancelled { return nil }
+                return await fetch(whisper)
+            }
+            var result: (Data, Int)?
+            for await answer in group {
+                if let answer, answer.1 == 200 {
+                    result = answer
+                    break
+                }
+                if result == nil { result = answer }
+            }
+            group.cancelAll()
+            return result
+        }
+    }
+
+    /// A clip's reply came (or failed): its words are passed on once every clip sent before
+    /// it has been, or once it has waited `orderWait` for a slower one, which is let go.
+    private func answer(_ seq: Int, _ pass: (() -> Void)?) {
+        let now = SessionClock.now
+        var late = false
+        let ready: [() -> Void] = lock.withLock {
+            inFlight = max(0, inFlight - 1)
+            guard seq > passedOn else {
+                late = pass != nil
+                return []
+            }
+            answered[seq] = (now, pass ?? {})
+            if let oldest = answered.values.map({ $0.at }).min(), now - oldest > Self.orderWait,
+               let first = answered.keys.min(), first > passedOn + 1 {
+                passedOn = first - 1
+            }
+            var out: [() -> Void] = []
+            while let next = answered.removeValue(forKey: passedOn + 1) {
+                passedOn += 1
+                out.append(next.pass)
+            }
+            return out
+        }
+        if late { print("[Undersong] singing online: a reply came after later ones were shown: left out") }
+        for p in ready { p() }
+    }
+
+    /// The clip once more, with no language and no hints, only to hear which language it's in.
+    private func probeLanguage(_ wav: Data?, base: URL, asArabic: Bool = false) {
+        guard let wav, var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")] + (asArabic ? [URLQueryItem(name: "language", value: "ar")] : [])
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = wav
+        Task { [weak self] in
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let heard = asArabic ? "ar" : (body["language"] as? String) else { return }
+            let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !Self.isMadeUp(text) else { return }
+            let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
+            print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
+                  : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
+            self?.onLanguage?(heard, probability, text)
+        }
+    }
+
+    static let madeUpPhrases = ["ご視聴ありがとうございました", "ご覧いただきありがとうございます", "チャンネル登録",
+                                "thank you for watching", "thanks for watching", "please subscribe", "subscribe to",
+                                "subtitles by", "amara.org", "字幕", "спасибо за просмотр", "продолжение следует",
+                                "देखने के लिए धन्यवाद", "सब्सक्राइब",
+                                // Arabic and Urdu: "subscribe to the channel", "thanks for watching",
+                                // and a subtitler's credit Whisper learnt from films.
+                                "اشتركوا في القناة", "اشترك في القناة", "الاشتراك في القناة", "شكرا للمشاهدة",
+                                "شكرا على المشاهدة", "نانسي قنقر", "سبسکرائب", "سبسکرائیب",
+                                // Subtitle credits and sign-offs in the other languages heard.
+                                "altyazı m.k", "izlediğiniz için teşekkür", "abone olmayı unutmayın", "sous-titres réalisés",
+                                "sous-titrage", "merci d'avoir regardé", "subtítulos realizados", "subtitulado por",
+                                "gracias por ver el video", "legendas pela comunidade", "obrigado por assistir",
+                                "시청해주셔서 감사합니다", "구독과 좋아요", "mbc 뉴스", "请不吝点赞", "订阅", "субтитры сделал",
+                                "субтитры создавал", "редактор субтитров", "terima kasih telah menonton",
+                                "دیکھنے کا شکریہ", "obuna bo'ling"]
+
+    /// What Whisper writes for a clip with no voice in it, on its own: "Thank you.", "you".
+    static let stockAlone = ["thank you", "thanks", "you", "bye", "thank you very much", "teşekkürler",
+                             "teşekkür ederim", "merci", "gracias", "obrigado", "شكرا", "спасибо", "감사합니다",
+                             "谢谢", "ありがとうございました", "terima kasih"].map(TextNormalizer.normalize)
+
+    /// A stock phrase alone, from a clip Whisper wasn't sure held speech (its language
+    /// guess unsure) or that was barely there: made up, though the words are real ones.
+    static func isStockAlone(_ text: String, level: Double, languageProbability: Double?) -> Bool {
+        let folded = TextNormalizer.normalize(text)
+        if noiseAlone.contains(folded) { return true }
+        guard stockAlone.contains(folded) else { return false }
+        return level < 0.01 || (languageProbability ?? 1) < 0.5
+    }
+
+    /// What Whisper writes for music or noise with no voice ("موسیقی", "music", and a
+    /// string it gives for plain noise): never a clip's only words when someone speaks.
+    static let noiseAlone = ["music", "موسیقی", "موسيقى", "موسیقی ملایم", "pym jbz"].map(TextNormalizer.normalize)
+
+    /// Whisper, given the last line as context, writes it (or its end) again over a clip
+    /// with no clear voice: the whole clip a run of that line's words in its order.
+    static func echoes(_ text: String, before: String?) -> Bool {
+        guard let before else { return false }
+        let heard = TextNormalizer.tokens(text), last = TextNormalizer.tokens(before)
+        guard heard.count >= 2, heard.count <= last.count else { return false }
+        for i in 0...(last.count - heard.count) where Array(last[i..<(i + heard.count)]) == heard { return true }
+        return false
+    }
+
+    /// One or two words over and over ("झाल झाल झाल झाल") from a quiet clip: the engine
+    /// looping on nothing. A loud clip can really be a chorus ("haare haare haare").
+    static func loopsOverQuiet(_ text: String, level: Double) -> Bool {
+        let tokens = TextNormalizer.tokens(text)
+        guard tokens.count >= 3 else { return false }
+        let distinct = Set(tokens).count
+        if distinct <= 2, level < 0.03 { return true }
+        // A long run of one word is a loop at any level.
+        return tokens.count >= 8 && Double(distinct) / Double(tokens.count) < 0.2
+    }
+
+    /// Whisper sometimes writes out its prompt when it hears no voice. The prompt is the
+    /// song's words in alphabetical order, so a run of them in that order is the prompt.
+    static func repeatsPrompt(_ text: String, prompt: String?) -> Bool {
+        guard let prompt, !prompt.isEmpty else { return false }
+        let order = Dictionary(TextNormalizer.tokens(prompt).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let positions = TextNormalizer.tokens(text).compactMap { order[$0] }
+        guard positions.count >= 5 else { return false }
+        let rising = zip(positions, positions.dropFirst()).filter { $0 < $1 }.count
+        return Double(rising) >= Double(positions.count - 1) * 0.8
+    }
+
+    /// Whisper's tag for sound without words, written as the whole clip: "موسیقی", "[Music]",
+    /// "(موسيقى)". As a word in a sentence it's real and stays.
+    static func isOnlyMusicTag(_ text: String) -> Bool {
+        let words = TextNormalizer.tokens(text)
+        return !words.isEmpty && words.count <= 2
+            && words.allSatisfy { ["موسیقی", "music", "musique", "musica", "संगीत", "شکرا", "شکریه"].contains($0) }
+    }
+
+    /// A word written half in Arabic letters and half in Latin ones ("الصلاةittية"): Whisper
+    /// making something up over a pause.
+    static func mixesScripts(_ text: String) -> Bool {
+        text.split(separator: " ").contains { word in
+            let scalars = word.unicodeScalars
+            return scalars.contains { (0x0600...0x06FF).contains($0.value) }
+                && scalars.contains { (0x41...0x5A).contains($0.value) || (0x61...0x7A).contains($0.value) }
+        }
+    }
+
+    /// The phrases with letter shapes and marks folded ("شكراً" as "شكرا").
+    private static let madeUpFolded = madeUpPhrases.map(TextNormalizer.normalize).filter { !$0.isEmpty }
+
+    static func isMadeUp(_ text: String) -> Bool {
+        let t = text.lowercased(), folded = TextNormalizer.normalize(text)
+        return madeUpPhrases.contains { t.contains($0) } || madeUpFolded.contains { folded.contains($0) }
+    }
+
+    /// The heard words with their times: Whisper's own word times when it gave them, else
+    /// its phrase times, else spread evenly over the clip.
+    static func words(in body: [String: Any], text: String, clipStart: TimeInterval, clipEnd: TimeInterval) -> [HeardWord] {
+        if let timed = body["words"] as? [[String: Any]], !timed.isEmpty {
+            let words = timed.compactMap { w -> HeardWord? in
+                guard let text = w["w"] as? String, let s = (w["s"] as? NSNumber)?.doubleValue else { return nil }
+                return HeardWord(text: text, time: clipStart + s)
+            }
+            if !words.isEmpty { return words }
+        }
+        if let segments = body["segments"] as? [[String: Any]], !segments.isEmpty {
+            let words = segments.flatMap { seg -> [HeardWord] in
+                guard let t = seg["t"] as? String, let s = (seg["s"] as? NSNumber)?.doubleValue else { return [] }
+                let e = (seg["e"] as? NSNumber)?.doubleValue ?? s
+                return OnDeviceSpeechWords.spread(t, from: clipStart + s, to: clipStart + max(s, e))
+            }
+            if !words.isEmpty { return words }
+        }
+        return OnDeviceSpeechWords.spread(text, from: clipStart, to: clipEnd)
+    }
+
+    /// `samples`: the failed clip's length, sent again with the next one (captions), when
+    /// no clip has been cut since: the next one then starts where it did. (A clip already
+    /// out after it holds the sound that followed, not the failed clip's.)
+    private func noteFailure(_ why: String, samples count: Int = 0, seq: Int? = nil) {
+        let n: Int = lock.withLock {
+            failures += 1
+            if keepsEverything, seq == nil || seq == sentCount { unsent += count }
+            return failures
+        }
+        if n <= 3 || n % 10 == 0 { print("[Undersong] singing online failed (\(n)): \(why)") }
+    }
+
+    /// A voice heard from across a room is quiet overall, its words louder than the pauses
+    /// around them: the level of the loudest fifth of the clip's 30 ms moments.
+    static func voiceLevel(_ clip: [Int16]) -> Double { voiceAndFloor(clip).voice }
+
+    /// The loudest fifth of the clip's 30 ms moments (the voice) and the quietest fifth
+    /// (the hush between words, or the room).
+    static func voiceAndFloor(_ clip: [Int16]) -> (voice: Double, floor: Double) {
+        let frame = Int(sampleRate * 0.03)
+        guard clip.count >= frame * 5 else { return (0, 0) }
+        var levels: [Double] = []
+        levels.reserveCapacity(clip.count / frame)
+        var i = 0
+        while i + frame <= clip.count {
+            var sum = 0.0
+            for k in i..<(i + frame) { let x = Double(clip[k]); sum += x * x }
+            levels.append((sum / Double(frame)).squareRoot() / 32768)
+            i += frame
+        }
+        let sorted = levels.sorted(by: >)
+        let fifth = max(1, levels.count / 5)
+        let loudest = sorted.prefix(fifth), quietest = sorted.suffix(fifth)
+        return (loudest.reduce(0, +) / Double(loudest.count), quietest.reduce(0, +) / Double(quietest.count))
+    }
+
+    /// Room hush on the mic stays under this in its loudest moments; a voice across a
+    /// table is over it.
+    static let quietVoice = 0.012
+
+    /// Takes out the bass below the voice (a remix's 808s and kick drum), which drowns the
+    /// singing for the listener online, and evens the level out. Two passes of a 2nd-order
+    /// Butterworth high-pass at 160 Hz, then the loudest peak brought to 90 %.
+    static func withoutBass(_ clip: [Int16]) -> [Int16] {
+        guard !clip.isEmpty else { return clip }
+        let sqrt2 = 2.0.squareRoot()
+        let w = tan(Double.pi * 160 / sampleRate)
+        let k = 1 / (1 + sqrt2 * w + w * w)
+        let b0 = k, b1 = -2 * k, b2 = k
+        let a1 = 2 * (w * w - 1) * k, a2 = (1 - sqrt2 * w + w * w) * k
+        var x = clip.map { Double($0) }
+        for _ in 0..<2 {
+            var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+            for i in x.indices {
+                let x0 = x[i]
+                let y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2 = x1; x1 = x0; y2 = y1; y1 = y0
+                x[i] = y0
+            }
+        }
+        let peak = x.reduce(0) { max($0, abs($1)) }
+        let gain = peak > 1 ? min(8, 0.9 * 32767 / peak) : 1
+        return x.map { Int16(max(-32767, min(32767, $0 * gain))) }
+    }
+
+    /// 16-bit mono PCM WAV.
+    static func wav(_ samples: [Int16]) -> Data {
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        let bytes = UInt32(samples.count * 2)
+        d.append("RIFF".data(using: .ascii)!); u32(36 + bytes)
+        d.append("WAVEfmt ".data(using: .ascii)!); u32(16); u16(1); u16(1)
+        u32(UInt32(sampleRate)); u32(UInt32(sampleRate) * 2); u16(2); u16(16)
+        d.append("data".data(using: .ascii)!); u32(bytes)
+        samples.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: $0.count * 2)) }
+        return d
+    }
+}
+
+/// Spreads a transcript's words evenly over the audio it came from.
+enum OnDeviceSpeechWords {
+    static func spread(_ text: String, from start: TimeInterval, to end: TimeInterval) -> [HeardWord] {
+        let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !parts.isEmpty else { return [] }
+        let step = max(0, end - start) / Double(parts.count)
+        return parts.enumerated().map { HeardWord(text: $1, time: start + step * Double($0)) }
+    }
+}
+
+/// Asks the backend which songs have these sung lines (`POST /v1/identify`). Lyrics
+/// databases only search titles, so this is how sung words become a song name. The
+/// answers are guesses: callers check each against its real lyrics.
+enum SongSuggester {
+    static func suggest(text: String, language: String?) async -> [SongIdentity] {
+        guard let base = CloudConfig.baseURL else { return [] }
+        var request = URLRequest(url: base.appendingPathComponent("v1/identify"), timeoutInterval: 25)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "language": language ?? ""])
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request) } catch {
+            print("[Undersong] song suggestions failed: \(error.localizedDescription)")
+            return []
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let songs = body["songs"] as? [[String: Any]] else {
+            print("[Undersong] song suggestions failed: HTTP \(status) \(String(data: data, encoding: .utf8)?.prefix(120) ?? "")")
+            return []
+        }
+        let found = songs.compactMap { s -> SongIdentity? in
+            guard let title = s["title"] as? String, !title.isEmpty else { return nil }
+            return SongIdentity(title: title, artist: s["artist"] as? String ?? "")
+        }
+        print("[Undersong] songs with these words: \(found.map { "\($0.title) / \($0.artist)" }.joined(separator: "; "))")
+        return found
+    }
+}
+
+/// Where talk clips end (captions): none shorter than `shortest` seconds; until
+/// `longPauseUntil` a clip waits for a pause of `longPause` (a sentence ending, a breath),
+/// then one of `shortPause` will do, and at `longest` it's cut at its quietest moment anyway.
+/// Test builds take others from UNDERSONG_PHRASE_CUTS, "4,8,12,0.5,0.25" in that order.
+struct PhraseCuts: Sendable {
+    var shortest: TimeInterval = 4
+    var longPauseUntil: TimeInterval = 8
+    var longest: TimeInterval = 12
+    var longPause: TimeInterval = 0.5
+    var shortPause: TimeInterval = 0.25
+
+    static var current: PhraseCuts {
+        var cuts = PhraseCuts()
+        #if DEBUG
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_PHRASE_CUTS"] {
+            let values = given.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            if values.count == 5, values[0] >= 1, values[0] <= values[1], values[1] <= values[2], values[2] <= CloudSinging.longestClip {
+                cuts = PhraseCuts(shortest: values[0], longPauseUntil: values[1], longest: values[2], longPause: values[3], shortPause: values[4])
+                print("[Undersong] talk clips: \(given)")
+            }
+        }
+        #endif
+        return cuts
+    }
+}

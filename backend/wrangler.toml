@@ -1,0 +1,36 @@
+name = "undersong-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Set the secrets once with:
+#   npx wrangler secret put APP_TOKEN      (any long random string; the app sends it)
+# Optional, for Claude quality instead of the free engine (also set PROVIDER = "anthropic"):
+#   npx wrangler secret put ANTHROPIC_API_KEY
+
+# Free translation engine: Cloudflare Workers AI (no key needed).
+[ai]
+binding = "AI"
+
+[vars]
+PROVIDER = "workers-ai"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+# Shared cache of translated lines (never the lyrics), so each song is translated once.
+# Create it with:  npx wrangler kv namespace create TRANSLATIONS
+# then paste the id it prints below and uncomment.
+# [[kv_namespaces]]
+# binding = "TRANSLATIONS"
+# id = "<id>"
+
+# Mashup song lists (GET /v1/video) use the official YouTube Data API v3. Create a free
+# API key in the Google Cloud console (enable "YouTube Data API v3"), then:
+#   npx wrangler secret put YOUTUBE_API_KEY
+# Free quota is 10,000 units/day: a title search costs 101, a shared link 1. Results are
+# cached in the TRANSLATIONS KV namespace for 30 days when it's bound.
+
+# Sung words (POST /v1/transcribe) use Whisper on Workers AI through the same [ai] binding:
+# no extra setup. It is used only when the listener turns on "Recognise singing online".
+
+# Optional: a free Genius API token (genius.com/api-clients › New API Client › Generate
+# Access Token) lets /v1/identify search lyrics text too:  npx wrangler secret put GENIUS_TOKEN

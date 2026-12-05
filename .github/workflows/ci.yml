@@ -1,0 +1,37 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    name: Shared core tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path Packages/UndersongCore
+
+  web:
+    name: Safari extension + API checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: for f in UndersongSafari/Resources/*.js UndersongSafari/Resources/popup/*.js; do node --check "$f"; done
+      - run: npm ci --prefix backend || npm install --prefix backend
+      - run: npm run typecheck --prefix backend
+
+  ios:
+    name: iPhone app build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen
+      - run: >
+          xcodebuild build -project Undersong.xcodeproj -scheme Undersong
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO

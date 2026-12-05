@@ -1,0 +1,124 @@
+import AppIntents
+import SwiftData
+import SwiftUI
+import UndersongCore
+
+@main
+struct UndersongApp: App {
+    @State private var settings = UserSettings()
+    @State private var subscriptions = SubscriptionStore()
+    @State private var usage = UsageStore()
+    @State private var translator = TranslationCoordinator()
+    @State private var pip = LyricsPiPController()
+    @State private var session: LyricsSession?
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        #if DEBUG
+        // Before anything prints, so every line reaches the test log (see TestLog).
+        TestLog.shared.start()
+        #endif
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if let session {
+                    RootView()
+                        .environment(session)
+                } else {
+                    GlowBackground()
+                }
+            }
+            .environment(settings)
+            .environment(subscriptions)
+            .environment(usage)
+            .environment(translator)
+            .environment(pip)
+            .preferredColorScheme(.dark)
+            .tint(Theme.saffron)
+            .background(TranslationHost(coordinator: translator))
+            // Share to Undersong opens undersong://lyrics after leaving a title in the App Group.
+            .onOpenURL { _ in session?.checkTitleHint() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, let session else { return }
+                session.checkTitleHint()
+                // "Start Undersong" from Control Center, Shortcuts or Back Tap.
+                let asked = SharedStore.defaults.double(forKey: SharedStore.Key.startListeningAt)
+                if asked > 0, Date().timeIntervalSince1970 - asked < 30 {
+                    SharedStore.defaults.removeObject(forKey: SharedStore.Key.startListeningAt)
+                    if settings.hasOnboarded, !session.isActive { Task { await session.start(captions: settings.listenMode == .captions) } }
+                }
+            }
+            .task {
+                #if DEBUG
+                if SimulatedPlay.watchID != nil { settings.hasOnboarded = true }
+                if SimulatedPlay.isOn {
+                    settings.hasOnboarded = true
+                    // A fresh Simulator has the phone's settings at their defaults: hear the
+                    // singing online as a tester's phone does (UNDERSONG_SIM_ONLINE=0 to test without).
+                    settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
+                }
+                #endif
+                if session == nil {
+                    session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
+                                            translator: translator, pip: pip)
+                }
+                #if DEBUG
+                // On the Mac's Simulator: play a test video into the app (see SimulatedPlay).
+                if SimulatedPlay.isOn, let session {
+                    SimulatedPlay.onDone = { session.stop() }
+                    SimulatedPlay.start()
+                    await session.start()
+                }
+                #endif
+                await subscriptions.start()
+            }
+        }
+        .modelContainer(for: SavedSong.self)
+    }
+}
+
+/// Makes "Start Undersong" show up in Shortcuts and Siri (and so in Back Tap) without setup.
+struct UndersongShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: StartListeningIntent(),
+                    phrases: ["Start \(.applicationName)", "What's this song in \(.applicationName)"],
+                    shortTitle: "Start listening", systemImageName: "waveform")
+    }
+}
+
+struct RootView: View {
+    @Environment(UserSettings.self) private var settings
+    @Environment(LyricsSession.self) private var session
+    @Environment(\.modelContext) private var modelContext
+
+    var body: some View {
+        Group {
+            if settings.hasOnboarded {
+                MainTabs()
+            } else {
+                OnboardingView()
+            }
+        }
+        .onAppear { session.attach(modelContext: modelContext) }
+    }
+}
+
+struct MainTabs: View {
+    @Environment(LyricsSession.self) private var session
+    enum Page: Hashable { case listen, watch, library, settings }
+    // A scripted Watch test (see SimulatedPlay) opens on Watch.
+    @State private var page: Page = SimulatedPlay.watchID == nil ? .listen : .watch
+
+    var body: some View {
+        @Bindable var session = session
+        TabView(selection: $page) {
+            Tab("Listen", systemImage: "waveform", value: Page.listen) { ListenView() }
+            Tab("Watch", systemImage: "play.rectangle", value: Page.watch) { WatchView() }
+            Tab("Library", systemImage: "music.note.list", value: Page.library) { LibraryView() }
+            Tab("Settings", systemImage: "slider.horizontal.3", value: Page.settings) { SettingsView() }
+        }
+        .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
+    }
+}

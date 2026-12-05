@@ -1,0 +1,296 @@
+# Generate the Xcode project on a Mac with:  brew install xcodegen && xcodegen
+name: Undersong
+options:
+  bundleIdPrefix: com.undersong
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""            # set your Apple team ID here or in Xcode > Signing
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "3"
+    UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
+    UNDERSONG_API_TOKEN: ""         # must match the Worker's APP_TOKEN secret
+    UNDERSONG_TESTER: ""            # "1" on builds installed for testers: Pro features unlocked
+packages:
+  UndersongCore:
+    path: Packages/UndersongCore
+targets:
+  Undersong:
+    type: application
+    platform: iOS
+    sources:
+      - Undersong
+      - Shared
+      # The Quran's text and fonts, shared with Capiche: UnderSong recognises a recitation
+      # from the mic too, and follows it ayah by ayah.
+      - path: Capiche/Resources/Quran
+        buildPhase: resources
+      - path: Capiche/Resources/Fonts
+        buildPhase: resources
+    dependencies:
+      - package: UndersongCore
+      - target: UndersongWidgets
+      - target: UndersongSafari
+      - target: UndersongShare
+      - target: UndersongBroadcast
+      - sdk: ShazamKit.framework
+    entitlements:
+      path: Undersong/Resources/Undersong.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: Undersong/Resources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: UnderSong
+        LSApplicationCategoryType: public.app-category.music
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Nothing it hears is recorded or kept."
+        NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text, so it can line up lyrics or translate songs that have none."
+        NSAppleMusicUsageDescription: "UnderSong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
+        UIAppFonts:
+          - KFGQPC-HAFS-Uthmanic-v14.otf
+          - KFGQPC-Nastaleeq-v10.otf
+          - AmiriQuran-Regular.ttf
+          - ScheherazadeNew-Regular.ttf
+          - PDMS-Saleem-QuranFont.ttf
+        CFBundleURLTypes:
+          - CFBundleURLName: com.undersong.app
+            CFBundleURLSchemes: [undersong]
+        UndersongAPIBase: $(UNDERSONG_API_BASE)
+        UndersongAPIToken: $(UNDERSONG_API_TOKEN)
+        UndersongTester: $(UNDERSONG_TESTER)
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme:
+      storeKitConfiguration: Undersong/Resources/Products.storekit
+
+  # Capiche: live captions and translation for anything that's said (talks, lectures,
+  # recitations, videos), with Quran follow-along. A separate app with no song features:
+  # it reuses UnderSong's listening, transcription, translation and floating window code,
+  # always in captions mode (see LyricsSession.start(captions:)).
+  Capiche:
+    type: application
+    platform: iOS
+    sources:
+      - path: Undersong
+        excludes: ["App/UndersongApp.swift", "Resources/**"]
+      - path: Shared
+        excludes: ["StartListeningIntent.swift"]
+      - Capiche
+    dependencies:
+      - package: UndersongCore
+      - sdk: ShazamKit.framework
+      - target: CapicheBroadcast
+    entitlements:
+      path: Capiche/Resources/Capiche.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.capiche.shared]
+    info:
+      path: Capiche/Resources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Capiche
+        LSApplicationCategoryType: public.app-category.productivity
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: "Capiche listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche's server to be written out, and are never kept."
+        NSSpeechRecognitionUsageDescription: "Capiche turns the speech it hears into text so it can show and translate it."
+        # Quran fonts (Capiche/Resources/Fonts): the King Fahd Complex's Uthmani Hafs and
+        # Nastaleeq, Amiri Quran and Scheherazade New (SIL OFL), PDMS Saleem (IndoPak).
+        UIAppFonts:
+          - KFGQPC-HAFS-Uthmanic-v14.otf
+          - KFGQPC-Nastaleeq-v10.otf
+          - AmiriQuran-Regular.ttf
+          - ScheherazadeNew-Regular.ttf
+          - PDMS-Saleem-QuranFont.ttf
+        UndersongAPIBase: $(UNDERSONG_API_BASE)
+        UndersongAPIToken: $(UNDERSONG_API_TOKEN)
+        UndersongTester: $(UNDERSONG_TESTER)
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.capiche.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CAPICHE"
+
+  UndersongWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongWidgets
+      - Shared
+    dependencies:
+      - package: UndersongCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    entitlements:
+      path: UndersongWidgets/UndersongWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongWidgets/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: UnderSong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.widgets
+
+  UndersongSafari:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UndersongSafari
+        excludes: [Resources/**]
+      # Web extension files go at the root of the .appex (Safari looks for manifest.json
+      # there); a top-level "Resources" folder would also break the iOS bundle layout.
+      - path: UndersongSafari/Resources/manifest.json
+        buildPhase: resources
+      - path: UndersongSafari/Resources/background.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/content.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/lrc.js
+        buildPhase: resources
+      - path: UndersongSafari/Resources/overlay.css
+        buildPhase: resources
+      - path: UndersongSafari/Resources/images
+        type: folder
+        buildPhase: resources
+      - path: UndersongSafari/Resources/popup
+        type: folder
+        buildPhase: resources
+      - path: UndersongSafari/Resources/_locales
+        type: folder
+        buildPhase: resources
+      - path: Shared/SharedStore.swift
+    dependencies:
+      - package: UndersongCore
+    entitlements:
+      path: UndersongSafari/UndersongSafari.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongSafari/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: UnderSong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.safari
+
+  UndersongShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongShare
+      - path: Shared/SharedStore.swift
+    entitlements:
+      path: UndersongShare/UndersongShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongShare/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: UnderSong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.share
+
+  UndersongBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - UndersongBroadcast
+      - path: Shared/SharedStore.swift
+      - path: Shared/AppAudioPipe.swift
+    dependencies:
+      - sdk: ReplayKit.framework
+      - sdk: Vision.framework
+      - sdk: AudioToolbox.framework
+    entitlements:
+      path: UndersongBroadcast/UndersongBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.undersong.shared]
+    info:
+      path: UndersongBroadcast/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: UnderSong
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.undersong.app.broadcast
+
+  # Capiche's screen broadcast: the same extension as UnderSong's (the phone's own sound,
+  # and the captions and title read off the screen), in Capiche's App Group, so a video on
+  # this iPhone is captioned even with headphones in.
+  CapicheBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UndersongBroadcast/SampleHandler.swift
+      - path: Shared/SharedStore.swift
+      - path: Shared/AppAudioPipe.swift
+    dependencies:
+      - sdk: ReplayKit.framework
+      - sdk: Vision.framework
+      - sdk: AudioToolbox.framework
+    entitlements:
+      path: CapicheBroadcast/CapicheBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.capiche.shared]
+    info:
+      path: CapicheBroadcast/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Capiche
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.capiche.app.broadcast
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CAPICHE"

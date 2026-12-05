@@ -1,0 +1,210 @@
+import XCTest
+@testable import UndersongCore
+
+final class QuranIndexTests: XCTestCase {
+    let index = QuranIndex(ayahs: [
+        (1, ["بسم الله الرحمن الرحيم", "الحمد لله رب العالمين", "الرحمن الرحيم", "مالك يوم الدين",
+             "إياك نعبد وإياك نستعين", "اهدنا الصراط المستقيم", "صراط الذين أنعمت عليهم غير المغضوب عليهم ولا الضالين"]),
+        (112, ["قل هو الله أحد", "الله الصمد", "لم يلد ولم يولد", "ولم يكن له كفوا أحد"]),
+        (113, ["قل أعوذ برب الفلق", "من شر ما خلق", "ومن شر غاسق إذا وقب", "ومن شر النفاثات في العقد", "ومن شر حاسد إذا حسد"]),
+        (114, ["قل أعوذ برب الناس", "ملك الناس", "إله الناس", "من شر الوسواس الخناس", "الذي يوسوس في صدور الناس", "من الجنة والناس"]),
+    ].flatMap { surah in surah.1.enumerated().map { QuranIndex.Ayah(surah: surah.0, ayah: $0.offset + 1, text: $0.element) } })
+
+    func heard(_ text: String) -> [HeardWord] {
+        text.split(separator: " ").enumerated().map { HeardWord(text: String($0.element), time: Double($0.offset) * 0.6) }
+    }
+
+    func testBlessingsSaidInATalkArentRecitation() {
+        // Urdu spellings (ی, ہ) as Whisper writes them in an Urdu clip.
+        let words = QuranIndex.withoutHonorifics(heard("صحابہ رضی اللہ عنہم إن الإنسان لفي خسر"))
+        XCTAssertEqual(words.map(\.text), ["صحابہ", "إن", "الإنسان", "لفي", "خسر"])
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("اللہ تعالیٰ نے فرمایا")).count, 4, "Allah alone stays")
+    }
+
+    func testTheClosingSaidAfterARecitationIsntOne() {
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("صدق الله العظيم وقال النبي")).map(\.text), ["وقال", "النبي"])
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("وآخر دعوانا أن الحمد لله رب العالمين")).map(\.text), ["وآخر", "دعوانا", "أن"])
+        // Al-Fatiha recited: its second ayah goes on into the third.
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("الحمد لله رب العالمين الرحمن الرحيم")).count, 6)
+    }
+
+    func testARefrainIsntUnique() {
+        let refrain = QuranIndex(ayahs: ["فبأي آلاء ربكما تكذبان", "خلق الإنسان", "فبأي آلاء ربكما تكذبان"].enumerated()
+            .map { QuranIndex.Ayah(surah: 55, ayah: $0.offset + 1, text: $0.element) })
+        XCTAssertFalse(refrain.isUnique(surah: 55, ayah: 1))
+        XCTAssertTrue(refrain.isUnique(surah: 55, ayah: 2))
+        XCTAssertTrue(index.isUnique(surah: 113, ayah: 2))
+    }
+
+    func testLinesWordsUpWithTheSurahTheTitleNames() {
+        let words = heard("قل أعوذ برب الفلق من شر ما خلق")
+        XCTAssertEqual(index.match(words, inSurah: 113)?.ayah, 2)
+        XCTAssertNil(index.match(words, inSurah: 114), "not lined up with another surah")
+        XCTAssertNil(index.match(words, inSurah: 67), "a surah the index doesn't have")
+    }
+
+    func testFindsTheSurahAndAyahBeingRecited() {
+        let m = index.match(heard("قل أعوذ برب الناس ملك الناس إله الناس"))
+        XCTAssertEqual(m?.surah, 114)
+        XCTAssertEqual(m?.ayah, 3)
+        XCTAssertEqual(m?.firstAyah, 1)
+        XCTAssertEqual(m?.word, 1, "the last word heard is the ayah's second")
+    }
+
+    func testTellsApartSurahsThatShareTheirWords() {
+        let m = index.match(heard("ومن شر غاسق إذا وقب ومن شر النفاثات في العقد"))
+        XCTAssertEqual(m?.surah, 113)
+        XCTAssertEqual(m?.ayah, 4)
+    }
+
+    func testDiacriticsAndQuranicLettersAreFolded() {
+        let m = index.match(heard("قُلْ هُوَ ٱللَّهُ أَحَدٌ ٱللَّهُ ٱلصَّمَدُ لَمْ يَلِدْ"))
+        XCTAssertEqual(m?.surah, 112)
+        XCTAssertEqual(m?.ayah, 3)
+    }
+
+    func testARecitationsOpeningDoesntPullTowardAlFatiha() {
+        let m = index.match(heard("أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم قل أعوذ برب الناس ملك الناس"))
+        XCTAssertEqual(m?.surah, 114)
+        XCTAssertEqual(m?.ayah, 2)
+        XCTAssertNil(index.match(heard("أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم")),
+                     "the opening alone isn't a surah yet")
+    }
+
+    func testAlFatihaIsStillFoundAfterItsBasmala() {
+        let m = index.match(heard("بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين"))
+        XCTAssertEqual(m?.surah, 1)
+        XCTAssertEqual(m?.ayah, 4)
+    }
+
+    func testTheOpeningIsLeftOutEvenWithAWordMisheard() {
+        let words = QuranIndex.withoutOpenings(heard("بسم الله الرحمان الرحيم قل هو الله أحد"))
+        XCTAssertEqual(words.map(\.text), ["قل", "هو", "الله", "أحد"])
+        XCTAssertEqual(QuranIndex.withoutOpenings(heard("قل أعوذ برب الفلق")).count, 4, "أعوذ in a surah stays")
+    }
+
+    func testAnOpeningCutOffAtTheWindowsStartIsLeftOutToo() {
+        let words = QuranIndex.withoutOpenings(heard("بالله من الشيطان الرجيم الرحمن علم القرآن"))
+        XCTAssertEqual(words.map(\.text), ["الرحمن", "علم", "القرآن"])
+        XCTAssertEqual(QuranIndex.withoutOpenings(heard("الحمد لله رب العالمين الرحمن الرحيم")).count, 6,
+                       "two of the basmala's words in Al-Fatiha stay")
+    }
+
+    func testALongSurahIsLinedUpOnlyWhereTheHeardWordsAre() {
+        // 60 ayahs of 15 words: long enough to be lined up only around the heard words.
+        let long = (1...60).map { a in QuranIndex.Ayah(surah: 2, ayah: a, text: (1...15).map { "w\(a)x\($0)" }.joined(separator: " ")) }
+        let big = QuranIndex(ayahs: long + index.surahs[112]!)
+        let words = (long[30].text + " " + long[31].text).split(separator: " ").prefix(22).joined(separator: " ")
+        let region = big.region(of: 2, for: heard(words))
+        XCTAssertTrue(region.contains(31) && region.contains(32), "\(region)")
+        XCTAssertLessThan(region.count, 60)
+        let m = big.match(heard(words))
+        XCTAssertEqual(m?.surah, 2)
+        XCTAssertEqual(m?.ayah, 32)
+        XCTAssertEqual(m?.firstAyah, 31)
+        XCTAssertEqual(m?.word, 6)
+    }
+
+    func testARecitationIsMostlyWordsOfTheQuranATalkIsNot() {
+        XCTAssertGreaterThan(index.quranicShare(heard("قل أعوذ برب الفلق من شر ما خلق")), 0.9)
+        XCTAssertLessThan(index.quranicShare(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")), 0.3)
+    }
+
+    func testWordEndingsAsSpeechRecognitionWritesThemStillMatch() {
+        // Al-A'la as Whisper wrote it: Persian letter shapes, final ى heard as ا or اه.
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        let m = alAla.match(heard("اللذی خلق فسواه والذی قدر فهدا الَّذی اخرج المرعاة"), minimumWords: 4)
+        XCTAssertEqual(m?.surah, 87)
+        XCTAssertEqual(m?.ayah, 4)
+        XCTAssertEqual(QuranIndex.fold("فسواه المرعاة تنسا"), QuranIndex.fold("فسوى المرعى تنسى"))
+    }
+
+    func testASlowRecitationIsFoundFromAFewWordsBetweenLongPauses() {
+        // Ar-Rahman recited slowly: a few words per clip, misheard ones among them, and
+        // the ayahs between never heard.
+        let rahman = QuranIndex(ayahs: ["الرحمن", "علم القرآن", "خلق الإنسان", "علمه البيان", "الشمس والقمر بحسبان",
+                                        "والنجم والشجر يسجدان", "والسماء رفعها ووضع الميزان", "ألا تطغوا في الميزان"].enumerated().map {
+            QuranIndex.Ayah(surah: 55, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs.values.flatMap { $0 })
+        let words = [("رحمن", 50.0), ("علم", 50.6), ("القرآن", 51.2), ("والنجم", 80.0), ("والشجو", 80.6), ("يسمى", 81.2),
+                     ("لا", 108.0), ("تطغوا", 108.6), ("في", 109.2), ("النار", 109.8)].map { HeardWord(text: $0.0, time: $0.1) }
+        let m = rahman.match(words, minimumWords: 4, minimumConfidence: 0.6)
+        XCTAssertEqual(m?.surah, 55)
+        XCTAssertEqual(m?.ayah, 8)
+        // The same words said without pauses are a talk's, not a recitation skipping ayahs.
+        let quick = words.enumerated().map { HeardWord(text: $0.element.text, time: Double($0.offset) * 0.6) }
+        XCTAssertNil(rahman.match(quick, minimumWords: 4, minimumConfidence: 0.6))
+    }
+
+    func testARecitationIsPickedUpAgainAmongOtherSpeech() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayah 2's meaning read in Urdu, then ayah 3.
+        let m = alAla.match(heard("جس نے پیدا کیا پھر ٹھیک بنایا والذی قدر فهدی"), surah: 87, around: 2)
+        XCTAssertEqual(m?.ayah, 3)
+        XCTAssertNil(alAla.match(heard("جس نے پیدا کیا پھر ٹھیک بنایا"), surah: 87, around: 2))
+    }
+
+    func testOnlyTheRecitedWordsOfAClipAreKept() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayah 2, then its meaning in Urdu, in one clip: the ayah's words.
+        XCTAssertEqual(alAla.recitedWords(heard("الذی خلق فسوا جس نے پیدا کیا پھر ٹھیک بنایا")).map(\.text), ["الذی", "خلق", "فسوا"])
+        // A recited clip, two ayahs in it, as Whisper spells them: all of it.
+        XCTAssertEqual(alAla.recitedWords(heard("والذی قدر فہدا والذی اخرج المرعی")).count, 6)
+        // Two of the Quran's words in a row among other speech: not enough.
+        XCTAssertTrue(alAla.recitedWords(heard("آج ہم بات کریں گے قل هو کہ زندگی میں")).isEmpty)
+        // Three of the Quran's words, but not in its order: a talk's.
+        let words = QuranIndex(ayahs: ["سلام قولا من رب رحيم", "عن النبإ العظيم", "ما عليه من حسابهم"].enumerated().map {
+            QuranIndex.Ayah(surah: 36, ayah: $0.offset + 1, text: $0.element)
+        })
+        XCTAssertTrue(words.recitedWords(heard("تو نبی علیہ السلام نے کہا کہ")).isEmpty)
+        // A talk's phrase before an ayah in a clip that's mostly the Quran's words: the ayah.
+        XCTAssertEqual(words.recitedWords(heard("تو نبی علیہ السلام سلام قولا من رب"), run: .max).map(\.text), ["سلام", "قولا", "من", "رب"])
+        XCTAssertEqual(words.recitedWords(heard("پھر اس نے سلام قولا من رب کہا")).count, 4)
+        // A short ayah on its own, and half of one before other speech: two words found
+        // together only there.
+        XCTAssertEqual(alAla.recitedWords(heard("فجعله غثاء"), run: .max).count, 2)
+        XCTAssertEqual(alAla.recitedWords(heard("قدر فہدا پلانا اتنا اہم کام ہے")).map(\.text), ["قدر", "فہدا"])
+        XCTAssertTrue(alAla.hasRarePair(heard("والذی قدر فہدا")))
+        XCTAssertFalse(index.hasRarePair(heard("من شر من شر")), "a pair found in many places")
+    }
+
+    func testASpacedRecitationIsFoundFromItsAyahsAlone() {
+        let alAla = QuranIndex(ayahs: ["سبح اسم ربك الأعلى", "الذي خلق فسوى", "والذي قدر فهدى", "والذي أخرج المرعى",
+                                       "فجعله غثاء أحوى", "سنقرئك فلا تنسى"].enumerated().map {
+            QuranIndex.Ayah(surah: 87, ayah: $0.offset + 1, text: $0.element)
+        } + index.surahs[112]!)
+        // Ayahs 1 and 2, each with a translation after it that was left out: 15 s apart.
+        let words = [("سبح", 10.0), ("اسم", 10.6), ("ربك", 11.2), ("الذي", 25.0), ("خلق", 25.6), ("فسوى", 26.2)]
+            .map { HeardWord(text: $0.0, time: $0.1) }
+        let m = alAla.match(words, minimumWords: 5, minimumConfidence: 0.7)
+        XCTAssertEqual(m?.surah, 87)
+        XCTAssertEqual(m?.ayah, 2)
+        XCTAssertEqual(m?.firstAyah, 1)
+        XCTAssertEqual(m?.heardAt, 26.2)
+    }
+
+    func testTheArticleIsFoldedAway() {
+        XCTAssertEqual(QuranIndex.fold("الرحمن علم القرآن"), QuranIndex.fold("رحمن علم قرآن"))
+        XCTAssertEqual(QuranIndex.fold("الله"), "الله", "a short word keeps its letters")
+    }
+
+    func testSpeechThatIsntQuranMatchesNothing() {
+        XCTAssertNil(index.match(heard("آج ہم بات کریں گے کہ زندگی میں صبر کیوں ضروری ہے")))
+    }
+
+    func testASurahIsUntimedLyricsOneAyahPerLine() {
+        let l = index.lyrics(surah: 112)
+        XCTAssertEqual(l?.lines.count, 4)
+        XCTAssertEqual(l?.isSynced, false)
+        XCTAssertEqual(l?.language, .arabic)
+    }
+}

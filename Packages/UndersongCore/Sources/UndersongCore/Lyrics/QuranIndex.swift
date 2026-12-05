@@ -1,0 +1,345 @@
+import Foundation
+
+/// Finds which surah and ayah is being recited from the words heard, so a recitation
+/// playing in any app can be followed ayah by ayah with its translation.
+///
+/// The Quran is about 78,000 words: lining the heard words up against all of it at once
+/// would be slow, so rarer words first vote for the surahs they appear in, and the few
+/// leading surahs are then lined up word by word (see `LyricAligner`).
+public struct QuranIndex: Sendable {
+    public struct Ayah: Sendable, Hashable {
+        public let surah: Int
+        public let ayah: Int
+        public let text: String
+        public init(surah: Int, ayah: Int, text: String) {
+            self.surah = surah
+            self.ayah = ayah
+            self.text = text
+        }
+    }
+
+    public struct Match: Sendable, Equatable {
+        public let surah: Int
+        /// The ayah the last heard word belongs to (1-based, as numbered in the mushaf).
+        public let ayah: Int
+        public let confidence: Double
+        public let matchedWords: Int
+        /// The ayah the words heard start in, when they span more than one.
+        public let firstAyah: Int
+        /// The last heard word's place in its ayah (0-based).
+        public var word: Int = 0
+        /// When the last matched word was heard.
+        public var heardAt: TimeInterval?
+    }
+
+    /// Ayahs of each surah, in order (index 0 is ayah 1).
+    public let surahs: [Int: [Ayah]]
+    /// Surahs each normalised word appears in, and how many surahs that is (for weighting).
+    private let wordSurahs: [String: Set<Int>]
+    /// Each ayah's normalised words, by surah (index 0 is ayah 1).
+    private let ayahWords: [Int: [Set<String>]]
+    /// Words in each surah: a long one is lined up only around where the heard words are.
+    private let surahLength: [Int: Int]
+    /// Every two words that follow each other in the Quran, folded ("خلق فسوا"), and how
+    /// often they do.
+    private let pairs: [String: Int]
+
+    /// Lining heard words up word by word costs heard × surah words: past this many, only
+    /// the stretch of the surah the heard words point to is lined up.
+    static let longSurah = 600
+
+    public init(ayahs: [Ayah]) {
+        var bySurah: [Int: [Ayah]] = [:]
+        var words: [String: Set<Int>] = [:]
+        for a in ayahs {
+            bySurah[a.surah, default: []].append(a)
+            for w in Self.foldedTokens(a.text) where w.count >= 2 { words[w, default: []].insert(a.surah) }
+        }
+        for k in bySurah.keys { bySurah[k]?.sort { $0.ayah < $1.ayah } }
+        surahs = bySurah
+        wordSurahs = words
+        var perAyah: [Int: [Set<String>]] = [:]
+        var lengths: [Int: Int] = [:]
+        var pairs: [String: Int] = [:]
+        for (surah, list) in bySurah {
+            let tokens = list.map { Self.foldedTokens($0.text) }
+            perAyah[surah] = tokens.map(Set.init)
+            lengths[surah] = tokens.reduce(0) { $0 + $1.count }
+            let all = tokens.flatMap { $0 }
+            for (a, b) in zip(all, all.dropFirst()) { pairs[a + " " + b, default: 0] += 1 }
+        }
+        ayahWords = perAyah
+        surahLength = lengths
+        self.pairs = pairs
+    }
+
+    /// Speech recognition writes a Quranic word's ending as it sounds: "فسواه", "المرعاة",
+    /// "تنسا" for فسوى, المرعى, تنسى, and often drops or adds the article ("رحمن" for
+    /// الرحمن). Both the text and the heard words are folded alike (a final ى or ي read as
+    /// ا, a final اه or اة as ا, a leading ال left off) before they're compared, on top of
+    /// `TextNormalizer`'s folding of letter shapes.
+    public static func fold(_ text: String) -> String { foldedTokens(text).joined(separator: " ") }
+
+    static func foldedTokens(_ text: String) -> [String] {
+        TextNormalizer.tokens(text).map { word in
+            var w = word
+            if w.count > 3, w.hasSuffix("اه") { w.removeLast() }
+            if w.count > 2, w.hasSuffix("ی") { w.removeLast(); w.append("ا") }
+            if w.count >= 6, w.hasPrefix("وال") || w.hasPrefix("فال") { w.removeFirst(3) }
+            else if w.count >= 5, w.hasPrefix("ال") { w.removeFirst(2) }
+            return w
+        }
+    }
+
+    /// Lines heard words up with folded ayahs. Folded words are short, so one letter
+    /// misheard in a three-letter word ("شجو" for شجر) still counts as a near match.
+    public static func aligner(_ lyrics: Lyrics) -> LyricAligner {
+        var aligner = LyricAligner(lyrics: lyrics)
+        aligner.fuzzyThreshold = 0.66
+        return aligner
+    }
+
+    /// A pause this long between heard words (a reciter's breath between ayahs, a clip that
+    /// heard nothing) lets the words after it match further on in the surah.
+    public static let pause: TimeInterval = 2.5
+
+    /// Heard words folded the same way, for comparing with `matchLyrics`.
+    public static func folded(_ heard: [HeardWord]) -> [HeardWord] {
+        heard.map { HeardWord(text: fold($0.text), time: $0.time) }
+    }
+
+    /// Some of a surah's ayahs, folded for comparing with heard words (see `fold`): line 0
+    /// is the range's first ayah. Not for showing.
+    public func matchLyrics(surah: Int, ayahs range: ClosedRange<Int>) -> Lyrics? {
+        guard var lyrics = lyrics(surah: surah, ayahs: range) else { return nil }
+        lyrics.lines = lyrics.lines.map { LyricLine(id: $0.id, start: nil, text: Self.fold($0.text), source: .user) }
+        return lyrics
+    }
+
+    /// One surah as lyrics: one line per ayah, untimed (recitations vary in pace, so the
+    /// heard words place each ayah).
+    public func lyrics(surah: Int) -> Lyrics? {
+        lyrics(surah: surah, ayahs: 1...Int.max)
+    }
+
+    /// Some of a surah's ayahs (1-based) as lyrics: line 0 is the range's first ayah.
+    public func lyrics(surah: Int, ayahs range: ClosedRange<Int>) -> Lyrics? {
+        guard let ayahs = surahs[surah], !ayahs.isEmpty else { return nil }
+        let lo = max(1, range.lowerBound), hi = min(ayahs.count, range.upperBound)
+        guard lo <= hi else { return nil }
+        let lines = ayahs[(lo - 1)...(hi - 1)].enumerated().map { LyricLine(id: $0.offset, start: nil, text: $0.element.text, source: .user) }
+        return Lyrics(lines: lines, language: .arabic, source: .user)
+    }
+
+    /// The ayahs of `surah` the heard words most likely come from: all of a short surah;
+    /// of a long one, the stretch of `span` ayahs where the most (and rarest) of them are.
+    public func region(of surah: Int, for heard: [HeardWord], span: Int = 14) -> ClosedRange<Int> {
+        let ayahs = ayahWords[surah] ?? []
+        guard !ayahs.isEmpty else { return 1...1 }
+        guard (surahLength[surah] ?? 0) > Self.longSurah, ayahs.count > span else { return 1...ayahs.count }
+        let total = Double(max(surahs.count, 1))
+        let words = Set(heard.flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 })
+        var weights: [String: Double] = [:]
+        for w in words { if let found = wordSurahs[w] { weights[w] = log(total / Double(found.count)) + 0.05 } }
+        let score: [Double] = ayahs.map { ayah in
+            var sum = 0.0
+            for (w, weight) in weights where ayah.contains(w) { sum += weight }
+            return sum
+        }
+        var sum = score.prefix(span).reduce(0, +)
+        var best = sum, bestStart = 0
+        for start in 1...(score.count - span) {
+            sum += score[start + span - 1] - score[start - 1]
+            if sum > best { best = sum; bestStart = start }
+        }
+        return (bestStart + 1)...(bestStart + span)
+    }
+
+    /// How much of what was heard is words of the Quran (0…1): most of it for a
+    /// recitation, much less for a talk in Urdu or English, even one on the deen.
+    public func quranicShare(_ heard: [HeardWord]) -> Double {
+        let words = heard.flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 }
+        guard !words.isEmpty else { return 0 }
+        return Double(words.filter { wordSurahs[$0] != nil }.count) / Double(words.count)
+    }
+
+    /// The words of one clip that are being recited: runs of the Quran's words in the
+    /// Quran's own order. A talk's "نبی علیہ السلام" is three of the Quran's
+    /// words, but not as the Quran puts them, so it's left out even when the rest of the
+    /// clip is an ayah. When most of the clip is the Quran's words (a recitation, a word or
+    /// two misheard), a run of two is enough; otherwise (an ayah heard in the same clip as
+    /// a translation of it) a run of `run` or more, or two words rarely found together.
+    /// `run: .max`: recited clips only.
+    public func recitedWords(_ heard: [HeardWord], run: Int = 3) -> [HeardWord] {
+        let words = heard.filter { Self.foldedTokens($0.text).contains { $0.count >= 2 } }
+        let folded = words.map { Self.foldedTokens($0.text).filter { $0.count >= 2 } }
+        let quranic = folded.map { $0.allSatisfy { wordSurahs[$0] != nil } }
+        let mostly = words.count >= 3 && Double(quranic.filter { $0 }.count) >= 0.65 * Double(words.count)
+        let shortest = mostly ? 2 : run
+        var out: [HeardWord] = []
+        var start = 0
+        // Words k and k + 1 follow each other as in the Quran (two short ones, "من رب", only
+        // next to longer ones that do).
+        func follows(_ k: Int, short: Bool) -> Bool {
+            let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
+            return (short || a.count + b.count >= 6) && pairs[a + " " + b] != nil
+        }
+        // Two words found together in only a few places ("ونیسرک لیسرا"): a short ayah, or
+        // one half heard. "رسول الله", said in every talk, is in the Quran too often to tell.
+        func rare(_ k: Int) -> Bool {
+            let a = folded[k].joined(separator: " "), b = folded[k + 1].joined(separator: " ")
+            return a.count + b.count >= 6 && (pairs[a + " " + b] ?? .max) <= 3
+        }
+        for i in 0...words.count where i == words.count || !quranic[i] {
+            let linked = (start..<max(start, i - 1)).filter { follows($0, short: false) }
+            if var first = linked.first, var last = linked.last.map({ $0 + 1 }) {
+                while first > start, follows(first - 1, short: true) { first -= 1 }
+                while last + 1 < i, follows(last, short: true) { last += 1 }
+                let short = last == first + 1 && rare(first) && (run < .max || words.count == 2)
+                if last + 1 - first >= shortest || short { out += words[first...last] }
+            }
+            start = i + 1
+        }
+        return out
+    }
+
+    /// Whether two of the heard words, one after the other, are found together in only a
+    /// few places in the Quran ("قدر فهدا"): words that tell where they're from.
+    public func hasRarePair(_ heard: [HeardWord], atMost: Int = 2) -> Bool {
+        let words = Self.withoutOpenings(heard).flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 }
+        return zip(words, words.dropFirst()).contains { a, b in
+            a.count + b.count >= 6 && (pairs[a + " " + b] ?? .max) <= atMost
+        }
+    }
+
+    /// The surahs the heard words most likely come from: each word votes for the surahs it
+    /// appears in, a word found in few surahs counting more than one found everywhere.
+    public func candidateSurahs(for heard: [HeardWord], top: Int = 3) -> [Int] {
+        var votes: [Int: Double] = [:]
+        let total = Double(max(surahs.count, 1))
+        for word in Set(heard.flatMap { Self.foldedTokens($0.text) }) where word.count >= 2 {
+            guard let found = wordSurahs[word], found.count < surahs.count else { continue }
+            let weight = log(total / Double(found.count))
+            for s in found { votes[s, default: 0] += weight }
+        }
+        return votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(top).map(\.key)
+    }
+
+    /// The heard words' place in one surah around `ayah` (one before, six after), counting
+    /// only the words of the Quran among them: a recitation picked up again with other
+    /// speech around it (a translation read after each ayah, a talk going through it).
+    public func match(_ heard: [HeardWord], surah: Int, around ayah: Int,
+                      minimumWords: Int = 3, minimumConfidence: Double = 0.6) -> Match? {
+        let words = Self.folded(heard.filter { quranicShare([$0]) > 0 })
+        let lo = max(1, ayah - 1)
+        guard !words.isEmpty, let lyrics = matchLyrics(surah: surah, ayahs: lo...(ayah + 6)),
+              let r = Self.aligner(lyrics).align(words, near: ayah - lo, skipAfterPause: Self.pause),
+              r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
+        return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
+                     firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt)
+    }
+
+    /// What reciters say before a surah, which isn't part of it: the ta'awwudh and the
+    /// basmala (Al-Fatiha's first ayah, and in An-Naml 30). Left out when finding the surah,
+    /// so a recitation's opening words don't pull every surah toward Al-Fatiha.
+    static let openings: [[String]] = ["أعوذ بالله من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map(TextNormalizer.tokens)
+
+    /// Blessings said after a name in every talk ("رضی اللہ عنہم", "سبحانہ و تعالیٰ"), and
+    /// the words said after a recitation ("صدق الله العظيم", "الحمد لله رب العالمين"): their
+    /// words are in the Quran, but said in a talk they aren't a recitation.
+    static let honorifics: [[String]] = [
+        "رضي الله عنه", "رضي الله عنهم", "رضي الله عنها", "رضي الله عنهما", "سبحانه وتعالى",
+        "صلى الله عليه وسلم", "عليه السلام", "عليهم السلام", "جل جلاله", "صدق الله العظيم",
+    ].map { foldedTokens($0) } + [praise]
+    static let praise = foldedTokens("الحمد لله رب العالمين")
+    /// Al-Fatiha's second ayah going on into its third: then it's the recitation.
+    static let fatihaGoesOn = foldedTokens("الرحمن الرحيم")
+
+    /// The heard words without the blessings said after names and the closing said after
+    /// a recitation.
+    public static func withoutHonorifics(_ heard: [HeardWord]) -> [HeardWord] {
+        let keys = heard.map { foldedTokens($0.text).joined(separator: " ") }
+        var drop = Set<Int>()
+        for pattern in honorifics where !pattern.isEmpty && keys.count >= pattern.count {
+            for i in 0...(keys.count - pattern.count) where pattern.indices.allSatisfy({ keys[i + $0] == pattern[$0] }) {
+                let end = i + pattern.count
+                if pattern == praise, end < keys.count, keys[end] == fatihaGoesOn.first { continue }
+                drop.formUnion(i..<end)
+            }
+        }
+        return heard.indices.filter { !drop.contains($0) }.map { heard[$0] }
+    }
+
+    /// Whether an ayah's words are said only there in its surah (not a refrain, like
+    /// Ar-Rahman's "فبأي آلاء ربكما تكذبان").
+    public func isUnique(surah: Int, ayah: Int) -> Bool {
+        guard let list = surahs[surah], list.indices.contains(ayah - 1) else { return false }
+        let key = Self.fold(list[ayah - 1].text)
+        return list.filter { Self.fold($0.text) == key }.count == 1
+    }
+
+    /// The heard words without the ta'awwudh and basmala (one word in them may be misheard),
+    /// and without three or more of their words in a row (a window of heard words that
+    /// begins partway through one: "بالله من الشيطان الرجيم" isn't An-Nahl 98).
+    public static func withoutOpenings(_ heard: [HeardWord]) -> [HeardWord] {
+        let keys = heard.map { TextNormalizer.tokens($0.text).joined(separator: " ") }
+        var drop = Set<Int>()
+        for pattern in openings where keys.count >= pattern.count {
+            var i = 0
+            while i + pattern.count <= keys.count {
+                let same = pattern.indices.filter { keys[i + $0] == pattern[$0] }.count
+                if keys[i] == pattern[0], same >= pattern.count - 1 {
+                    drop.formUnion(i..<(i + pattern.count))
+                    i += pattern.count
+                } else {
+                    i += 1
+                }
+            }
+        }
+        for pattern in openings {
+            for i in keys.indices where !drop.contains(i) {
+                for p in pattern.indices where keys[i] == pattern[p] {
+                    var run = 0
+                    while i + run < keys.count, p + run < pattern.count, keys[i + run] == pattern[p + run] { run += 1 }
+                    if run >= 3 { drop.formUnion(i..<(i + run)) }
+                }
+            }
+        }
+        return drop.isEmpty ? heard : heard.indices.filter { !drop.contains($0) }.map { heard[$0] }
+    }
+
+    /// Where the heard words are being recited, or nil when they aren't (clearly) Quran.
+    public func match(_ heard: [HeardWord], minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
+        match(heard, among: nil, minimumWords: minimumWords, minimumConfidence: minimumConfidence)
+    }
+
+    /// Where the heard words are in `surah` (one the video's title names), or nil when
+    /// they aren't (clearly) in it.
+    public func match(_ heard: [HeardWord], inSurah surah: Int, minimumWords: Int = 5, minimumConfidence: Double = 0.55) -> Match? {
+        guard surahs[surah] != nil else { return nil }
+        return match(heard, among: [surah], minimumWords: minimumWords, minimumConfidence: minimumConfidence)
+    }
+
+    /// `among`: the surahs to line the words up with; nil for the ones they point to most.
+    private func match(_ heard: [HeardWord], among: [Int]?, minimumWords: Int, minimumConfidence: Double) -> Match? {
+        // Folding twice isn't always the same as once (ئ comes out as ي, then ی): the
+        // surahs are looked up from the words as heard, folded once like the index's.
+        let raw = Self.withoutOpenings(heard)
+        let heard = Self.folded(raw)
+        guard !heard.isEmpty else { return nil }
+        var best: Match?
+        for surah in among ?? candidateSurahs(for: raw) {
+            let range = region(of: surah, for: raw)
+            guard let lyrics = matchLyrics(surah: surah, ayahs: range),
+                  let r = Self.aligner(lyrics).align(heard, skipAfterPause: Self.pause), r.matchedWords >= minimumWords,
+                  r.confidence >= minimumConfidence else { continue }
+            let first = range.lowerBound
+            let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,
+                          firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex, heardAt: r.heardAt)
+            if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
+                best = m
+            }
+        }
+        return best
+    }
+}
