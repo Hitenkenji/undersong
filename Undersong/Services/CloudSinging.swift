@@ -81,9 +81,14 @@ final class CloudSinging: @unchecked Sendable {
         return 0
     }
     static let phrase = PhraseCuts.current
-    /// The first two clips of talk, and the first two after a silence: cut sooner, so the
-    /// first words (or the ayah a recitation starts at) show sooner.
+    /// The second clip of talk, and the second after a silence (the first is
+    /// `veryFirstPhrase`): cut sooner, so the first words (or the ayah a recitation starts
+    /// at) show sooner.
     static let firstPhrases = PhraseCuts(shortest: 2, longPauseUntil: 3.5, longest: 4.5, longPause: 0.4, shortPause: 0.25)
+    /// The very first clip of talk, and the first after a silence: as soon as there's a few
+    /// words of it (a reading voice can go 4.5 s without a pause, and the caption came 9 s
+    /// after the talk resumed).
+    static let veryFirstPhrase = PhraseCuts(shortest: 1.5, longPauseUntil: 2.5, longest: 3, longPause: 0.3, shortPause: 0.2)
     /// Captions: a voice across the table is quiet on the mic. A clip whose loudest moments
     /// are a voice is sent, though the whole of it is quiet (see `voiceLevel`).
     var hearsQuietSpeech = false
@@ -183,7 +188,7 @@ final class CloudSinging: @unchecked Sendable {
             // first two sooner, so the first words come quickly without being cut mid-phrase.
             if cutsAtPauses, keepsEverything, failures == 0 {
                 let rate = Self.sampleRate
-                var rule = clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
+                var rule = clipsThisRun == 0 ? Self.veryFirstPhrase : clipsThisRun < 2 ? Self.firstPhrases : Self.phrase
                 guard inFlight < maxInFlight, unsent >= Int(rule.shortest * rate) else { return nil }
                 let take = min(samples.count, unsent)
                 // Speech after a silence (a video's pause, the room between turns): the silence
@@ -195,7 +200,7 @@ final class CloudSinging: @unchecked Sendable {
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
                 if silence >= Int(1.5 * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
-                    rule = Self.firstPhrases
+                    rule = Self.veryFirstPhrase
                 }
                 let spoken = take - silence
                 let full = take >= Int(Self.phrase.longest * rate)
@@ -233,7 +238,14 @@ final class CloudSinging: @unchecked Sendable {
                 // The end of what came before, heard again for context (see `contextSeconds`);
                 // not across a silence.
                 let leadIn = front.isEmpty && clipsThisRun > 1 && silence < Int(rate) ? min(Int(contextSeconds * rate), samples.count - take) : 0
-                return (front + Array(samples[(samples.count - take - leadIn)..<cut]), samples.count - cut, leadIn, !front.isEmpty)
+                // Sent from just before the first word: Whisper answered a clip that began with
+                // a second or two of silence, then soft words, with a subtitler's credit
+                // ("Altyazı M.K."). Only what's sent: the silence was counted as heard already.
+                var first = samples.count - take - leadIn
+                if leadIn == 0, front.isEmpty, silence >= Int(0.8 * rate) {
+                    first = min(cut - 1, first + silence - Int(0.4 * rate))
+                }
+                return (front + Array(samples[first..<cut]), samples.count - cut, leadIn, !front.isEmpty)
             }
             let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
             guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
