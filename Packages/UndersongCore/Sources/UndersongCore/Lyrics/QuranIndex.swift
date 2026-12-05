@@ -290,6 +290,7 @@ public struct QuranIndex: Sendable {
         let words = Self.folded(Array(kept))
         guard !words.isEmpty else { return nil }
         var best: Match?
+        var bestSpan = Int.max
         var tied = false
         for surah in surahs.keys.sorted() {
             guard let lyrics = matchLyrics(surah: surah, ayahs: 1...ayahs),
@@ -302,10 +303,12 @@ public struct QuranIndex: Sendable {
             let m = Match(surah: surah, ayah: r.lineIndex + 1, confidence: r.confidence, matchedWords: r.matchedWords,
                           firstAyah: (r.firstLineIndex ?? r.lineIndex) + 1, word: r.wordIndex, heardAt: r.heardAt,
                           start: Self.start(of: r, first: 1))
-            if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
+            let span = r.spannedWords ?? .max
+            if best.map({ Self.better(m, span: span, than: $0, span: bestSpan) }) ?? true {
                 best = m
+                bestSpan = span
                 tied = false
-            } else if let b = best, m.matchedWords == b.matchedWords, abs(m.confidence - b.confidence) < 0.001 {
+            } else if let b = best, m.matchedWords == b.matchedWords, abs(m.confidence - b.confidence) < 0.001, span == bestSpan {
                 tied = true
             }
         }
@@ -453,6 +456,7 @@ public struct QuranIndex: Sendable {
         let heard = Self.folded(raw)
         guard !heard.isEmpty else { return nil }
         var best: Match?
+        var bestSpan = Int.max
         for surah in among ?? candidateSurahs(for: raw) {
             let range = region(of: surah, for: raw)
             guard let lyrics = matchLyrics(surah: surah, ayahs: range),
@@ -462,10 +466,23 @@ public struct QuranIndex: Sendable {
             let m = Match(surah: surah, ayah: r.lineIndex + first, confidence: r.confidence, matchedWords: r.matchedWords,
                           firstAyah: (r.firstLineIndex ?? r.lineIndex) + first, word: r.wordIndex, heardAt: r.heardAt,
                           start: Self.start(of: r, first: first))
-            if best.map({ m.matchedWords > $0.matchedWords || (m.matchedWords == $0.matchedWords && m.confidence > $0.confidence) }) ?? true {
+            let span = r.spannedWords ?? .max
+            if best.map({ Self.better(m, span: span, than: $0, span: bestSpan) }) ?? true {
                 best = m
+                bestSpan = span
             }
         }
         return best
+    }
+
+    /// More words lined up, or as many as well, or as many as well and closer together: the
+    /// words heard spread over fewer of the Quran's. After a pause the words between may go
+    /// unheard, so "تبارك الذي ... على كل" lines up as fully across Al-Furqan's first two ayahs
+    /// (twenty words apart) as in al-Mulk's first (seven), and Husary's al-Mulk was shown as
+    /// Al-Furqan 2, the surah counted first.
+    static func better(_ m: Match, span: Int, than b: Match, span bSpan: Int) -> Bool {
+        if m.matchedWords != b.matchedWords { return m.matchedWords > b.matchedWords }
+        if abs(m.confidence - b.confidence) >= 0.001 { return m.confidence > b.confidence }
+        return span < bSpan
     }
 }

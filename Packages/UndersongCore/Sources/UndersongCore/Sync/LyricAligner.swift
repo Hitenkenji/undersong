@@ -43,6 +43,9 @@ public struct AlignmentResult: Equatable, Sendable {
     public var firstMatchedWord: Int? = nil
     /// When the earliest matched word was heard.
     public var firstHeardAt: TimeInterval? = nil
+    /// The lyric words from the earliest matched one to the last, both counted: how far the
+    /// heard words are spread out over the lyrics (after a pause, words may be skipped).
+    public var spannedWords: Int? = nil
 }
 
 /// Lines up what the microphone hears with published lyrics using local (Smith–Waterman)
@@ -216,7 +219,8 @@ public struct LyricAligner: Sendable {
                                lastLineWords: perLine[token.line] ?? 0,
                                firstMatchedLine: earliest.map { tokens[$0].line },
                                firstMatchedWord: earliest.map { tokens[$0].word },
-                               firstHeardAt: earliestHeard)
+                               firstHeardAt: earliestHeard,
+                               spannedWords: earliest.map { tj - $0 + 1 })
     }
 }
 
