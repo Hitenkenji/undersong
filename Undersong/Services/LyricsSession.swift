@@ -4036,10 +4036,10 @@ final class LyricsSession {
         // Captions keep everything said, quiet voices across a table too.
         singing.keepsEverything = isCaptions
         singing.hearsQuietSpeech = isCaptions
-        // Urdu and Hindi sound alike: heard as the one the listener reads.
-        let listens = settings.listeningLanguages
-        singing.hearsAs = listens.contains(.urdu) && !listens.contains(.hindi) ? ["hi": "ur"]
-            : listens.contains(.hindi) && !listens.contains(.urdu) ? ["ur": "hi"] : [:]
+        // Urdu and Hindi sound alike: heard as the one the listener reads (the first of the
+        // two in their languages: Urdu on a new phone, which lists Urdu then Hindi).
+        let reads = settings.listeningLanguages.first { $0 == .urdu || $0 == .hindi }
+        singing.hearsAs = reads == .urdu ? ["hi": "ur"] : reads == .hindi ? ["ur": "hi"] : [:]
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
         let promptKey = remixReturnKey ?? (phase == .following && (songUnplaced || isRemixVideo) ? song?.stableKey : nil)
@@ -5165,8 +5165,7 @@ final class LyricsSession {
         guard quranFollow == nil, var heard = SongLanguage(rawValue: code) else { return }
         // Urdu and Hindi sound alike: the one the listener reads.
         let listens = settings.listeningLanguages
-        if heard == .hindi, listens.contains(.urdu), !listens.contains(.hindi) { heard = .urdu }
-        if heard == .urdu, listens.contains(.hindi), !listens.contains(.urdu) { heard = .hindi }
+        heard = SongLanguage.written(heard, for: listens)
         if let probability, probability < 0.5 { return }
         // A recitation, whatever one clip sounded like: Whisper sometimes calls a recited
         // clip English. What's been heard of it is words of the Quran.
