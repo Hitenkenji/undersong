@@ -882,6 +882,17 @@ async function recordScribeSeconds(env: Env, day: string, seconds: number): Prom
   scribeKnown = { day, used: stored + add, at: Date.now() };
 }
 
+/** More of the text's letters are Devanagari than Arabic-script ones. */
+function writtenInDevanagari(text: string): boolean {
+  let devanagari = 0, arabic = 0;
+  for (const c of text) {
+    const u = c.codePointAt(0)!;
+    if (u >= 0x0900 && u <= 0x097f) devanagari++;
+    else if ((u >= 0x0600 && u <= 0x06ff) || (u >= 0x0750 && u <= 0x077f)) arabic++;
+  }
+  return devanagari > arabic;
+}
+
 /** Writes down what's said in a clip with Scribe, each word with its time in the clip. */
 async function hearWithScribe(env: Env, bytes: Uint8Array<ArrayBuffer>, language: string): Promise<{
   text: string; language: string | null; languageProbability: number | null;
@@ -952,7 +963,13 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
       try {
         const heard = await hearWithScribe(env, bytes, language);
         await recordScribeSeconds(env, day, Math.max(0, (bytes.length - 44) / 32000));
-        return json({ ...heard, dropped: 0, engine: "scribe" });
+        // Scribe writes a short clip of Urdu in Devanagari now and then, though asked for
+        // Urdu: Whisper hears that one (in Urdu letters) instead.
+        if ((language === "ur" || heard.language === "ur") && writtenInDevanagari(heard.text)) {
+          console.log("scribe wrote Urdu in Devanagari: Whisper hears this clip");
+        } else {
+          return json({ ...heard, dropped: 0, engine: "scribe" });
+        }
       } catch (e) {
         console.error("scribe hearing failed", e instanceof Error ? e.message.slice(0, 200) : e);
       }

@@ -5035,12 +5035,27 @@ final class LyricsSession {
     /// Captions: when the last word written out was said.
     private var lastCaptionWordAt: TimeInterval?
 
+    /// Urdu written out in Devanagari, or Hindi in Urdu letters (a recogniser now and then
+    /// picks the other script of the same spoken language): in the script of the language
+    /// being spoken. The server already asks again when it can; this is the last resort.
+    static func inSpokenScript(_ heard: String, language: SongLanguage) -> String {
+        let script = Script.detect(in: heard)
+        switch (language, script) {
+        case (.urdu, .devanagari):
+            return ScriptConverter.convert(heard, from: .devanagari, language: .urdu, to: .urdu).text
+        case (.hindi, .nastaliq), (.hindi, .arabic):
+            return ScriptConverter.convert(heard, from: .nastaliq, language: .hindi, to: .devanagari).text
+        default:
+            return heard
+        }
+    }
+
     private func appendHeardLine(_ heard: String, startsNewLine: Bool = false) {
         guard var lyrics else { return }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
-        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(heard, for: language), language: language) : heard
+        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
