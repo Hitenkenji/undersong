@@ -795,6 +795,7 @@ final class LyricsSession {
 
     private func beginCaptions() {
         captionsStartedAt = .now
+        if settings.recogniseSingingOnline { singing.warmUp() }
         let stamp = Date.now.formatted(date: .omitted, time: .shortened)
         song = SongIdentity(title: lastScreenTitle ?? "Captions, \(stamp)", artist: "Live captions")
         captionsSong = song
@@ -5166,7 +5167,9 @@ final class LyricsSession {
         // Urdu and Hindi sound alike: the one the listener reads.
         let listens = settings.listeningLanguages
         heard = SongLanguage.written(heard, for: listens)
-        if let probability, probability < 0.5 { return }
+        // Once settled, only a sure answer counts (a probe of a quiet stretch comes back
+        // as "en 49%" or "hu 50%").
+        if let probability, probability < (languageSettled ? 0.7 : 0.5) { return }
         // A recitation, whatever one clip sounded like: Whisper sometimes calls a recited
         // clip English. What's been heard of it is words of the Quran.
         if !heard.script.isRightToLeft, let index = quranIndex {

@@ -88,6 +88,29 @@ final class CloudSinging: @unchecked Sendable {
     private var answered: [Int: (at: TimeInterval, pass: () -> Void)] = [:]
     /// How long a reply waits for a slower one sent before it: then that one is let go.
     static let orderWait: TimeInterval = 12
+    /// Clips cut since listening began, and the length of the first two in captions.
+    private var clipsThisRun = 0
+    static let firstClip: TimeInterval = 3
+
+    /// Captions: opens the connection and wakes the server's listener with half a second
+    /// of silence before the first clip, so the first words don't wait on that (the first
+    /// replies took twice as long as the rest).
+    func warmUp() {
+        guard let base = CloudConfig.baseURL,
+              var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")]
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let token = CloudConfig.token { request.setValue(token, forHTTPHeaderField: "X-Undersong-Token") }
+        request.httpBody = Self.wav([Int16](repeating: 0, count: Int(Self.sampleRate) / 2))
+        Task {
+            let started = SessionClock.now
+            _ = try? await URLSession.shared.data(for: request)
+            print("[Undersong] singing online: warmed up in \(String(format: "%.1f", SessionClock.now - started)) s")
+        }
+    }
     private var converter: AVAudioConverter?
     private var failures = 0
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: CloudSinging.sampleRate, channels: 1, interleaved: true)!
@@ -101,6 +124,7 @@ final class CloudSinging: @unchecked Sendable {
             lock.withLock {
                 samples.removeAll(keepingCapacity: true)
                 unsent = 0
+                clipsThisRun = 0
             }
             return
         }
@@ -121,13 +145,16 @@ final class CloudSinging: @unchecked Sendable {
         let clip: (samples: [Int16], held: Int)? = lock.withLock {
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
-            let keep = Int(clipSeconds * Self.sampleRate)
+            // Captions: the first words on screen sooner, from two shorter clips first.
+            let seconds = keepsEverything && clipsThisRun < 2 ? min(clipSeconds, Self.firstClip) : clipSeconds
+            let keep = Int(seconds * Self.sampleRate)
             let hold = keepsEverything ? max(keep, Int(Self.longestClip * Self.sampleRate)) : keep * 2
             if samples.count > hold { samples.removeFirst(samples.count - hold) }
             samplesEndClock = now
-            let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : clipSeconds
+            let wait = failures > 0 ? min(keepsEverything ? 6 : 60, 8 * pow(2, Double(failures))) : seconds
             guard inFlight < maxInFlight, now - lastSent >= wait, samples.count >= keep else { return nil }
             inFlight += 1
+            clipsThisRun += 1
             lastSent = now
             if failures > 0, !keepsEverything {
                 unsent = 0
