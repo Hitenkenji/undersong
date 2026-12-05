@@ -129,18 +129,18 @@ final class CloudSinging: @unchecked Sendable {
         return false
         #endif
     }()
-    /// A shorter silence (between sentences, or one speaker answering another): only the
-    /// clip after it is cut sooner, at 3 to 6 s (test builds take the cuts from
-    /// UNDERSONG_RESUME_PHRASE_CUTS, the silence from UNDERSONG_RESUME_AFTER). With the full
-    /// phrase's 12 s after a 2 s silence, Turkish came back 14.4 s after it (it was at once
-    /// with a restart after 1.5 s), and English and Spanish lines came a second later.
+    /// Test builds only, UNDERSONG_RESUME_AFTER: after a shorter silence than `restartAfter`,
+    /// the clip after it is cut sooner, at 3 to 6 s (cuts from UNDERSONG_RESUME_PHRASE_CUTS).
+    /// Off: after 1.5 s it made Urdu's read sentences 0.016 worse (29 clips against 25, less
+    /// to hear each by), and the Turkish that came back 14.4 s after a "2 s" pause was a
+    /// quiet clip heard as nothing, with the next sentence's own quiet start after it.
     static let resumePhrases = PhraseCuts.given(in: "UNDERSONG_RESUME_PHRASE_CUTS")
         ?? PhraseCuts(shortest: 3, longPauseUntil: 5, longest: 6, longPause: 0.4, shortPause: 0.25)
-    static let resumeAfter: TimeInterval = {
+    static let resumeAfter: TimeInterval? = {
         #if DEBUG
-        if let given = ProcessInfo.processInfo.environment["UNDERSONG_RESUME_AFTER"].flatMap(Double.init), given >= 0.5 { return given }
+        if let given = ProcessInfo.processInfo.environment["UNDERSONG_RESUME_AFTER"].flatMap(Double.init), given >= 0.5, given < 30 { return given }
         #endif
-        return 1.5
+        return nil
     }()
     /// A recitation likely starting (the opening heard, no surah found yet): its first ayah
     /// has no pause in it to cut at, and waiting for 4.5 s of it before sending (al-Mulk's
@@ -303,13 +303,13 @@ final class CloudSinging: @unchecked Sendable {
                 // words go as soon as they make one. (None of it is let go: a soft first word
                 // can look like hush, and 2 to 3 s of speech after each pause were lost that
                 // way.) Five seconds of it or more: talk after a pause starts afresh, its first
-                // two phrases sooner; a second and a half or more, the first one only.
+                // two phrases sooner.
                 let silence = Int(Self.hushAtStart(of: samples, span: take) * rate)
                 var ruleName = recitationStarting ? "recitation" : clipsThisRun < 2 || recitationLikely ? "first" : "phrase"
                 if silence >= Int(Self.restartAfter * rate), clipsThisRun > 0 {
                     clipsThisRun = 0
                     if !recitationStarting { rule = Self.firstPhrases; ruleName = "first" }
-                } else if silence >= Int(Self.resumeAfter * rate), Self.resumePhrases.longest < rule.longest {
+                } else if let after = Self.resumeAfter, silence >= Int(after * rate), Self.resumePhrases.longest < rule.longest {
                     rule = Self.resumePhrases
                     ruleName = "resume"
                 }
