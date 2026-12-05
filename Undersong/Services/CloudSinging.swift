@@ -841,7 +841,9 @@ final class CloudSinging: @unchecked Sendable {
     /// The reply, its status, and whether Whisper alone answered it as the hedge. With
     /// `hedgeAfter`, the same request goes to Whisper alone if there's no answer by then, and
     /// the first good answer is used.
-    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?) async -> (Data, Int, Bool)? {
+    /// `always`: raced whatever engine answered last (a check heard by Scribe while the
+    /// clips themselves go to Whisper).
+    static func reply(to request: URLRequest, hedgeAfter delay: TimeInterval?, always: Bool = false) async -> (Data, Int, Bool)? {
         func fetch(_ r: URLRequest) async -> (Data, Int)? {
             do {
                 let (data, response) = try await URLSession.shared.data(for: r)
@@ -857,7 +859,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         // Only while the server's first choice is the slower engine: when it's Whisper
         // already, a second request would only add to its load.
-        let racing = engineLock.withLock { firstChoiceIsSlow }
+        let racing = always || engineLock.withLock { firstChoiceIsSlow }
         guard let delay, racing, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               !(parts.queryItems ?? []).contains(where: { $0.name == "engine" }) else { return await fetch(request).map { ($0.0, $0.1, false) } }
         parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "engine", value: "whisper")]
@@ -911,9 +913,13 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// The clip once more, with no language and no hints, only to hear which language it's in.
+    /// `asArabic`: heard as Arabic instead, by the engine best at it (Scribe: a recitation's
+    /// words back in about a second, where Whisper's three checks of each clip took 3 to 6 s
+    /// and Ayat al-Kursi was found at 14 s), raced by Whisper after 3 s.
     private func probeLanguage(_ wav: Data?, base: URL, asArabic: Bool = false, span: (TimeInterval, TimeInterval) = (0, 0)) {
         guard let wav, var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
-        components.queryItems = [URLQueryItem(name: "engine", value: "whisper")] + (asArabic ? [URLQueryItem(name: "language", value: "ar")] : [])
+        components.queryItems = asArabic ? [URLQueryItem(name: "kind", value: "talk"), URLQueryItem(name: "language", value: "ar")]
+            : [URLQueryItem(name: "engine", value: "whisper")]
         guard let url = components.url else { return }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
@@ -923,11 +929,16 @@ final class CloudSinging: @unchecked Sendable {
         let sentAt = SessionClock.now
         Task { [weak self] in
             let kind = asArabic ? "Arabic" : "language"
-            guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            let answer: (Data, Int, Bool)?
+            if asArabic {
+                answer = await Self.reply(to: request, hedgeAfter: 3, always: true)
+            } else {
+                answer = (try? await URLSession.shared.data(for: request)).map { ($0.0, ($0.1 as? HTTPURLResponse)?.statusCode ?? 0, false) }
+            }
+            guard let (data, status, _) = answer else {
                 print(String(format: "[Undersong] singing online: the %@ check failed (network) after %.1f s", kind, SessionClock.now - sentAt))
                 return
             }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200,
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let heard = asArabic ? "ar" : (body["language"] as? String) else {
@@ -940,7 +951,8 @@ final class CloudSinging: @unchecked Sendable {
                 return
             }
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
-            print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
+            print(asArabic ? String(format: "[Undersong] singing online: the clip heard as Arabic (%@, %.1f s): ", body["engine"] as? String ?? "?",
+                                    SessionClock.now - sentAt) + text.prefix(60)
                   : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
             if asArabic { self?.onArabicProbe?(text, span.0, span.1) } else { self?.onLanguage?(heard, probability, text) }
         }
