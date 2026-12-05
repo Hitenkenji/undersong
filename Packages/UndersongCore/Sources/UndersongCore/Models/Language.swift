@@ -184,9 +184,12 @@ extension SongLanguage {
     /// Urdu and Hindi are one spoken language written two ways, and speech recognition
     /// tells them apart only by the odd word (Urdu speech is often named Hindi): either is
     /// written in the one the listener reads, the first of the two in their languages.
+    /// Punjabi is close enough that Whisper names it Hindi too (93% sure, of a clip in
+    /// Punjabi): for a listener who reads Punjabi and neither of the others first, Urdu or
+    /// Hindi heard is Punjabi. Punjabi heard stays Punjabi.
     public static func written(_ heard: SongLanguage, for listening: [SongLanguage]) -> SongLanguage {
         guard heard == .urdu || heard == .hindi,
-              let reads = listening.first(where: { $0 == .urdu || $0 == .hindi }) else { return heard }
+              let reads = listening.first(where: { $0 == .urdu || $0 == .hindi || $0 == .punjabi }) else { return heard }
         return reads
     }
 }

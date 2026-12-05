@@ -4046,8 +4046,12 @@ final class LyricsSession {
         singing.cutsAtPauses = isCaptions && quranFollow == nil
         // Urdu and Hindi sound alike: heard as the one the listener reads (the first of the
         // two in their languages: Urdu on a new phone, which lists Urdu then Hindi).
-        let reads = settings.listeningLanguages.first { $0 == .urdu || $0 == .hindi }
-        singing.hearsAs = reads == .urdu ? ["hi": "ur"] : reads == .hindi ? ["ur": "hi"] : [:]
+        // Punjabi is heard as Hindi too: for a listener who reads Punjabi first, either is
+        // heard again as Punjabi.
+        let reads = settings.listeningLanguages.first { $0 == .urdu || $0 == .hindi || $0 == .punjabi }
+        singing.hearsAs = Dictionary(uniqueKeysWithValues: ["hi", "ur"].filter { $0 != reads?.rawValue }.compactMap { code in
+            reads.map { (code, $0.rawValue) }
+        })
         // A known song that still needs placing, or a remix: give Whisper the song's words.
         // The Quran being recited: its surah's words.
         let promptKey = remixReturnKey ?? (phase == .following && (songUnplaced || isRemixVideo) ? song?.stableKey : nil)
