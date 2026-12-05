@@ -840,6 +840,7 @@ final class LyricsSession {
     /// The ayah the card last showed, for a simulated play's log.
     private var loggedCardAyah = 0
     private var lastCardWaitLog: TimeInterval = 0
+    private var loggedUnplacedAt: TimeInterval = 0
     /// The words of the followed surah's meaning in the language spoken around it, per ayah.
     private var quranMeaning: (surah: Int, words: [Set<String>])?
     private var loggedMeaningAt: TimeInterval = 0
@@ -1167,6 +1168,21 @@ final class LyricsSession {
             advance(&follow, ayah: ayah, word: r.wordIndex, firstAyah: first, heardAt: r.heardAt, index: index)
             return
         }
+        #if DEBUG
+        // Words heard since the place that line up nowhere near it: what they were, and the
+        // best fit (a reply with 67:2's first words in full placed nothing, and the card sat
+        // on 67:1 for 15 s).
+        let newer = recent.filter { $0.time > follow.heardAt + 0.5 }
+        if SimulatedPlay.isOn, Self.distinctWords(newer) >= 3, let newest = newer.last?.time, newest != loggedUnplacedAt {
+            loggedUnplacedAt = newest
+            let offset = SimulatedPlay.elapsed - SessionClock.now
+            let near = index.matchLyrics(surah: follow.surah, ayahs: max(1, follow.ayah - 3)...(follow.ayah + 10))
+            let best = near.flatMap { QuranIndex.aligner($0).align(QuranIndex.folded(recent), near: follow.ayah - max(1, follow.ayah - 3)) }
+            print(String(format: "[Undersong] quran: not placed at %.1f s, from %d:%d: ", SimulatedPlay.elapsed, follow.ayah, follow.word)
+                  + recent.map { "\(QuranIndex.fold($0.text)) (\(Int($0.time + offset)))" }.joined(separator: " ")
+                  + (best.map { " → best line \($0.lineIndex + max(1, follow.ayah - 3)) word \($0.wordIndex), \($0.matchedWords) words, \(Int($0.confidence * 100))%, heard at \(Int($0.heardAt + offset))" } ?? " → nothing"))
+        }
+        #endif
         // Other speech after each ayah (a translation read out): the Quran's words heard
         // since the last ayah, on their own, further on in the surah.
         let ayahs = follow.waitsBetweenAyahs ? recitedWords.filter { $0.time > follow.heardAt + 0.5 && $0.time >= now - 30 } : []
