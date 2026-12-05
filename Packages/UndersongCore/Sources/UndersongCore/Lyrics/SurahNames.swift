@@ -23,7 +23,7 @@ public enum SurahNames {
     static let latinArticles: Set<String> = ["al", "an", "ar", "as", "ash", "at", "ad", "adh", "az", "ath", "aal", "el", "ul", "i", "e"]
 
     /// Words in Latin letters and digits, apostrophes left out ("A'la" is "ala").
-    static func latinTokens(_ text: String) -> [String] {
+    public static func latinTokens(_ text: String) -> [String] {
         let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
             .filter { !"'’‘`ʿʾ".contains($0) }
         return plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)

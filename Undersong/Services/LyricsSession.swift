@@ -2851,6 +2851,25 @@ final class LyricsSession {
         return !t.isEmpty && TextNormalizer.normalize(onScreen).contains(t)
     }
 
+    /// A recording of the Quran recognition names by the surah alone ("Al-Mulk" by "Mechari
+    /// Ben Rached Affassi"): a surah's name, by a reciter or called a recitation. Its lyrics
+    /// online can't be trusted (the copy found for that one was al-Waqi'ah, another
+    /// reciter's), so it's followed by the Quran's own text. Not a song by A. R. Rahman.
+    static func isRecitationTrack(_ identity: SongIdentity) -> Bool {
+        guard !SurahNames.named(in: "surah \(identity.title)").isEmpty else { return false }
+        let words = SurahNames.latinTokens(identity.title + " " + identity.artist)
+        let joined = words.joined(separator: " ")
+        return reciterWords.contains { $0.contains(" ") ? joined.contains($0) : words.contains($0) }
+    }
+
+    /// Reciters' names as recognition spells them, and words that call a track a recitation.
+    static let reciterWords = ["afasy", "alafasy", "affassi", "efasy", "afassy", "sudais", "soudais", "husary", "hussary", "hosary",
+                               "husari", "minshawi", "menshawi", "minshawy", "abdul basit", "abdulbasit", "abd al basit", "abdelbasset",
+                               "ghamdi", "shuraim", "shuraym", "muaiqly", "muaiqli", "maiqli", "dosari", "dossari", "ajmi", "ajamy",
+                               "shatri", "rifai", "qatami", "katami", "jibreel", "baleela", "abkar", "hudhaify", "huthaify", "tablawi",
+                               "basfar", "luhaidan", "juhany", "juhani", "matrood", "matroud", "quran", "koran", "coran", "tilawat",
+                               "tilawah", "recitation", "qari"]
+
     /// Sounds singers fill with, not words that name a song.
     static let fillerWords: Set<String> = ["la", "na", "ha", "haa", "aa", "oh", "o", "hmm", "hm", "mm", "ooh", "yeah", "hey", "ho", "re",
                                            "ra", "da", "ta", "tu", "ru", "jhal", "hua", "huaa"]
@@ -2874,7 +2893,7 @@ final class LyricsSession {
         guard !isCaptions else { return }
         // A recitation Shazam knows ("Surah Al-Mulk", Mishary Alafasy): followed ayah by
         // ayah, its surah from the name.
-        if QuranLibrary.isAvailable, !SurahNames.named(in: identity.title).isEmpty {
+        if QuranLibrary.isAvailable, !SurahNames.named(in: identity.title).isEmpty || Self.isRecitationTrack(identity) {
             followRecitation(because: "Shazam named \(identity.title)", title: identity.title)
             return
         }
@@ -3990,6 +4009,13 @@ final class LyricsSession {
         }
         print("[Undersong] identify: \(String(format: "%.1f", SessionClock.now - max(listeningSince, songBoundaryAt))) s via \(sourceName ?? "saved")"
               + (titleSeen.map { $0.title == lastScreenTitle ? String(format: ", %.1f s after the title was read", SessionClock.now - $0.at) : "" } ?? ""))
+        // Lyrics that are the Quran's words (a recitation filed as a song): followed by the
+        // Quran's own text instead, ayah by ayah, its surah from what's recited.
+        if !isCaptions, let index = quranIndex, lyrics.script.isRightToLeft || lyrics.language == .arabic,
+           Self.isRecited(lyrics.lines.map(\.text).filter { !$0.isEmpty }.prefix(6).joined(separator: " "), in: index) {
+            followRecitation(because: "the lyrics found for \(identity.title) are the Quran's", title: identity.title)
+            return
+        }
         var language = lyrics.language ?? Self.language(for: lyrics, preferring: settings.listeningLanguages)
         // Older saves guessed romanised Bollywood lyrics as Spanish; correct that.
         if lyrics.script == .latin, !language.isHindustani,
