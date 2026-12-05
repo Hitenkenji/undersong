@@ -2251,6 +2251,15 @@ final class LyricsSession {
                 // Captions: new words are checked for a recitation at the next tick, not at the
                 // next 2 s check (the ayah, or the one after it, shows up to 2 s sooner).
                 if self.isCaptions { self.lastQuranCheck = 0 }
+                // UnderSong, no song named: a clip that came back written in Arabic is checked
+                // for a recitation too, not only those asked to be heard as Arabic. ("مالك يوم
+                // الدين" and "قل هو الله أحد الله الصمد" came back so; the asked ones held
+                // fewer words, and neither Al-Fatiha nor Al-Ikhlas was followed.)
+                // (Whisper writes Arabic with Farsi's ی and ک at times: read as Farsi letters.)
+                let clipText = words.map(\.text).joined(separator: " ")
+                if !self.isCaptions, self.phase != .following, [.arabic, .persian].contains(Script.detect(in: clipText)) {
+                    _ = self.heardAsArabic(clipText)
+                }
                 // The ta'awwudh or basmala: a recitation may be starting.
                 if self.isCaptions,
                    QuranIndex.withoutOpenings(words).count <= words.count - 4 || Self.isLatinOpening(words.map(\.text).joined(separator: " ")) {
