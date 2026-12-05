@@ -351,13 +351,18 @@ public struct QuranIndex: Sendable {
 
     /// The heard words without the blessings said after names and the closing said after
     /// a recitation.
-    public static func withoutHonorifics(_ heard: [HeardWord]) -> [HeardWord] {
+    /// `keepingPraiseWithin`: the words come just after a basmala, in a recitation being
+    /// followed: "الحمد لله رب العالمين" starting among the first this many of them is
+    /// Al-Fatiha's 2nd ayah, not a talk's opening (UnderSong turned to Alafasy's Al-Fatiha
+    /// on it, then dropped it, and found the surah at 31.5 s, from its 5th ayah).
+    public static func withoutHonorifics(_ heard: [HeardWord], keepingPraiseWithin leading: Int = 0) -> [HeardWord] {
         let keys = heard.map { foldedTokens($0.text).joined(separator: " ") }
         var drop = Set<Int>()
         for pattern in honorifics where !pattern.isEmpty && keys.count >= pattern.count {
             for i in 0...(keys.count - pattern.count) where pattern.indices.allSatisfy({ keys[i + $0] == pattern[$0] }) {
                 let end = i + pattern.count
                 if pattern == praise, end < keys.count, keys[end] == fatihaGoesOn.first { continue }
+                if pattern == praise, i < leading { continue }
                 drop.formUnion(i..<end)
             }
         }

@@ -936,30 +936,54 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// A clip's reply came (or failed): its words are passed on once every clip sent before
-    /// it has been, or once it has waited `orderWait` for a slower one, which is let go.
+    /// it has been, or once it has waited `waitForOrder` for a slower one, which is let go.
+    /// A recitation's words carry their own times: one let go, come at last, is passed on
+    /// still (only talk is left out, so the transcript keeps its order).
     private func answer(_ seq: Int, _ pass: (() -> Void)?) {
         let now = SessionClock.now
         var late = false
+        let recited = recitationNearby || recitationLikely
         let ready: [() -> Void] = lock.withLock {
             inFlight = max(0, inFlight - 1)
             guard seq > passedOn else {
                 late = pass != nil
-                return []
+                return recited ? pass.map { [$0] } ?? [] : []
             }
             answered[seq] = (now, pass ?? {})
-            if let oldest = answered.values.map({ $0.at }).min(), now - oldest > Self.orderWait,
-               let first = answered.keys.min(), first > passedOn + 1 {
-                passedOn = first - 1
-            }
-            var out: [() -> Void] = []
-            while let next = answered.removeValue(forKey: passedOn + 1) {
-                passedOn += 1
-                out.append(next.pass)
-            }
-            return out
+            return readyLocked(at: now)
         }
-        if late { print("[Undersong] singing online: a reply came after later ones were shown: left out") }
+        if late {
+            print(recited ? "[Undersong] singing online: a reply came after later ones were shown: passed on (a recitation)"
+                : "[Undersong] singing online: a reply came after later ones were shown: left out")
+        }
         for p in ready { p() }
+    }
+
+    /// Replies held for a slower one sent before them, once that's waited `waitForOrder`: passed
+    /// on now, not when the next reply comes. Called every tick while captioning.
+    func passOverdue() {
+        let ready: [() -> Void] = lock.withLock { answered.isEmpty ? [] : readyLocked(at: SessionClock.now) }
+        for p in ready { p() }
+    }
+
+    /// How long a reply waits for a slower one sent before it. While a recitation is heard,
+    /// its words are wanted as they come: Al-Fatiha's 4th and 5th ayahs waited 12 s for a
+    /// clip sent before them, and the card came at 31.5 s, 4 s into the 6th.
+    private var waitForOrder: TimeInterval { recitationNearby || recitationLikely ? 4 : Self.orderWait }
+
+    /// The replies that can be passed on, in order (see `answer`), with the lock held.
+    private func readyLocked(at now: TimeInterval) -> [() -> Void] {
+        if let oldest = answered.values.map({ $0.at }).min(), now - oldest > waitForOrder,
+           let first = answered.keys.min(), first > passedOn + 1 {
+            print("[Undersong] singing online: clips \(passedOn + 1)–\(first - 1) let go after \(Int(waitForOrder)) s: the ones after them are passed on")
+            passedOn = first - 1
+        }
+        var out: [() -> Void] = []
+        while let next = answered.removeValue(forKey: passedOn + 1) {
+            passedOn += 1
+            out.append(next.pass)
+        }
+        return out
     }
 
     /// The clip once more, with no language and no hints, only to hear which language it's in.

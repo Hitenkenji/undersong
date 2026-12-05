@@ -26,6 +26,10 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(QuranIndex.withoutHonorifics(heard("وآخر دعوانا أن الحمد لله رب العالمين")).map(\.text), ["وآخر", "دعوانا", "أن"])
         // Al-Fatiha recited: its second ayah goes on into the third.
         XCTAssertEqual(QuranIndex.withoutHonorifics(heard("الحمد لله رب العالمين الرحمن الرحيم")).count, 6)
+        // Just after a basmala, in a recitation being followed: Al-Fatiha's second, a misheard
+        // word before it at most.
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("حين الحمد لله رب العالمين"), keepingPraiseWithin: 3).count, 5)
+        XCTAssertEqual(QuranIndex.withoutHonorifics(heard("وآخر دعوانا أن الحمد لله رب العالمين"), keepingPraiseWithin: 3).count, 3)
     }
 
     func testARefrainIsntUnique() {

@@ -968,7 +968,8 @@ final class LyricsSession {
     }
 
     /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
-    private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool)] = []
+    /// `span`: when its words were said, where the clip's times came with it.
+    private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool, span: (from: TimeInterval, to: TimeInterval)?)] = []
     /// UnderSong, no song named: when a clip heard as Arabic last held the Quran's words.
     private var quranWordsHeardAt: TimeInterval?
     /// UnderSong, no song named: when the basmala heard last ended, and when it was heard.
@@ -1103,8 +1104,11 @@ final class LyricsSession {
             // later). Only one surah's start, and not one the title rules out.
             for words in [heard, spaced] where found == nil {
                 guard let end = Self.openingEnd(in: words.filter { $0.time >= now - 20 }) else { continue }
-                // Not the praise a talk opens with after it ("الحمد لله رب العالمين"), as Al-Fatiha's 2nd.
-                let since = QuranIndex.withoutHonorifics(words.filter { $0.time > end + 0.05 })
+                // Not the praise a talk opens with after it ("الحمد لله رب العالمين"), as Al-Fatiha's 2nd,
+                // but where UnderSong turned to a recitation: its 2nd, a misheard word or two
+                // after the basmala at most.
+                let since = QuranIndex.withoutHonorifics(words.filter { $0.time > end + 0.05 },
+                                                         keepingPraiseWithin: praiseMayBeFatiha ? 3 : 0)
                 guard Self.distinctWords(since) >= 3,
                       let m = index.matchOpening(since, minimumWords: 3, minimumConfidence: 0.75, unique: true),
                       surahsInTitle.isEmpty || surahsInTitle.contains(m.surah),
@@ -1433,7 +1437,12 @@ final class LyricsSession {
     private func noteRecited(_ heard: [HeardWord]) {
         let now = SessionClock.now
         // "رضی اللہ عنہم" said in a talk isn't a recitation, though its words are the Quran's.
-        let words = QuranIndex.withoutHonorifics(heard)
+        // UnderSong just turned to a recitation, a basmala recited before these, none placed
+        // yet: "الحمد لله رب العالمين" is kept, as maybe Al-Fatiha's 2nd (see `followQuran`).
+        let firstAt = heard.map(\.time).min() ?? now
+        let fatihaMayGoOn = praiseMayBeFatiha
+            && Self.openingEnd(in: (recitedWords + heard).filter { $0.time >= firstAt - 25 }) != nil
+        let words = QuranIndex.withoutHonorifics(heard, keepingPraiseWithin: fatihaMayGoOn ? .max : 0)
         guard !words.isEmpty else { return }
         // A clip heard twice (in its own language, then again as Arabic): its words once.
         let new = words.filter { word in
@@ -1442,6 +1451,13 @@ final class LyricsSession {
         }
         recitedWords = (recitedWords + new).filter { $0.time >= now - 120 }.sorted { $0.time < $1.time }
         recitedAt = now
+    }
+
+    /// UnderSong turned to a recitation it heard, and none is placed or was left yet: the
+    /// praise after a basmala is Al-Fatiha's 2nd ayah. (In captions it's as likely a talk's
+    /// opening, and after a surah the closing said after it.)
+    private var praiseMayBeFatiha: Bool {
+        recitationFromMusic != nil && quranFollow == nil && quranLeft == nil
     }
 
     /// The gaps of other speech between recited words (a translation read after each ayah).
@@ -5566,15 +5582,22 @@ final class LyricsSession {
         // The Quran's words in the Quran's order ("الحمد لله رب العالمين" from Al-Fatiha's
         // second clip): each clip is heard as Arabic for the next half minute.
         if !index.recitedWords(OnDeviceSpeechWords.spread(text, from: 0, to: 1)).isEmpty { quranWordsHeardAt = now }
-        arabicHeard.append((text, now, asked))
+        // The clip's own times: placed by when it came back, Al-Fatiha's 2nd ayah (a Scribe
+        // reply 5.3 s after it was sent) went on the card 5 s later than it was recited.
+        let step = timed.count > 1 ? (timed[timed.count - 1].time - timed[0].time) / Double(timed.count - 1) : 0.4
+        let span = timed.first.map { first in (from: first.time, to: (timed.last?.time ?? first.time) + step) }
+        arabicHeard.append((text, now, asked, span))
         arabicHeard.removeAll { $0.at < now - 45 }
         let readings = [text, arabicHeard.filter(\.asked).map(\.text).joined(separator: " "),
                         arabicHeard.suffix(2).map(\.text).joined(separator: " "), arabicHeard.map(\.text).joined(separator: " ")]
         guard readings.contains(where: { Self.isRecited($0, in: index) }) else { return false }
         // What was heard goes on to the recitation's card, so it's placed at once rather than
         // heard afresh. (Each clip took about 5 s, answered a second or two after it ended.)
-        let carried = zip(arabicHeard, QuranIndex.withoutRepeatedWords(arabicHeard.map(\.text))).flatMap { clip, kept in
-            OnDeviceSpeechWords.spread(kept.text, from: clip.at - 6.5 + 5 * kept.from, to: clip.at - 1.5)
+        let carried = zip(arabicHeard, QuranIndex.withoutRepeatedWords(arabicHeard.map(\.text))).flatMap { clip, kept -> [HeardWord] in
+            guard let span = clip.span else {
+                return OnDeviceSpeechWords.spread(kept.text, from: clip.at - 6.5 + 5 * kept.from, to: clip.at - 1.5)
+            }
+            return OnDeviceSpeechWords.spread(kept.text, from: span.from + (span.to - span.from) * kept.from, to: span.to)
         }
         arabicHeard = []
         followRecitation(because: "the words heard are the Quran's", carrying: carried)
@@ -5827,7 +5850,10 @@ final class LyricsSession {
 
     private func tick() {
         let now = SessionClock.now
-        if isCaptions { singing.sendHeldTalk(at: now) }
+        if isCaptions {
+            singing.sendHeldTalk(at: now)
+            singing.passOverdue()
+        }
         if let p = pendingVerification, now - lastVerifyCheck > 2 {
             lastVerifyCheck = now
             if rejectedGroups[p.group] == nil || now - p.since < 60 { Task { await verifyPending() } }
