@@ -214,9 +214,10 @@ final class CloudSinging: @unchecked Sendable {
                 }
                 cut = max(samples.count - take + 1, min(samples.count, cut))
                 #if DEBUG
-                print(String(format: "[Undersong] talk: clip of %.1f s cut %@ (%.1f s of silence before the first word, %@ rule)",
+                // Ending this long before the newest sound (what's after the cut waits for the next clip).
+                print(String(format: "[Undersong] talk: clip of %.1f s cut %@ (%.1f s of silence before the first word, %@ rule), ending %.1f s before now",
                              Double(cut - (samples.count - take)) / rate, forced ? "at its longest" : "at a pause",
-                             Double(silence) / rate, clipsThisRun < 2 ? "first" : "phrase"))
+                             Double(silence) / rate, clipsThisRun < 2 ? "first" : "phrase", Double(samples.count - cut) / rate))
                 #endif
                 inFlight += 1
                 clipsThisRun += 1
