@@ -226,4 +226,17 @@ final class QuranIndexTests: XCTestCase {
         // One word said again isn't a clip heard again.
         XCTAssertEqual(QuranIndex.withoutRepeatedWords(["ولا نوم", "لا تأخذه"]).map(\.text), ["ولا نوم", "لا تأخذه"])
     }
+
+    func testTheBasmalasEndIsFound() {
+        func words(_ text: String) -> [HeardWord] {
+            text.split(separator: " ").enumerated().map { HeardWord(text: String($0.element), time: Double($0.offset)) }
+        }
+        XCTAssertEqual(QuranIndex.basmalaEnd(in: words("أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم تبارك الذي")), 9)
+        XCTAssertEqual(QuranIndex.basmalaEnd(in: words("بسم الله الرحمن الرحيم")), 4)
+        // Whisper's Farsi letters, and the first word lost at the clip's start.
+        XCTAssertEqual(QuranIndex.basmalaEnd(in: words("الله الرحمن الرحیم")), 3)
+        // The ta'awwudh alone: its last word only looks like the basmala's.
+        XCTAssertNil(QuranIndex.basmalaEnd(in: words("أعوذ بالله من الشيطان الرجيم")))
+        XCTAssertNil(QuranIndex.basmalaEnd(in: words("الرحمن الرحيم مالك يوم الدين")))
+    }
 }

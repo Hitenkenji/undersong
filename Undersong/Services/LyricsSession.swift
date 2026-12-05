@@ -955,19 +955,24 @@ final class LyricsSession {
 
     /// UnderSong hears the Quran being recited: it follows it as Capiche does, surah and
     /// ayah with the translation, instead of looking for a song.
-    private func followRecitation(because why: String, title: String? = nil, carrying heard: [HeardWord] = []) {
+    /// `startsAt`: the surah whose first ayah began then (the basmala heard, then Shazam named it).
+    private func followRecitation(because why: String, title: String? = nil, carrying heard: [HeardWord] = [],
+                                  startsAt: (surah: Int, at: TimeInterval)? = nil) {
         guard !isCaptions, isActive, QuranLibrary.isAvailable, !switchingMode else { return }
         print("[Undersong] recitation heard (\(why)): following the Quran")
-        switchMode(captions: true, title: title, carrying: heard)
+        switchMode(captions: true, title: title, carrying: heard, startsAt: startsAt)
     }
 
     /// UnderSong's clips heard as Arabic lately, while no song is named (see `heardLanguage`).
     private var arabicHeard: [(text: String, at: TimeInterval, asked: Bool)] = []
     /// UnderSong, no song named: when a clip heard as Arabic last held the Quran's words.
     private var quranWordsHeardAt: TimeInterval?
+    /// UnderSong, no song named: when the basmala heard last ended, and when it was heard.
+    private var basmalaHeard: (end: TimeInterval, at: TimeInterval)?
 
     /// `heard`: recited words heard before the switch, to place the recitation with at once.
-    private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = []) {
+    private func switchMode(captions: Bool, title: String?, carrying heard: [HeardWord] = [],
+                            startsAt: (surah: Int, at: TimeInterval)? = nil) {
         switchingMode = true
         Task { [weak self] in
             guard let self else { return }
@@ -978,6 +983,16 @@ final class LyricsSession {
             if captions, !heard.isEmpty, self.isActive {
                 self.noteRecited(heard)
                 self.lastQuranCheck = 0
+            }
+            // The card from the surah's first ayah at once (Al-Fatiha's second: its first is the
+            // basmala), placed from the words heard next. Al-Mulk, named by Shazam 7 s into its
+            // first ayah, was shown from its second, 22 s later.
+            if captions, let begin = startsAt, self.isActive, self.quranFollow == nil {
+                let now = SessionClock.now
+                print("[Undersong] quran: the basmala heard, then the recitation named: surah \(begin.surah) from its start")
+                let first = begin.surah == 1 ? 2 : 1
+                self.showQuran(QuranIndex.Match(surah: begin.surah, ayah: first, confidence: 1, matchedWords: 0, firstAyah: first,
+                                                word: 0, heardAt: min(begin.at, now)), at: now)
             }
         }
     }
@@ -995,14 +1010,17 @@ final class LyricsSession {
         guard let index = quranIndex else { return }
         singing.recitationNearby = quranFollow != nil || quranLeft.map { now - $0.at < Self.quranResumeWindow } == true
             || openingHeardAt.map { now - $0 < 180 } == true || recitedAt.map { now - $0 < 90 } == true
+        // UnderSong just turned to following a recitation it heard, no card yet: as if its
+        // opening was just heard (al-Mulk's second ayah went in one 8.4 s clip).
+        let justTurned = quranFollow == nil && recitationFromMusic.map { now - $0 < 30 } == true
         singing.recitationLikely = quranFollow == nil
-            && (openingHeardAt.map { now - $0 < 20 } == true || recitedAt.map { now - $0 < 20 } == true)
+            && (openingHeardAt.map { now - $0 < 20 } == true || recitedAt.map { now - $0 < 20 } == true || justTurned)
         // Short clips as a recitation starts, and as the next surah may: a basmala heard while
         // following one, or its last ayah reached (al-Ikhlas's first words came back 8 s after
         // they were recited, in a 7 s clip, and its first two ayahs never showed).
         // (Not with a translation read after each ayah: its words are heard better whole.)
         let lastAyah = quranFollow.map { !$0.waitsBetweenAyahs && $0.ayah >= $0.wordCounts.count && now - $0.heardAt < 60 } == true
-        singing.recitationStarting = (quranFollow == nil && openingHeardAt.map { now - $0 < 20 } == true)
+        singing.recitationStarting = (quranFollow == nil && (openingHeardAt.map { now - $0 < 20 } == true || justTurned))
             || (quranFollow != nil && (nextOpeningHeardAt.map { now - $0 < 15 } == true || lastAyah))
         // Waiting through a translation for the next ayah: heard as Urdu, a clip with it in
         // can drop it (Al-A'la's 8th and 9th), so the clips are heard as Arabic too.
@@ -2236,8 +2254,24 @@ final class LyricsSession {
         singing.onLanguage = { [weak self] code, probability, text in
             Task { @MainActor in self?.heardLanguage(code, probability: probability, text: text) }
         }
-        singing.onArabicProbe = { [weak self] text in
-            Task { @MainActor in _ = self?.heardAsArabic(text, asked: true) }
+        singing.onArabicProbe = { [weak self] text, from, to in
+            Task { @MainActor in
+                guard let self else { return }
+                let timed = to > from ? OnDeviceSpeechWords.spread(text, from: from + Self.cloudWordLag, to: to + Self.cloudWordLag) : []
+                // Sent before UnderSong turned to following the recitation, answered after: its
+                // words still place the card. (Al-Mulk's first ayah came back so, 6 s after the
+                // switch, and was never shown.)
+                if self.isCaptions {
+                    guard self.recitationFromMusic != nil, self.quranFollow == nil, let index = self.quranIndex else { return }
+                    let recited = index.recitedWords(timed)
+                    if !recited.isEmpty {
+                        self.noteRecited(recited)
+                        self.lastQuranCheck = 0
+                    }
+                    return
+                }
+                _ = self.heardAsArabic(text, asked: true, timed: timed)
+            }
         }
         singing.onWords = { [weak self] heard in
             // The online words' times run a little early: measured against LRCLIB line
@@ -2260,7 +2294,7 @@ final class LyricsSession {
                 // (Whisper writes Arabic with Farsi's ی and ک at times: read as Farsi letters.)
                 let clipText = words.map(\.text).joined(separator: " ")
                 if !self.isCaptions, self.phase != .following, [.arabic, .persian].contains(Script.detect(in: clipText)) {
-                    _ = self.heardAsArabic(clipText)
+                    _ = self.heardAsArabic(clipText, timed: words)
                 }
                 // The ta'awwudh or basmala: a recitation may be starting.
                 if self.isCaptions,
@@ -2986,7 +3020,14 @@ final class LyricsSession {
         if QuranLibrary.isAvailable, !SurahNames.named(in: identity.title).isEmpty || Self.isRecitationTrack(identity) {
             recognisedRecitationTitle = identity.title
             titledSurahs = nil
-            followRecitation(because: "Shazam named \(identity.title)", title: identity.title)
+            // The basmala heard in the last 25 s, and the name is of one surah (not At-Tawbah,
+            // which has none): the reciter is at its first ayah.
+            let named = SurahNames.namedInRecitation(identity.title)
+            var startsAt: (surah: Int, at: TimeInterval)?
+            if named.count == 1, let surah = named.first, surah != 9, let basmala = basmalaHeard, SessionClock.now - basmala.at < 25 {
+                startsAt = (surah, basmala.end)
+            }
+            followRecitation(because: "Shazam named \(identity.title)", title: identity.title, startsAt: startsAt)
             return
         }
         if viaMic, adShowing || SessionClock.now - adSeenAt < 6 {
@@ -4308,10 +4349,18 @@ final class LyricsSession {
             && CloudConfig.baseURL != nil && hearing && isActive ? 4 : 0
         singing.rehearsQuran = isCaptions
         singing.language = language.map { isCaptions ? $0.rawValue : $0.isHindustani ? "hi" : String($0.speechLocaleIdentifier.prefix(2)) }
+        // UnderSong just turned to following a recitation, no card yet: heard as Arabic, not in
+        // whatever language a clip sounds like (Scribe wrote al-Mulk's "كل شيء قدير" as
+        // "kulli shay'in qadeer.", English).
         // Captions with the spoken language not yet heard: Whisper names it from the first
         // clip (friends talking Turkish while Capiche is set to Urdu), instead of writing it
         // as the set language until two checks 30 s apart agree.
-        if isCaptions, quranFollow == nil, !languageSettled { singing.language = nil }
+        let recitationJustHeard = isCaptions && quranFollow == nil && recitationFromMusic.map { now - $0 < 30 } == true
+        if recitationJustHeard {
+            singing.language = SongLanguage.arabic.rawValue
+        } else if isCaptions, quranFollow == nil, !languageSettled {
+            singing.language = nil
+        }
         // Captions keep everything said, quiet voices across a table too.
         singing.keepsEverything = isCaptions
         singing.hearsQuietSpeech = isCaptions
@@ -5498,12 +5547,14 @@ final class LyricsSession {
     /// not because it sounded Arabic. Those are read together on their own as well: read with
     /// the others' words, "هو الحي القيوم" and "لا تأخذه سنة ولا نوم" (Ayat al-Kursi, 6 s
     /// apart) went unnoticed, and the recitation was found 5 s later from the next clip.
-    private func heardAsArabic(_ text: String, asked: Bool = false) -> Bool {
+    /// `timed`: the words with when they were said, when known.
+    private func heardAsArabic(_ text: String, asked: Bool = false, timed: [HeardWord] = []) -> Bool {
         guard !isCaptions, phase != .following, let index = quranIndex else { return false }
         // Asked for Arabic, Whisper can still write what it heard in English (a recitation's
         // meaning read out between its ayahs).
         guard Script.detect(in: text).isRightToLeft else { return false }
         let now = SessionClock.now
+        if let end = QuranIndex.basmalaEnd(in: timed) { basmalaHeard = (end, now) }
         // The Quran's words in the Quran's order ("الحمد لله رب العالمين" from Al-Fatiha's
         // second clip): each clip is heard as Arabic for the next half minute.
         if !index.recitedWords(OnDeviceSpeechWords.spread(text, from: 0, to: 1)).isEmpty { quranWordsHeardAt = now }
@@ -6178,6 +6229,7 @@ final class LyricsSession {
         recitedWords = []
         arabicHeard = []
         quranWordsHeardAt = nil
+        basmalaHeard = nil
         arabicSungAt = []
         sungInArabic = false
         quranCardFloor = nil

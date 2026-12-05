@@ -30,6 +30,17 @@ public struct QuranIndex: Sendable {
         public var word: Int = 0
         /// When the last matched word was heard.
         public var heardAt: TimeInterval?
+
+        public init(surah: Int, ayah: Int, confidence: Double, matchedWords: Int, firstAyah: Int,
+                    word: Int = 0, heardAt: TimeInterval? = nil) {
+            self.surah = surah
+            self.ayah = ayah
+            self.confidence = confidence
+            self.matchedWords = matchedWords
+            self.firstAyah = firstAyah
+            self.word = word
+            self.heardAt = heardAt
+        }
     }
 
     /// Ayahs of each surah, in order (index 0 is ayah 1).
@@ -288,6 +299,20 @@ public struct QuranIndex: Sendable {
               r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { return nil }
         return Match(surah: surah, ayah: r.lineIndex + lo, confidence: r.confidence, matchedWords: r.matchedWords,
                      firstAyah: (r.firstLineIndex ?? r.lineIndex) + lo, word: r.wordIndex, heardAt: r.heardAt)
+    }
+
+    /// When the basmala among the heard words ends: its last word ("الرحيم") with two or more
+    /// of its other three just before it (the last such one), and a word's length after that.
+    /// Nil when there's none (the ta'awwudh alone, whose last word only looks like it).
+    public static func basmalaEnd(in heard: [HeardWord]) -> TimeInterval? {
+        let basmala = foldedTokens("بسم الله الرحمن الرحيم")
+        guard basmala.count == 4 else { return nil }
+        let keys = heard.map { foldedTokens($0.text).joined(separator: " ") }
+        guard let last = keys.indices.last(where: { i in
+            keys[i] == basmala[3] && Set(keys[max(0, i - 3)..<i]).intersection(basmala[0...2]).count >= 2
+        }) else { return nil }
+        let step = heard.count > 1 ? (heard[heard.count - 1].time - heard[0].time) / Double(heard.count - 1) : 0.6
+        return heard[last].time + min(1, max(0.3, step))
     }
 
     /// What reciters say before a surah, which isn't part of it: the ta'awwudh and the

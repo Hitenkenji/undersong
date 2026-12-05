@@ -32,7 +32,8 @@ final class CloudSinging: @unchecked Sendable {
     var onLanguage: (@Sendable (String, Double?, String) -> Void)?
     /// UnderSong: what a clip was heard as when Whisper was told it's Arabic (for a
     /// recitation: not a sign the words are Arabic, see `probeLanguage`).
-    var onArabicProbe: (@Sendable (String) -> Void)?
+    /// With when the clip's sound began and ended, on the session clock.
+    var onArabicProbe: (@Sendable (String, TimeInterval, TimeInterval) -> Void)?
     /// Whether a clip that reads like the Quran is heard again as Arabic (captions). Songs
     /// aren't: an Urdu song's Quranic words don't make it a recitation.
     var rehearsQuran = true
@@ -696,8 +697,11 @@ final class CloudSinging: @unchecked Sendable {
             // told to hear Arabic translates a Hindi song into it), but an Arabic song unnamed
             // was written out as Hindi heard in Urdu letters.
             if due {
+                let from = end - latency - Double(clip.count) / Self.sampleRate
                 probeLanguage(request.httpBody, base: base)
-                if !keepsEverything, language != "ar" { probeLanguage(request.httpBody, base: base, asArabic: true) }
+                if !keepsEverything, language != "ar" {
+                    probeLanguage(request.httpBody, base: base, asArabic: true, span: (from, end - latency))
+                }
             }
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
@@ -907,7 +911,7 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// The clip once more, with no language and no hints, only to hear which language it's in.
-    private func probeLanguage(_ wav: Data?, base: URL, asArabic: Bool = false) {
+    private func probeLanguage(_ wav: Data?, base: URL, asArabic: Bool = false, span: (TimeInterval, TimeInterval) = (0, 0)) {
         guard let wav, var components = URLComponents(url: base.appendingPathComponent("v1/transcribe"), resolvingAgainstBaseURL: false) else { return }
         components.queryItems = [URLQueryItem(name: "engine", value: "whisper")] + (asArabic ? [URLQueryItem(name: "language", value: "ar")] : [])
         guard let url = components.url else { return }
@@ -938,7 +942,7 @@ final class CloudSinging: @unchecked Sendable {
             let probability = (body["languageProbability"] as? NSNumber)?.doubleValue
             print(asArabic ? "[Undersong] singing online: the clip heard as Arabic: \(text.prefix(60))"
                   : "[Undersong] singing online: the clip sounds like \(heard)\(probability.map { String(format: " (%.0f%%)", $0 * 100) } ?? "")")
-            if asArabic { self?.onArabicProbe?(text) } else { self?.onLanguage?(heard, probability, text) }
+            if asArabic { self?.onArabicProbe?(text, span.0, span.1) } else { self?.onLanguage?(heard, probability, text) }
         }
     }
 
