@@ -131,6 +131,24 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (2, 0))
     }
 
+    func testABreathAfterThePlaceHeardIsntTheAyahsEnd() {
+        // Heard at the word before the last, the clip cut where the reciter paused after it:
+        // taken for the ayah's end without knowing that.
+        let g = lettered(word: 2)
+        XCTAssertTrue(g.predicted(voiced: 1.4, pauses: [pause(0.6, 0.5)]) == (2, 1))
+        // A breath before the last word (Sudais's before al-Mulk 9's "كبير"): the last word
+        // began after it, drawn out, and the pause after it ends the ayah.
+        XCTAssertTrue(g.predicted(voiced: 1.4, pauses: [pause(0.6, 0.5)], breath: pause(0.6, 0.5)) == (1, 3))
+        XCTAssertTrue(g.predicted(voiced: 3.0, pauses: [pause(0.6, 0.5)], breath: pause(0.6, 0.5)) == (1, 3), "the last word drawn out")
+        XCTAssertTrue(g.predicted(voiced: 2.7, pauses: [pause(0.6, 0.5), pause(2.0, 0.5)], breath: pause(0.6, 0.5)) == (2, 1))
+        // Further from the end: only that pause left out.
+        let f = lettered(word: 1)
+        XCTAssertTrue(f.predicted(voiced: 2.0, pauses: [pause(1.5, 0.6)]) == (2, 0))
+        XCTAssertTrue(f.predicted(voiced: 2.0, pauses: [pause(1.5, 0.6)], breath: pause(1.5, 0.6)) == (1, 3))
+        // Heard at the last word: a pause after it is its end, whatever the clip.
+        XCTAssertTrue(lettered(word: 3).predicted(voiced: 0.9, pauses: [pause(0.2, 0.5)], breath: pause(0.2, 0.5)) == (2, 1))
+    }
+
     func testFromHalfwayOnlyAClearlyLongPauseEndsTheAyah() {
         let f = lettered()
         // Breaths inside Ayat al-Kursi, as long as its ends' pauses, crossed it 3.5 to 14.5 s early.

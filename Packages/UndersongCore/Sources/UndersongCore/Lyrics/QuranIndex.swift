@@ -70,6 +70,10 @@ public struct QuranIndex: Sendable {
     /// Every two words that follow each other in the Quran, folded ("خلق فسوا"), and how
     /// often they do.
     private let pairs: [String: Int]
+    /// The surahs two words follow each other in, for those found so in at most
+    /// `rarePairSurahs` of them (see `candidateSurahs`).
+    private let pairSurahs: [String: [Int]]
+    static let rarePairSurahs = 3
 
     /// Lining heard words up word by word costs heard × surah words: past this many, only
     /// the stretch of the surah the heard words point to is lined up.
@@ -88,16 +92,21 @@ public struct QuranIndex: Sendable {
         var perAyah: [Int: [Set<String>]] = [:]
         var lengths: [Int: Int] = [:]
         var pairs: [String: Int] = [:]
+        var pairIn: [String: Set<Int>] = [:]
         for (surah, list) in bySurah {
             let tokens = list.map { Self.foldedTokens($0.text) }
             perAyah[surah] = tokens.map(Set.init)
             lengths[surah] = tokens.reduce(0) { $0 + $1.count }
             let all = tokens.flatMap { $0 }
-            for (a, b) in zip(all, all.dropFirst()) { pairs[a + " " + b, default: 0] += 1 }
+            for (a, b) in zip(all, all.dropFirst()) {
+                pairs[a + " " + b, default: 0] += 1
+                pairIn[a + " " + b, default: []].insert(surah)
+            }
         }
         ayahWords = perAyah
         surahLength = lengths
         self.pairs = pairs
+        pairSurahs = pairIn.filter { $0.value.count <= Self.rarePairSurahs }.mapValues { $0.sorted() }
     }
 
     /// Speech recognition writes a Quranic word's ending as it sounds: "فسواه", "المرعاة",
@@ -273,12 +282,27 @@ public struct QuranIndex: Sendable {
     public func candidateSurahs(for heard: [HeardWord], top: Int = 3) -> [Int] {
         var votes: [Int: Double] = [:]
         let total = Double(max(surahs.count, 1))
-        for word in Set(heard.flatMap { Self.foldedTokens($0.text) }) where word.count >= 2 {
+        let words = heard.flatMap { Self.foldedTokens($0.text) }.filter { $0.count >= 2 }
+        for word in Set(words) {
             guard let found = wordSurahs[word], found.count < surahs.count else { continue }
             let weight = log(total / Double(found.count))
             for s in found { votes[s, default: 0] += weight }
         }
-        return votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(top).map(\.key)
+        // Two words heard one after the other that follow each other in only a few surahs
+        // ("تبارك الذي": Al-Furqan and al-Mulk) count for those too, and those surahs are
+        // lined up as well, if not among the first. By words alone (a half-heard one, "بيـ-",
+        // voting for others), al-Mulk was ninth, and Husary's was found at 19.8 s, not 12.8.
+        var paired: [Int] = []
+        for pair in Set(zip(words, words.dropFirst()).map { $0 + " " + $1 }) {
+            guard let found = pairSurahs[pair] else { continue }
+            let weight = log(total / Double(found.count))
+            for s in found {
+                votes[s, default: 0] += weight
+                if !paired.contains(s) { paired.append(s) }
+            }
+        }
+        let ranked = votes.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.map(\.key)
+        return Array(ranked.prefix(top)) + ranked.dropFirst(top).filter { paired.contains($0) }.prefix(top)
     }
 
     /// The heard words as a surah's start (its first `ayahs`), after a basmala: the best of

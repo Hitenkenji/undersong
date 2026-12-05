@@ -347,6 +347,10 @@ final class CloudSinging: @unchecked Sendable {
                     cut = samples.count - quiet + min(quiet / 2, Int(0.2 * rate))
                 }
                 cut = max(samples.count - take + 1, min(samples.count, cut))
+                if !forced {
+                    pauseCuts.append(now - Double(samples.count - cut) / rate - latency)
+                    pauseCuts.removeAll { $0 < now - 60 }
+                }
                 #if DEBUG
                 // Ending this long before the newest sound (what's after the cut waits for the next clip).
                 print(String(format: "[Undersong] talk: clip of %.1f s cut %@ (%.1f s of silence before the first word, %@ rule), ending %.1f s before now",
@@ -499,6 +503,15 @@ final class CloudSinging: @unchecked Sendable {
     /// The seconds of voice heard in all by `time`. Nil when `time` is before what's noted.
     func voicedTotal(at time: TimeInterval) -> TimeInterval? {
         lock.withLock { voicedTotalLocked(at: time) }
+    }
+
+    /// Where clips were cut at a pause, the last minute, as the clips' words' times run.
+    private var pauseCuts: [TimeInterval] = []
+
+    /// The first clip cut at a pause after `time` (as its words' times run), within `within`
+    /// seconds: its words end before it, and the voice paused there.
+    func pauseCut(after time: TimeInterval, within: TimeInterval = 10) -> TimeInterval? {
+        lock.withLock { pauseCuts.first { $0 > time && $0 <= time + within } }
     }
 
     /// The voice's pauses from `start` to now that it came back after, at least `shortest`

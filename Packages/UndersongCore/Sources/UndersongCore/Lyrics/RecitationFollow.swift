@@ -135,8 +135,23 @@ public struct RecitationFollow: Sendable, Equatable {
     /// between ayahs, or `holding`. With only the first place heard (`firstPlace`: a
     /// translation may be read after each ayah, and its words come in clips), only after a
     /// clear pause (`firstPlaceEndPause`), not a breath, and not by running on.
+    /// `breath`: a pause just after the place heard, before the ayah's last words (the clip
+    /// the place was heard in was cut at it, the place its last word): not its end. With only
+    /// the last word left, that word began after it, and the place is taken as heard there:
+    /// Sudais's breath before al-Mulk 9's "كبير", heard at "ضلال", was taken for its end, and
+    /// running on as from "ضلال", the card was still 1.7 s early.
     public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true,
-                          firstPlace: Bool = false) -> (ayah: Int, word: Int) {
+                          firstPlace: Bool = false, breath: VoicePause? = nil) -> (ayah: Int, word: Int) {
+        if let breath, word < (letters[safe: ayah - 1]?.count ?? 1) - 1 {
+            let rest = pauses.filter { $0 != breath }
+            guard word == (letters[safe: ayah - 1]?.count ?? 1) - 2, breath.at >= 0 else {
+                return predicted(voiced: voiced, pauses: rest, holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
+            }
+            var last = self
+            last.word = word + 1
+            return last.predicted(voiced: voiced - breath.at, pauses: rest.map { VoicePause(at: $0.at - breath.at, length: $0.length) },
+                                  holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
+        }
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle.

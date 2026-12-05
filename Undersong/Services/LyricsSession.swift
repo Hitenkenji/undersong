@@ -1361,6 +1361,16 @@ final class LyricsSession {
         if now - since > patience { leaveQuran(since: since) }
     }
 
+    /// The pause the clip the place was heard in was cut at, when the place is that clip's
+    /// last word and not its ayah's last (see `CloudSinging.pauseCut`).
+    private func breathAfterPlace(_ follow: QuranFollow, pauses: [RecitationFollow.VoicePause]) -> RecitationFollow.VoicePause? {
+        guard follow.word < (follow.wordCounts[safe: follow.ayah - 1] ?? 1) - 1,
+              let cut = singing.pauseCut(after: follow.heardAt - Self.cloudWordLag).map({ $0 + Self.cloudWordLag }),
+              !cloudWords.contains(where: { $0.time > follow.heardAt && $0.time < cut }),
+              let toCut = singing.voicedSeconds(from: follow.heardAt, to: cut) else { return nil }
+        return pauses.filter { abs($0.at - toCut) < 0.6 }.min { abs($0.at - toCut) < abs($1.at - toCut) }
+    }
+
     /// How much of what was said (its words that carry meaning) is in the translations of
     /// the ayahs around `ayah`: from four before (a translation read after several at once)
     /// to the next one. Nil without four such words or without the translations.
@@ -6078,22 +6088,30 @@ final class LyricsSession {
                 // From a little before the place heard: its word's time is known to a second or so,
                 // and the pause after an ayah's last word can come before it.
                 let pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
-                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now), firstPlace: firstPlace)
+                // Heard short of the ayah's end, in a clip that ended where the reciter paused
+                // after it: that pause comes before the ayah's last words, not after them.
+                // (Sudais's breath before al-Mulk 9's last word, "كبير", heard at "ضلال", was
+                // taken for its end, and the 10th was shown 2.7 s early.)
+                let breath = breathAfterPlace(follow, pauses: pauses)
+                place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now),
+                                         firstPlace: firstPlace, breath: breath)
                 #if DEBUG
                 // Waiting at an ayah's end: why, once a second (the card left Minshawi's 5th
                 // ayah 4.5 s late, and the log only showed the moment it moved).
                 if SimulatedPlay.isOn, place.ayah == follow.ayah, place.word >= (follow.wordCounts[safe: follow.ayah - 1] ?? 1) - 1,
                    now - lastCardWaitLog >= 1 {
                     lastCardWaitLog = now
-                    print(String(format: "[Undersong] quran card: waiting at the end of %d at %.1f s, from %d:%d, %.1f s of voice since, held %@, first place %@, voice %@, pauses at %@",
+                    print(String(format: "[Undersong] quran card: waiting at the end of %d at %.1f s, from %d:%d, %.1f s of voice since, held %@, first place %@, voice %@, pauses at %@%@",
                                  follow.ayah, SimulatedPlay.elapsed, follow.ayah, follow.word, voiced, held ? "yes" : "no", firstPlace ? "yes" : "no",
                                  singing.voiceIsOn(at: now) ? "on" : "off",
-                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", ")))
+                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", "),
+                                 breath.map { String(format: ", a breath after the place at %.1f", $0.at) } ?? ""))
                 }
                 if SimulatedPlay.isOn, place.ayah > loggedCardAyah {
-                    print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, end pause %.2f s, pauses at %@",
+                    print(String(format: "[Undersong] quran card: from %d:%d, %.1f s of voice since, pace %.3f s a letter%@, end pause %.2f s, pauses at %@%@",
                                  follow.ayah, follow.word, voiced, follow.letterPace, follow.secondsPerLetter == nil ? " (usual)" : "", follow.endPause,
-                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", ")))
+                                 pauses.map { String(format: "%.1f (%.2f s long)", $0.at, $0.length) }.joined(separator: ", "),
+                                 breath.map { String(format: ", a breath after the place at %.1f", $0.at) } ?? ""))
                 }
                 #endif
             } else {

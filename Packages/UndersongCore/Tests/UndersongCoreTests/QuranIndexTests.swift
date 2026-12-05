@@ -258,6 +258,24 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(three.recitedWords(clips, run: .max).suffix(2).map(\.text), ["له", "الملك"])
     }
 
+    func testTwoWordsInARowFoundInFewSurahsBringThoseIn() {
+        // Words alone point elsewhere (three made-up surahs hold them all, out of order);
+        // "تبارك الذي", two of them in a row, only al-Mulk.
+        let five = QuranIndex(ayahs: [
+            (2, ["الذي وعلى بي له تبارك كل الملك"]),
+            (3, ["تبارك له بي وعلى الذي الملك كل"]),
+            (5, ["الملك وعلى تبارك بي له الذي كل"]),
+            (67, ["تبارك الذي بيده الملك وهو على كل شيء قدير",
+                  "الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور"]),
+            (112, ["قل هو الله أحد", "الله الصمد"]),
+        ].flatMap { surah in surah.1.enumerated().map { QuranIndex.Ayah(surah: surah.0, ayah: $0.offset + 1, text: $0.element) } })
+        // Husary's al-Mulk in short clips, "بيده" cut in half: al-Mulk was ninth by its words.
+        let words = [("تبارك", 5.5), ("الذي", 7.4), ("بيـ-", 8.4), ("له", 9.3), ("الملك", 10.2), ("وعلى", 11.5), ("كل.", 13.0)]
+            .map { HeardWord(text: $0.0, time: $0.1) }
+        XCTAssertTrue(five.candidateSurahs(for: words).contains(67))
+        XCTAssertEqual(five.match(words, minimumWords: 5, minimumConfidence: 0.6)?.surah, 67)
+    }
+
     func testClipsHeardAgainAreReadOnce() {
         let kept = QuranIndex.withoutRepeatedWords(["لا إله إلا هو الحسن", "حي القيوم", "لا إله إلا هو الحسن", "حي القيوم لا تأخذه سنة"])
         XCTAssertEqual(kept.map(\.text), ["لا إله إلا هو الحسن", "حي القيوم", "", "لا تأخذه سنة"])
