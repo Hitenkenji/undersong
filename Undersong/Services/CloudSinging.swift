@@ -143,6 +143,12 @@ final class CloudSinging: @unchecked Sendable {
         guard error == nil, let data = out.int16ChannelData else { return }
         let now = SessionClock.now
         let clip: (samples: [Int16], held: Int)? = lock.withLock {
+            // No sound came for a while (the phone's sound stops arriving when nothing plays):
+            // what's held is from before that, and mustn't be sent with what's said next.
+            if now - samplesEndClock > 2, !samples.isEmpty {
+                samples.removeAll(keepingCapacity: true)
+                unsent = 0
+            }
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
             // Captions: the first words on screen sooner, from two shorter clips first.
@@ -231,10 +237,23 @@ final class CloudSinging: @unchecked Sendable {
         for sample in clip { let x = Double(sample); sum += x * x }
         let rms = (sum / Double(max(1, clip.count))).squareRoot() / 32768
         // Near silence (a pause, a quiet bridge): the hearing engines make words up in it.
-        let voice = hearsQuietSpeech ? Self.voiceLevel(clip) : 0
-        guard rms >= 0.006 || voice >= Self.quietVoice else {
-            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice))), not sent")
-            lock.withLock { inFlight -= 1 }
+        let levels = hearsQuietSpeech ? Self.voiceAndFloor(clip) : (voice: 0.0, floor: 0.0)
+        let voice = levels.voice, hush = levels.floor
+        // A quiet voice still rises well above the hush between its words; room tone and
+        // hum stay level.
+        let risesFromHush = voice >= 0.002 && voice >= hush * 4
+        guard rms >= 0.006 || voice >= Self.quietVoice || risesFromHush else {
+            print("[Undersong] singing online: clip too quiet (level \(String(format: "%.3f", rms)), voice \(String(format: "%.3f", voice)), hush \(String(format: "%.4f", hush))), not sent")
+            // Look again in a second rather than a whole clip's time: someone starting to
+            // speak after a pause is heard as soon as there's enough of it.
+            let again = clipSeconds - 1
+            lock.withLock {
+                inFlight -= 1
+                if keepsEverything {
+                    lastSent -= again
+                    clipsThisRun = max(0, clipsThisRun - 1)
+                }
+            }
             return
         }
         print("[Undersong] singing online: sending \(clip.count) samples (\(request.httpBody?.count ?? 0) bytes), level \(String(format: "%.3f", rms))")
@@ -567,9 +586,13 @@ final class CloudSinging: @unchecked Sendable {
 
     /// A voice heard from across a room is quiet overall, its words louder than the pauses
     /// around them: the level of the loudest fifth of the clip's 30 ms moments.
-    static func voiceLevel(_ clip: [Int16]) -> Double {
+    static func voiceLevel(_ clip: [Int16]) -> Double { voiceAndFloor(clip).voice }
+
+    /// The loudest fifth of the clip's 30 ms moments (the voice) and the quietest fifth
+    /// (the hush between words, or the room).
+    static func voiceAndFloor(_ clip: [Int16]) -> (voice: Double, floor: Double) {
         let frame = Int(sampleRate * 0.03)
-        guard clip.count >= frame * 5 else { return 0 }
+        guard clip.count >= frame * 5 else { return (0, 0) }
         var levels: [Double] = []
         levels.reserveCapacity(clip.count / frame)
         var i = 0
@@ -579,8 +602,10 @@ final class CloudSinging: @unchecked Sendable {
             levels.append((sum / Double(frame)).squareRoot() / 32768)
             i += frame
         }
-        let loudest = levels.sorted(by: >).prefix(max(1, levels.count / 5))
-        return loudest.reduce(0, +) / Double(loudest.count)
+        let sorted = levels.sorted(by: >)
+        let fifth = max(1, levels.count / 5)
+        let loudest = sorted.prefix(fifth), quietest = sorted.suffix(fifth)
+        return (loudest.reduce(0, +) / Double(loudest.count), quietest.reduce(0, +) / Double(quietest.count))
     }
 
     /// Room hush on the mic stays under this in its loudest moments; a voice across a
