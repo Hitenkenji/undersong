@@ -121,6 +121,10 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 0.4, pauses: [pause(-1.5)]) == (1, 3), "a pause well before it is another one")
         // Mid-ayah, only a long pause after the place heard.
         XCTAssertTrue(lettered().predicted(voiced: 2.7, pauses: [pause(-0.3), pause(1.5, 0.4)]) == (1, 3))
+        // Heard at the last word itself, drawn out: no running on without a pause until well
+        // past its pace.
+        XCTAssertTrue(f.predicted(voiced: 2.0, pauses: []) == (1, 3))
+        XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (2, 3))
         // Heard at the word before the last: not a pause before it, nor a short one after.
         let g = lettered(word: 2)
         XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.0, 0.40)]) == (1, 3))
