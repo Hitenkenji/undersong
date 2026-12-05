@@ -2113,8 +2113,12 @@ final class LyricsSession {
                     self.lastCloudTextAt = SessionClock.now
                     self.lastVoiceWordAt = max(self.lastVoiceWordAt, words.last?.time ?? SessionClock.now)
                 }
+                // Captions: every word said, a one-word answer too ("Yes.", and "Milenios atrás"
+                // was a whole first clip, lost from the transcript). The made-up ones are
+                // let go before this; the three-word floor is for music's filler.
+                let shows = self.isCaptions ? !TextNormalizer.tokens(text).isEmpty : Self.isMeaningful(text)
                 if self.phase == .transcribing, SessionClock.now - self.lastScreenCaptionAt > 10,
-                   Self.isMeaningful(text), self.lyrics?.lines.last?.text != text {
+                   shows, self.lyrics?.lines.last?.text != text {
                     if self.isCaptions { self.appendCaptions(words) } else { self.appendHeardLine(text) }
                 } else {
                     self.fallBackToHeardWords(text)

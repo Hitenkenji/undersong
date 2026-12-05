@@ -130,8 +130,10 @@ enum SimulatedPlay {
             }
             try? handle.close()
             print("[Undersong] simulated play: the sound ended")
-            // A few seconds of silence, as when a video ends, then stop.
-            Thread.sleep(forTimeInterval: 8)
+            // Some seconds of silence, as when a video ends, then stop: long enough for the
+            // reply to the last clip (sent once the sound stops, and up to 18 s long) to come
+            // back and be shown, as it is when the app is left open after a video.
+            Thread.sleep(forTimeInterval: 15)
             d.set(false, forKey: SharedStore.Key.screenReading)
             DispatchQueue.main.async {
                 onDone?()

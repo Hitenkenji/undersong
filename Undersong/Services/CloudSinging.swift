@@ -150,6 +150,8 @@ final class CloudSinging: @unchecked Sendable {
                 samples.removeAll(keepingCapacity: true)
                 unsent = 0
                 clipsThisRun = 0
+                heldOver = nil
+                lastBreak = SessionClock.now
             }
             return
         }
@@ -175,6 +177,8 @@ final class CloudSinging: @unchecked Sendable {
                 unsent = 0
                 // Talk after a silence starts afresh: its first phrases go sooner.
                 if cutsAtPauses { clipsThisRun = 0 }
+                heldOver = nil
+                lastBreak = now
             }
             samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
             unsent += Int(out.frameLength)
@@ -229,11 +233,15 @@ final class CloudSinging: @unchecked Sendable {
                 lastSent = now
                 unsent = samples.count - cut
                 // The clip before this one heard as made up, with a voice in it: that voice goes
-                // again in front of this one (see `holdOver`), if nothing was sent since.
+                // again in front of this one (see `holdOver`), if this one follows it: nothing
+                // sent or let go as too quiet since, and no long pause before this one's first
+                // word (held from before a two-minute silence, it was sent after it).
                 var front: [Int16] = []
                 if let over = heldOver {
                     heldOver = nil
-                    if over.seq == sentCount { front = over.samples }
+                    if over.seq == sentCount, over.sentAt > lastBreak, now - over.sentAt < 15, silence < Int(3 * rate) {
+                        front = over.samples
+                    }
                 }
                 // The end of what came before, heard again for context (see `contextSeconds`);
                 // not across a silence.
@@ -241,8 +249,9 @@ final class CloudSinging: @unchecked Sendable {
                 // Sent from just before the first word: Whisper answered a clip that began with
                 // a second or two of silence, then soft words, with a subtitler's credit
                 // ("Altyazı M.K."). Only what's sent: the silence was counted as heard already.
+                // With a voice carried in front, too: it then ends 0.4 s before the first word.
                 var first = samples.count - take - leadIn
-                if leadIn == 0, front.isEmpty, silence >= Int(0.8 * rate) {
+                if leadIn == 0, silence >= Int(0.8 * rate) {
                     first = min(cut - 1, first + silence - Int(0.4 * rate))
                 }
                 return (front + Array(samples[first..<cut]), samples.count - cut, leadIn, !front.isEmpty)
@@ -270,12 +279,15 @@ final class CloudSinging: @unchecked Sendable {
     }
 
     /// Talk: a clip heard as made up or as nothing, sent while no other clip was cut since.
-    private var heldOver: (seq: Int, samples: [Int16])?
+    private var heldOver: (seq: Int, samples: [Int16], sentAt: TimeInterval)?
+    /// Talk: when it was last broken off (a clip let go as too quiet, the sound stopping,
+    /// listening turned off). A voice held over from before then isn't carried past it.
+    private var lastBreak: TimeInterval = 0
 
     /// Talk: a clip heard as made up, or as nothing, that has a voice in it (Whisper's
     /// "thanks for watching" for soft words after a silence): its voice, without the silence
     /// before it, goes again in front of the next clip, once, so what it said isn't lost.
-    private func holdOver(_ clip: [Int16], seq: Int) {
+    private func holdOver(_ clip: [Int16], seq: Int, sentAt: TimeInterval) {
         guard cutsAtPauses, keepsEverything else { return }
         let levels = Self.voiceAndFloor(clip)
         guard levels.voice >= 0.0012, levels.voice >= levels.floor * 2.5 else { return }
@@ -283,7 +295,7 @@ final class CloudSinging: @unchecked Sendable {
         let silence = Int(Self.hushAtStart(of: clip, span: clip.count) * rate)
         let voice = Array(clip[min(clip.count, max(0, silence - Int(0.3 * rate)))...].suffix(Int(6 * rate)))
         guard voice.count >= Int(0.5 * rate) else { return }
-        lock.withLock { heldOver = (seq, voice) }
+        lock.withLock { heldOver = (seq, voice, sentAt) }
     }
 
     /// Talk: a reply with nothing said in it (silence, or noise heard as words): what's said
@@ -297,18 +309,24 @@ final class CloudSinging: @unchecked Sendable {
     /// waiting for a pause that's never measured, then dropped as stale when sound returns.
     /// Called by the session several times a second.
     func sendHeldTalk(at now: TimeInterval) {
-        let held: (clip: [Int16], end: TimeInterval)? = lock.withLock {
-            guard cutsAtPauses, keepsEverything, isWanted, !samples.isEmpty, inFlight < maxInFlight,
-                  unsent >= Int(0.5 * Self.sampleRate), now - samplesEndClock > 0.7 else { return nil }
-            let clip = Array(samples.suffix(min(samples.count, unsent)))
+        let held: (clip: [Int16], end: TimeInterval, carried: Bool)? = lock.withLock {
+            guard cutsAtPauses, keepsEverything, isWanted, inFlight < maxInFlight, now - samplesEndClock > 0.7 else { return nil }
+            // The clip before heard as made up (see `holdOver`): its voice goes with the rest,
+            // or on its own, so the last words before the sound stopped aren't lost.
+            var front: [Int16] = []
+            if let over = heldOver, over.seq == sentCount, over.sentAt > lastBreak, now - over.sentAt < 15 { front = over.samples }
+            let rest = unsent >= Int(0.5 * Self.sampleRate) ? min(samples.count, unsent) : 0
+            guard rest > 0 || !front.isEmpty else { return nil }
+            heldOver = nil
+            let clip = front + Array(samples.suffix(rest))
             unsent = 0
             inFlight += 1
             // What's said after this silence starts afresh: its first phrases go sooner.
             clipsThisRun = 0
             lastSent = now
-            return (clip, samplesEndClock)
+            return (clip, samplesEndClock, !front.isEmpty)
         }
-        if let held { send(held.clip, endingAt: held.end) }
+        if let held { send(held.clip, endingAt: held.end, carried: held.carried) }
     }
 
     /// The middle of the quietest 150 ms from `start` to the end of `samples` (the end itself
@@ -453,6 +471,8 @@ final class CloudSinging: @unchecked Sendable {
                     // Talk: a silence, so what's said next starts afresh (its first phrases
                     // go sooner, rather than waiting for a full one after the pause).
                     clipsThisRun = cutsAtPauses ? 0 : max(0, clipsThisRun - 1)
+                    heldOver = nil
+                    lastBreak = SessionClock.now
                 }
             }
             return
@@ -473,6 +493,7 @@ final class CloudSinging: @unchecked Sendable {
         }
         let start = end - latency - Double(clip.count) / Self.sampleRate
         let samplesSent = clip.count - leadIn
+        let sentAt = SessionClock.now
         let seq: Int = lock.withLock {
             sentCount += 1
             return sentCount
@@ -580,7 +601,7 @@ final class CloudSinging: @unchecked Sendable {
                 // Made up over silence or noise: what's said next starts afresh. A voice in it
                 // (soft words after a silence) goes again with the next clip.
                 self?.startsAfresh()
-                if !carried { self?.holdOver(fresh, seq: seq) }
+                if !carried { self?.holdOver(fresh, seq: seq, sentAt: sentAt) }
                 return
             }
             let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
@@ -588,7 +609,7 @@ final class CloudSinging: @unchecked Sendable {
                 pass = { [weak self] in self?.onWords?(words) }
             } else {
                 self?.startsAfresh()
-                if !carried { self?.holdOver(fresh, seq: seq) }
+                if !carried { self?.holdOver(fresh, seq: seq, sentAt: sentAt) }
             }
         }
     }
