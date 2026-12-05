@@ -1082,7 +1082,24 @@ final class LyricsSession {
         }
         // The last 12 s; half a minute when the reciter is slow and pauses long.
         let last12 = heard.filter { $0.time >= now - 12 }
-        let recent = Self.distinctWords(last12) >= 4 || cloud.isEmpty ? last12 : cloudWords.filter { $0.time >= now - 30 }
+        var recent = Self.distinctWords(last12) >= 4 || cloud.isEmpty ? last12 : cloudWords.filter { $0.time >= now - 30 }
+        // A basmala after the ayahs followed (past Al-Fatiha's first, which is one): a surah
+        // begins. What's said since it is looked up across the Quran; read with the basmala,
+        // its "الرحمن الرحيم" lined up with Al-Fatiha's third ayah as going back, and the change
+        // to Al-Ikhlas took 12 to 26 s.
+        if follow.surah != 1 || follow.ayah >= 2,
+           let end = Self.openingEnd(in: recent.filter { $0.time > follow.heardAt + 0.5 }) {
+            let since = heard.filter { $0.time > end + 0.05 }
+            if Self.distinctWords(since) >= 3, let m = index.match(since, minimumWords: 3, minimumConfidence: 0.75),
+               m.surah != follow.surah || m.ayah <= 2 {
+                print("[Undersong] quran: a basmala, then surah \(m.surah) ayah \(m.ayah)")
+                showQuran(m, at: now)
+                return
+            }
+            // Not enough heard since, or the surah's own next words (An-Naml 30 has the
+            // basmala in it): only the words since are lined up, not the basmala.
+            recent = since
+        }
         // Around the ayah being recited: a few before (a repeat), more after.
         let lo = max(1, follow.ayah - 3)
         if let near = index.matchLyrics(surah: follow.surah, ayahs: lo...(follow.ayah + 10)),
@@ -1185,6 +1202,18 @@ final class LyricsSession {
     /// Translations read out share 75–100% of their words with a known one; a talk 0–40%,
     /// and its paraphrases of the ayah 40–75% (Mufti Taqi Usmani's tafseer of Al-Asr).
     static let meaningShareNeeded = 0.6
+
+    /// When the last ta'awwudh or basmala among `words` ended (the time of its last word).
+    static func openingEnd(in words: [HeardWord]) -> TimeInterval? {
+        let kept = QuranIndex.withoutOpenings(words)
+        guard kept.count < words.count else { return nil }
+        var k = 0
+        var last: TimeInterval?
+        for word in words {
+            if k < kept.count, kept[k].time == word.time, kept[k].text == word.text { k += 1 } else { last = word.time }
+        }
+        return last
+    }
 
     /// The words after the last silence of more than `gap` seconds between two of them.
     static func sinceLastGap(_ words: [HeardWord], gap: TimeInterval) -> [HeardWord] {
