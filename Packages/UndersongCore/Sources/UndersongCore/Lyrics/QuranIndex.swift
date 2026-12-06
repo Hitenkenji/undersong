@@ -141,6 +141,33 @@ public struct QuranIndex: Sendable {
         }.joined(separator: " ")
     }
 
+    /// A heard word cut off where its clip ended (see `withoutCutOffWords`): its letters, and
+    /// when it was heard. Nil for any other word, or under two letters.
+    static func cutOff(_ word: HeardWord?) -> (letters: String, time: TimeInterval)? {
+        guard let word, word.text.split(whereSeparator: \.isWhitespace).count == 1, withoutCutOffWords(word.text).isEmpty else { return nil }
+        let letters = TextNormalizer.normalize(word.text).filter { !$0.isWhitespace }
+        return letters.count >= 2 ? (letters, word.time) : nil
+    }
+
+    /// The word of `lyrics` (folded) after the last one lined up in `r`: on in its line, or
+    /// the next line's first.
+    static func word(after r: AlignmentResult, in lyrics: Lyrics) -> (text: String, line: Int, word: Int)? {
+        guard lyrics.lines.indices.contains(r.lineIndex) else { return nil }
+        let here = lyrics.lines[r.lineIndex].text.split(separator: " ")
+        if r.wordIndex + 1 < here.count { return (String(here[r.wordIndex + 1]), r.lineIndex, r.wordIndex + 1) }
+        guard lyrics.lines.indices.contains(r.lineIndex + 1),
+              let first = lyrics.lines[r.lineIndex + 1].text.split(separator: " ").first else { return nil }
+        return (String(first), r.lineIndex + 1, 0)
+    }
+
+    /// Whether a word (folded) begins with a cut-off word's letters: as heard, or without
+    /// the "ال" folding takes off.
+    static func begins(_ word: String, with letters: String) -> Bool {
+        var starts = [letters]
+        for prefix in ["وال", "فال", "ال"] where letters.hasPrefix(prefix) { starts.append(String(letters.dropFirst(prefix.count))) }
+        return starts.contains { $0.count >= 2 && word.hasPrefix($0) }
+    }
+
     /// Clips' words, one clip after another, without the words a clip opens with that the
     /// clips before it already held (two words or more in a row): clips heard as Arabic
     /// overlap, a longer one taking in what a shorter one had. "لا إله إلا هو" heard twice put
@@ -331,16 +358,35 @@ public struct QuranIndex: Sendable {
     public func matchOpening(_ heard: [HeardWord], ayahs: Int = 3, minimumWords: Int = 3, minimumConfidence: Double = 0.75,
                              unique: Bool = false) -> Match? {
         let basmala = Set(["بسم", "الرحمن", "الرحيم", "رحمن", "رحيم", "الرحیم", "رحیم"].map { Self.fold($0) })
-        let kept = Self.withoutOpenings(heard).drop { basmala.contains(Self.fold($0.text)) }
-        let words = Self.folded(Array(kept))
+        let opened = Array(Self.withoutOpenings(heard).drop { basmala.contains(Self.fold($0.text)) })
+        // Not a clip opening with the last letter of the word before it ("تبارك", then "ك الذي"):
+        // the clips' overlap.
+        let kept = opened.indices.filter { i in
+            let letter = Self.fold(opened[i].text)
+            return i == 0 || letter.count != 1 || !Self.fold(opened[i - 1].text).hasSuffix(letter)
+        }.map { opened[$0] }
+        let words = Self.folded(kept)
         guard !words.isEmpty else { return nil }
+        let cut = Self.cutOff(kept.last)
         var best: Match?
         var bestSpan = Int.max
         var tied = false
         for surah in surahs.keys.sorted() {
             guard let lyrics = matchLyrics(surah: surah, ayahs: 1...ayahs),
-                  let r = Self.aligner(lyrics).align(words, skipAfterPause: Self.pause),
-                  r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { continue }
+                  var r = Self.aligner(lyrics).align(words, skipAfterPause: Self.pause) else { continue }
+            // The last word cut off where its clip ended, the start of the surah's next word:
+            // one more word lined up. Al-Mulk's "تبارك الذي بيـ" isn't Al-Furqan's "تبارك الذي
+            // نزل": without it, Husary's al-Mulk waited for the next clip, 2.4 s on.
+            if let cut, cut.time >= r.heardAt, let next = Self.word(after: r, in: lyrics), Self.begins(next.text, with: cut.letters) {
+                r.confidence = (r.confidence * Double(words.count) + 1) / Double(words.count + 1)
+                r.matchedWords += 1
+                r.lastLineWords = next.line == r.lineIndex ? r.lastLineWords + 1 : 1
+                r.spannedWords = r.spannedWords.map { $0 + 1 }
+                r.lineIndex = next.line
+                r.wordIndex = next.word
+                r.heardAt = cut.time
+            }
+            guard r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { continue }
             // From the surah's first words (Al-Fatiha's after the basmala, its first ayah), a
             // word or three lost at most: "له الملك وهو" lined up in the middle of At-Taghabun's
             // first ayah, and Husary's al-Mulk was shown as it for 49 s.

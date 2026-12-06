@@ -261,6 +261,13 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(found?.surah, 67)
         XCTAssertEqual(found?.ayah, 1)
         XCTAssertEqual(three.matchOpening(words, unique: true)?.surah, 67, "not two surahs' starts as good")
+        // Two words alike in both, then "بيده" cut off where the clip ended: al-Mulk's.
+        XCTAssertNil(three.matchOpening(heard("تبارك الذي"), unique: true))
+        let cut = three.matchOpening(heard("تبارك الذي بيـ-"), unique: true)
+        XCTAssertEqual(cut?.surah, 67)
+        XCTAssertEqual(cut?.word, 2)
+        XCTAssertEqual(three.matchOpening(heard("تبارك ك الذي بيـ..."), unique: true)?.surah, 67, "with the clip's overlap")
+        XCTAssertNil(three.matchOpening(heard("تبارك الذي قلـ-"), unique: true), "the start of neither's next word")
         // "له الملك" in a clip of its own, read on from the clips before it: two short words as
         // folded ("له ملك"), but not as said.
         let clips = [("تبارك", 5.5), ("ك", 6.8), ("الذي", 7.4), ("به.", 8.6), ("له", 10.0), ("الملك", 10.8)]
