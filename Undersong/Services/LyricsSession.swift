@@ -4022,6 +4022,7 @@ final class LyricsSession {
     private var lastStripAt: Double = 0
     private var lastStripCaptionAt: TimeInterval = -.infinity
     private var stripLines: [String] = []
+    private var stripCaptionTimes: [TimeInterval] = []
     private var wantsCaptionStrip = false
 
     /// Asks the screen recorder for quick readings of the caption strip while captions are
@@ -4058,6 +4059,8 @@ final class LyricsSession {
         guard !fresh.isEmpty else { return }
         if SessionClock.now - lastStripCaptionAt > 30 { print("[Undersong] screen captions: read from the caption strip as they appear") }
         lastStripCaptionAt = SessionClock.now
+        stripCaptionTimes.append(lastStripCaptionAt)
+        stripCaptionTimes.removeAll { $0 < lastStripCaptionAt - 20 }
         useCaptions(fresh, clock: SessionClock.now - age)
     }
 
@@ -4154,6 +4157,7 @@ final class LyricsSession {
             }
             if key.hasPrefix(pending.key) {
                 pendingCaption = (text, key, now)   // the same line, read further
+                captionGrewAt = now
                 return
             }
             flushCaption()
@@ -4213,8 +4217,7 @@ final class LyricsSession {
         let before = lyrics.lines[i]
         var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + Self.inSpokenScript(more, language: language),
                              translation: before.translation, source: before.source)
-        line.transliteration = ScreenTextInterpreter.looksEnglish(line.text) ? line.text
-            : Transliterator.romanize(line.text, language: language, style: settings.romanizationStyle).text
+        line.transliteration = Self.romanizedLine(line.text, language: language, style: settings.romanizationStyle)
         lyrics.lines[i] = line
         self.lyrics = lyrics
         if isCaptions { lastCaptionLine = (line.id, SessionClock.now) }
@@ -4233,6 +4236,16 @@ final class LyricsSession {
     /// A caption from the app's own player settles into its line after this long unchanged
     /// (the words appear one by one as they're said; a pause that long ends a phrase).
     static let playerCaptionSettle: TimeInterval = 0.9
+    /// Captions that show whole (an uploader's, a block at a time, never growing): written
+    /// out (and translated) this soon after they appear. A TED talk's waited the full 0.9 s.
+    static let wholeCaptionSettle: TimeInterval = 0.3
+    /// When a caption last grew word by word (YouTube's automatic captions do).
+    private var captionGrewAt: TimeInterval = -.infinity
+    /// How long a caption waits unchanged before it's written out: briefly while captions
+    /// come whole, longer while they grow word by word.
+    private var captionSettle: TimeInterval {
+        SessionClock.now - captionGrewAt > 20 && playerCaptionTimes.count + stripCaptionTimes.count >= 3 ? Self.wholeCaptionSettle : Self.playerCaptionSettle
+    }
 
     /// Whether YouTube's own captions in the app's own player are the captions now.
     var playerCaptionsFlowing: Bool { SessionClock.now - lastPlayerCaptionAt < 20 }
@@ -5710,10 +5723,7 @@ final class LyricsSession {
             religiousTalk = true
             print("[Undersong] captions: a talk on the deen, so its names and phrases go to the recogniser")
         }
-        func romanized(_ text: String) -> String? {
-            // Real English (a line sung in English) stays as it is.
-            ScreenTextInterpreter.looksEnglish(text) ? text : Transliterator.romanize(text, language: language, style: settings.romanizationStyle).text
-        }
+        func romanized(_ text: String) -> String? { Self.romanizedLine(text, language: language, style: settings.romanizationStyle) }
         // Captions: a sentence the clips cut in two reads as one line. Its first half keeps
         // the English it had until the whole sentence's comes. Clips come every 5 to 8 s; a
         // phrase of the deen cut in two ("…صلی" | "اللہ علیہ وسلم نے…") always joins, or its
@@ -5739,6 +5749,14 @@ final class LyricsSession {
         lastCaptionLine = (line.id, now)
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
         Task { await translate(lines: [line.id]) }
+    }
+
+    /// A heard line in Latin letters. Already in them (English, Spanish, Urdu written in
+    /// English letters) it stays as it is: romanised again it came back a little changed
+    /// (its full stop gone), and showed as a second copy of the line under it.
+    static func romanizedLine(_ text: String, language: SongLanguage, style: RomanizationStyle) -> String {
+        if Script.detect(in: text) == .latin || ScreenTextInterpreter.looksEnglish(text) { return text }
+        return Transliterator.romanize(text, language: language, style: style).text
     }
 
     /// When this captions session began: its transcript's own key.
@@ -6236,7 +6254,7 @@ final class LyricsSession {
         // YouTube's captions in the app's own player, or the caption strip read several times
         // a second: a caption is written out as soon as it has settled, not at the next
         // once-a-second check.
-        if now - lastPlayerCaptionAt < 5 || now - lastStripCaptionAt < 5 { flushCaption(ifStableAt: now, settle: Self.playerCaptionSettle) }
+        if now - lastPlayerCaptionAt < 5 || now - lastStripCaptionAt < 5 { flushCaption(ifStableAt: now, settle: captionSettle) }
         if now - lastTitleHintCheck > 1 {
             scoreTick(at: now)
             lastTitleHintCheck = now
@@ -6621,6 +6639,8 @@ final class LyricsSession {
         playerCaptionTimes = []
         lastPlayerCaptionAt = -.infinity
         stripLines = []
+        stripCaptionTimes = []
+        captionGrewAt = -.infinity
         lastStripCaptionAt = -.infinity
         if wantsCaptionStrip {
             wantsCaptionStrip = false
