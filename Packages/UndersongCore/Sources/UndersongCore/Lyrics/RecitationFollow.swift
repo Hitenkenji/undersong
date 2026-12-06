@@ -260,8 +260,13 @@ public struct RecitationFollow: Sendable, Equatable {
             // or so), not a dip in the word itself (`lastWordDip`). Short of it, only a breath
             // or longer once it's been heard: Sudais's 0.39 s one before al-Mulk 9's "ضلال كبير",
             // heard at "ضلال", was taken for its end, and his real one, 2.6 s long, for the 10th's.
+            // Well past its last word, drawn out as it is, a shorter one too: Alafasy's 0.8 s
+            // between al-Mulk 3 and 4, 3.3 s of voice after "من" (his end pause learnt as
+            // 2.4 s), was let go, and the card ran on 1.7 s into the 4th.
             let dip = max(0.35, min(Self.longestBreath, endPause * Self.lastWordDip))
-            return atLastWord ? heard.first { $0.at >= -1.2 && $0.length >= dip } : heard.first { $0.at >= 0 && $0.length >= breath }
+            let wellPast = max(0.35, min(Self.longestBreath, breath))
+            return atLastWord ? heard.first { $0.at >= -1.2 && $0.length >= dip }
+                : heard.first { ($0.at >= 0 && $0.length >= breath) || ($0.at >= expected * Self.wellPastTheEnd + Self.lastWordDrawnOutBy && $0.length >= wellPast) }
         }
         // Well past where the pace puts the end, a shorter one ends it too.
         let pastTheEnd = max(0.35, min(Self.longestBreath, breath))
@@ -344,6 +349,9 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Heard at an ayah's last word, the seconds of voice past its pace before the card runs
     /// on without a pause (see `predicted`).
     static let lastWordDrawnOut: TimeInterval = 3
+    /// With a word or two left, the seconds of voice a pause past its pace has to be on, the
+    /// last word drawn out, before a short one ends the ayah (see `endOfAyah`).
+    static let lastWordDrawnOutBy: TimeInterval = 1.5
     /// Not sooner: Alafasy draws al-Mulk 2's last word out to 150% of the way, and his breaths
     /// before it (1 s at 90%, 0.6 s at 111%) put the card 1.7 and 1.9 s early.
     static let wellPastTheEnd = 1.3
