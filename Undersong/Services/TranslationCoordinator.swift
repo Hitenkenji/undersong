@@ -1,0 +1,249 @@
+import Foundation
+import NaturalLanguage
+import Observation
+import SwiftUI
+import Translation
+import UndersongCore
+
+/// Picks the best translator for a language pair:
+/// 1. Apple's on-device Translation framework when it supports the pair (free, private).
+/// 2. Undersong's cloud model otherwise (needed today for Urdu and Farsi, and for
+///    idiom notes). The cloud service translates and forgets: it stores no lyric text.
+@MainActor
+@Observable
+final class TranslationCoordinator {
+    /// Drives the hidden `.translationTask` host. Apple only hands out sessions through views.
+    var configuration: TranslationSession.Configuration?
+
+    private struct Job {
+        let lines: [String]
+        let source: Locale.Language?
+        let target: Locale.Language
+        let continuation: CheckedContinuation<[String], Error>
+    }
+    private var pending: [Job] = []
+    private let cloud = CloudTranslator()
+
+    enum Route { case onDevice, cloud }
+
+    /// Whether this build has Undersong's online translation service configured.
+    var hasCloud: Bool { cloud.baseURL != nil }
+    /// The engine that produced the last translation (for the source label).
+    private(set) var lastEngine: TranslationEngine?
+    /// Why better engines weren't used last time, for the source sheet.
+    private(set) var skipped: [TranslationEngine: String] = [:]
+
+    /// The lines came back in English when another language was asked for.
+    static func answeredInEnglish(_ lines: [TranslatedLine], target: SongLanguage) -> Bool {
+        guard target != .english else { return false }
+        let text = lines.map(\.meaning).joined(separator: " ")
+        guard text.count >= 20 else { return false }
+        return NLLanguageRecognizer.dominantLanguage(for: text) == .english
+    }
+
+    func route(from source: SongLanguage?, to target: SongLanguage) async -> Route {
+        guard let source else { return .cloud }
+        let status = await LanguageAvailability().status(from: Locale.Language(identifier: source.rawValue),
+                                                         to: Locale.Language(identifier: target.rawValue))
+        switch status {
+        case .installed, .supported: return .onDevice
+        default: return .cloud
+        }
+    }
+
+    /// Translates a song's lines with the best translator available, all free except the
+    /// optional online service:
+    /// 1. Undersong's online service, when this build has one configured.
+    /// 2. Apple Intelligence's on-device model (iPhone 15 Pro and newer): reads the song as
+    ///    a whole, so it handles poetry and idioms far better than a phrase translator.
+    /// 3. Apple's Translation framework, fed verse by verse so each line has context.
+    func translate(_ request: TranslationRequest) async throws -> [TranslatedLine] {
+        var skipped: [TranslationEngine: String] = [:]
+        defer { self.skipped = skipped }
+        if hasCloud {
+            do {
+                let reply = try await cloud.translate(request)
+                if Self.answeredInEnglish(reply.lines, target: request.target) {
+                    // An open model slipping back into English (Spanish asked for, English
+                    // back): translated on the phone instead.
+                    print("[Undersong] the online translation came back in English, not \(request.target.rawValue): translating on the phone instead")
+                    skipped[.freeAI] = "Answered in English, not \(request.target.displayName)"
+                } else if !reply.lines.isEmpty {
+                    lastEngine = reply.engine == "anthropic" ? .claude : .freeAI
+                    return reply.lines
+                } else {
+                    skipped[.freeAI] = "Gave no lines"
+                }
+            } catch {
+                skipped[.freeAI] = error.localizedDescription
+            }
+        } else {
+            skipped[.claude] = "Not set up"
+            skipped[.freeAI] = "Not set up yet"
+        }
+        if var lines = await AppleIntelligenceTranslator.translate(request), !lines.isEmpty {
+            lastEngine = .appleIntelligence
+            print("[Undersong] translated \(lines.count)/\(request.lines.count) lines with Apple Intelligence")
+            // Fill any line the model skipped with Apple's translator.
+            let done = Set(lines.map(\.index))
+            let missing = request.lines.indices.filter { !done.contains($0) && !request.lines[$0].isEmpty }
+            if !missing.isEmpty {
+                var rest = request
+                rest.lines = missing.map { request.lines[$0] }
+                if let filled = try? await translateWithAppleTranslation(rest) {
+                    lines += filled.map { TranslatedLine(index: missing[$0.index], meaning: $0.meaning) }
+                }
+            }
+            return lines
+        }
+        skipped[.appleIntelligence] = "Not available on this iPhone"
+        skipped[.youtubeCaptions] = "Used when screen reading sees English captions"
+        let lines = try await translateWithAppleTranslation(request)
+        lastEngine = .appleTranslate
+        return lines
+    }
+
+    private func translateWithAppleTranslation(_ original: TranslationRequest) async throws -> [TranslatedLine] {
+        var request = original
+        // Apple's translator knows Hindi in Devanagari, not Urdu, Punjabi or romanised Hindi.
+        // They're one spoken language: rewrite the lines in Devanagari and translate them as
+        // Hindi. Needed whenever the online service fails too (its daily quota, no network),
+        // not only when it isn't set up.
+        let script = Script.detect(in: request.lines.prefix(12).joined(separator: " "))
+        if let lang = request.source, lang.isHindustani, lang != .hindi || script != .devanagari {
+            request.lines = ScriptConverter.devanagariForTranslation(request.lines, from: script)
+            request.source = .hindi
+        }
+        let route = await route(from: request.source, to: request.target)
+        print("[Undersong] translation route \(request.source?.rawValue ?? "?") → \(request.target.rawValue): \(route)")
+        if route == .onDevice {
+            do {
+                let out = try await onDevice(request.lines,
+                                             source: request.source.map { Locale.Language(identifier: $0.rawValue) },
+                                             target: Locale.Language(identifier: request.target.rawValue))
+                return out.enumerated().map { TranslatedLine(index: $0.offset, meaning: $0.element) }
+            } catch {
+                print("[Undersong] on-device translation failed: \(error)")
+                throw error
+            }
+        }
+        throw CloudTranslator.Failure.notConfigured
+    }
+
+    private func onDevice(_ lines: [String], source: Locale.Language?, target: Locale.Language) async throws -> [String] {
+        try await withCheckedThrowingContinuation { continuation in
+            pending.append(Job(lines: lines, source: source, target: target, continuation: continuation))
+            if configuration?.source == source && configuration?.target == target {
+                configuration?.invalidate()
+            } else {
+                configuration = TranslationSession.Configuration(source: source, target: target)
+            }
+        }
+    }
+
+    /// Called by `TranslationHost` with a live session for the current configuration.
+    func run(_ session: TranslationSession) async {
+        while let index = pending.firstIndex(where: { $0.source == configuration?.source && $0.target == configuration?.target }) {
+            let job = pending.remove(at: index)
+            do {
+                job.continuation.resume(returning: try await Self.translateInVerses(job.lines, session: session))
+            } catch {
+                job.continuation.resume(throwing: error)
+            }
+        }
+    }
+}
+
+extension TranslationCoordinator {
+    /// Sends a few lines at a time as one text, so the translator sees each line in the
+    /// context of its verse, then splits the result back into lines. If the line breaks
+    /// don't survive, that verse is translated line by line instead.
+    static func translateInVerses(_ lines: [String], session: TranslationSession) async throws -> [String] {
+        var verses: [[Int]] = []
+        var current: [Int] = []
+        for (i, line) in lines.enumerated() {
+            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            if blank || current.count == 4 {
+                if !current.isEmpty { verses.append(current) }
+                current = []
+            }
+            if !blank { current.append(i) }
+        }
+        if !current.isEmpty { verses.append(current) }
+
+        var out = Array(repeating: "", count: lines.count)
+        let requests = verses.enumerated().map { v, indices in
+            TranslationSession.Request(sourceText: indices.map { lines[$0] }.joined(separator: "\n"), clientIdentifier: String(v))
+        }
+        var leftovers: [Int] = []
+        for r in try await session.translations(from: requests) {
+            guard let id = r.clientIdentifier, let v = Int(id), v < verses.count else { continue }
+            let parts = r.targetText.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if parts.count == verses[v].count {
+                for (k, i) in verses[v].enumerated() { out[i] = parts[k] }
+            } else {
+                leftovers += verses[v]
+            }
+        }
+        if !leftovers.isEmpty {
+            let single = leftovers.map { TranslationSession.Request(sourceText: lines[$0], clientIdentifier: String($0)) }
+            for r in try await session.translations(from: single) {
+                if let id = r.clientIdentifier, let i = Int(id), i < out.count { out[i] = r.targetText }
+            }
+        }
+        return out
+    }
+}
+
+/// Invisible view that owns the Translation session.
+struct TranslationHost: View {
+    @Bindable var coordinator: TranslationCoordinator
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .translationTask(coordinator.configuration) { session in
+                await coordinator.run(session)
+            }
+    }
+}
+
+/// Calls Undersong's translation API (see /backend). Set `UNDERSONG_API_BASE` in project.yml.
+struct CloudTranslator {
+    enum Failure: LocalizedError {
+        case notConfigured, server(Int)
+        var errorDescription: String? {
+            switch self {
+            case .notConfigured: "Translation for this language needs \(AppBrand.name)'s online service, which isn't set up in this build yet."
+            case .server(let code): "Translation service error (\(code))."
+            }
+        }
+    }
+
+    var baseURL: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "UndersongAPIBase") as? String)
+            .flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    }
+
+    struct Reply: Decodable {
+        var lines: [TranslatedLine]
+        /// "anthropic" or "workers-ai".
+        var engine: String?
+    }
+
+    func translate(_ request: TranslationRequest) async throws -> Reply {
+        guard let baseURL else { throw Failure.notConfigured }
+        var urlRequest = URLRequest(url: baseURL.appendingPathComponent("v1/translate"))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = Bundle.main.object(forInfoDictionaryKey: "UndersongAPIToken") as? String, !token.isEmpty {
+            urlRequest.setValue(token, forHTTPHeaderField: "X-Undersong-Token")
+        }
+        urlRequest.timeoutInterval = 30
+        urlRequest.httpBody = try JSONEncoder().encode(request)
+        let (data, response) = try await URLSession.shared.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw Failure.server(status) }
+        return try JSONDecoder().decode(Reply.self, from: data)
+    }
+}
