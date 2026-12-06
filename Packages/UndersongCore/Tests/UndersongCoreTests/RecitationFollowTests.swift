@@ -131,6 +131,16 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (2, 0))
     }
 
+    func testOnlyTheLastWordLeftItsDrawnOutToo() {
+        // Heard at the word before the last (Sudais's "ضلال" before "كبير"), no pause yet:
+        // not run on at 1.5 times the pace + 1 s, as mid-ayah, but + 3 s, as at the last word.
+        let g = lettered(word: 2)
+        XCTAssertTrue(g.predicted(voiced: 2.8, pauses: []) == (1, 3))
+        XCTAssertTrue(g.predicted(voiced: 4.6, pauses: []) == (2, 3))
+        // Mid-ayah, as before.
+        XCTAssertTrue(lettered(word: 1).predicted(voiced: 4.3, pauses: []) == (2, 3))
+    }
+
     func testADipInTheLastWordIsntTheAyahsEnd() {
         // Husary (end pause 2.9 s) heard at the last word: a 0.4 s dip as he draws it out
         // isn't the ayah's end; his pause after it is.
