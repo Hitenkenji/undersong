@@ -144,9 +144,12 @@ public struct RecitationFollow: Sendable, Equatable {
     /// heard, with the breath left out, when it came well after the place's word should have
     /// ended): Sudais's breath before al-Mulk 9's "كبير", heard at "ضلال", was taken for its
     /// end, and running on as from "ضلال", the card was still 1.7 s early.
+    /// Not one as long as `veryLongPause`, which no breath is: the clip was cut at the ayah's
+    /// end with its last words not heard (Alafasy's 6.2 s pause after al-Mulk 1, heard as far
+    /// as "الملك", was taken for a breath, and the card waited 4.5 s into the 2nd).
     public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true,
                           firstPlace: Bool = false, breath: VoicePause? = nil) -> (ayah: Int, word: Int) {
-        if let breath, word < (letters[safe: ayah - 1]?.count ?? 1) - 1 {
+        if let breath, breath.length < veryLongPause, word < (letters[safe: ayah - 1]?.count ?? 1) - 1 {
             let rest = pauses.filter { $0 != breath }
             // The word after the place began when the voice came back: from there, as long as
             // the breath came about when the place's word would have ended (its time is known
@@ -250,7 +253,7 @@ public struct RecitationFollow: Sendable, Equatable {
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
                            marks: [TimeInterval] = [], atLastWord: Bool = true, slower: Double = 1) -> VoicePause? {
         let heard = pauses.filter { $0.at <= lead }.sorted { $0.at < $1.at }
-        let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = max(2.5, endPause * 2)
+        let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = veryLongPause
         let breath = max(0.35, endPause * Self.chainedEndPause)
         if expected < 1.5, !fromItsStart {
             // At its last word, a pause from a little before it (its time is known to a second
@@ -317,6 +320,9 @@ public struct RecitationFollow: Sendable, Equatable {
         }
         return on
     }
+
+    /// No breath is this long: twice the reciter's end pause, 2.5 s at least (see `endOfAyah`).
+    public var veryLongPause: TimeInterval { max(2.5, endPause * 2) }
 
     /// Past the next ayah, a pause ends an ayah only if it's at least this share of the
     /// reciter's end pause.

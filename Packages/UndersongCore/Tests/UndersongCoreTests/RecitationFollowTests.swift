@@ -344,6 +344,15 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(s.predicted(voiced: 3.6, pauses: [pause(1.2, 0.4), pause(3.4, 0.4)], breath: pause(1.2, 0.4)).ayah, 2)
     }
 
+    func testAPauseTooLongForABreathIsTheAyahsEnd() {
+        // Alafasy heard as far as al-Mulk 1's "الملك", the clip cut at a 6.2 s pause: the ayah's
+        // end, its last words unheard, not a breath after the place.
+        let f = lettered(word: 1)
+        XCTAssertTrue(f.predicted(voiced: 1.5, pauses: [pause(0.5, 3.0)], breath: pause(0.5, 3.0)) == (2, 1))
+        XCTAssertTrue(f.predicted(voiced: 1.5, pauses: [pause(0.5, 3.0)], firstPlace: true, breath: pause(0.5, 3.0)) == (2, 1))
+        XCTAssertTrue(f.predicted(voiced: 1.5, pauses: [pause(0.5, 0.5)], breath: pause(0.5, 0.5)) == (1, 3), "a breath")
+    }
+
     func testShortAyahsEachEndingAtAPauseAreRunThrough() {
         let f = lettered()
         // The 1st ends at 2.0 s of voice, the 2nd 2.2 s of voice later (its 2.4 s, near enough).
