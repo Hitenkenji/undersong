@@ -1284,6 +1284,19 @@ final class LyricsSession {
                     first = min(first, ayah)
                 }
             }
+            // This ayah's last words heard again (a clip's overlap with the one before it, or the
+            // reciter saying them over): not a later ayah ending in the same words. Al-Mulk 10
+            // and 11 both end "أصحاب السعير": the 10th's tail heard again, after the sound had
+            // ended, put the card on the 11th.
+            if ayah > follow.ayah, near.lines.indices.contains(follow.ayah - lo) {
+                let again = QuranIndex.folded(recent.filter { $0.time > follow.heardAt + 0.5 })
+                    .flatMap { $0.text.split(separator: " ").map(String.init) }
+                let said = near.lines[follow.ayah - lo].text.split(separator: " ").map(String.init).prefix(follow.word + 1)
+                if !again.isEmpty, again.count <= said.count, Array(said.suffix(again.count)) == again {
+                    logUnplaced(r, from: follow, why: "this ayah's last words again")
+                    return
+                }
+            }
             // Into the next ayah on one word of it at the edge of the words heard ("كل ما"
             // lined up with ayah 9's "ما" while ayah 8 was being recited): not until two of
             // its words are in (or all of a one-word ayah).
