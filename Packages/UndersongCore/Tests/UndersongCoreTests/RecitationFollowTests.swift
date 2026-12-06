@@ -128,7 +128,13 @@ final class RecitationFollowTests: XCTestCase {
         // Heard at the word before the last: not a pause before it, nor a short one after.
         let g = lettered(word: 2)
         XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.0, 0.40)]) == (1, 3))
-        XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (2, 0))
+        // A longer one after it: as likely the breath before the last word. The end once the
+        // voice has gone on past the last word drawn out, or a pause after it.
+        XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (1, 3))
+        XCTAssertTrue(g.predicted(voiced: 2.1, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6)]) == (2, 2))
+        XCTAssertTrue(g.predicted(voiced: 1.6, pauses: [pause(-0.7, 0.39), pause(0.5, 0.6), pause(1.3, 0.8)]) == (2, 0))
+        // A clear end at once.
+        XCTAssertTrue(g.predicted(voiced: 1.0, pauses: [pause(0.5, 1.6)]) == (2, 0))
     }
 
     func testOnlyTheLastWordLeftItsDrawnOutToo() {
@@ -155,9 +161,9 @@ final class RecitationFollowTests: XCTestCase {
 
     func testABreathAfterThePlaceHeardIsntTheAyahsEnd() {
         // Heard at the word before the last, the clip cut where the reciter paused after it:
-        // taken for the ayah's end without knowing that.
+        // held as the likely breath before the last word even without knowing that.
         let g = lettered(word: 2)
-        XCTAssertTrue(g.predicted(voiced: 1.4, pauses: [pause(0.6, 0.5)]) == (2, 1))
+        XCTAssertTrue(g.predicted(voiced: 1.4, pauses: [pause(0.6, 0.5)]) == (1, 3))
         // A breath before the last word (Sudais's before al-Mulk 9's "كبير"): the last word
         // began after it, drawn out, and the pause after it ends the ayah.
         XCTAssertTrue(g.predicted(voiced: 1.4, pauses: [pause(0.6, 0.5)], breath: pause(0.6, 0.5)) == (1, 3))
@@ -353,6 +359,19 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(a.predicted(voiced: 4.0, pauses: [pause(3.3, 0.8)]) == (2, 1))
         // Not while the last word may still be being drawn out.
         XCTAssertTrue(a.predicted(voiced: 4.0, pauses: [pause(1.5, 0.8)]) == (1, 3))
+    }
+
+    func testSudaisBreathBeforeTheLastWordIsntTheEnd() {
+        // Heard at al-Mulk 9's "ضلال" (his end pause 0.6 s), then his 0.6 s breath before
+        // "كبير", drawn out 1.6 s, and his 2 s pause at the end.
+        var s = RecitationFollow(surah: 67, ayah: 1, word: 16, heardAt: 0, wordCounts: [18, 4],
+                                 letters: [[5, 3, 2, 5, 4, 6, 5, 2, 3, 4, 2, 3, 2, 4, 3, 2, 4, 4], [3, 3, 3, 3]])
+        s.noteEndPause(0.6)
+        s.noteEndPause(0.6)
+        let breath = pause(1.1, 0.6)
+        XCTAssertTrue(s.predicted(voiced: 2.1, pauses: [pause(-0.2, 0.4), breath]) == (1, 17))
+        XCTAssertTrue(s.predicted(voiced: 2.6, pauses: [pause(-0.2, 0.4), breath]) == (1, 17))
+        XCTAssertEqual(s.predicted(voiced: 3.0, pauses: [pause(-0.2, 0.4), breath, pause(2.7, 2.0)]).ayah, 2)
     }
 
     func testAPauseTooLongForABreathIsTheAyahsEnd() {
