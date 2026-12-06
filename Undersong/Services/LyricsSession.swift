@@ -4273,9 +4273,17 @@ final class LyricsSession {
         #endif
         // UnderSong's own player playing a video no song was named from (nothing to show):
         // its captions are the words, written out as they come.
-        if !isCaptions, embeddedVideo != nil, phase == .listening, playerCaptionTimes.count >= 2 {
-            print("[Undersong] the app's own player: no song named, but the video has captions: showing them")
-            beginTranscribing()
+        if !isCaptions, embeddedVideo != nil, phase == .listening {
+            if playerCaptionTimes.count >= 2 {
+                print("[Undersong] the app's own player: no song named, but the video has captions: showing them")
+                beginTranscribing()
+                // The captions that came before this one go first ("Good morning" was lost).
+                lastScreenCaptionAt = now
+                for early in earlyPlayerCaptions where now - early.at < 20 { holdCaption(early.line) }
+                earlyPlayerCaptions = []
+            } else {
+                earlyPlayerCaptions += fresh.map { ($0, now) }
+            }
         }
         if phase == .transcribing {
             lastScreenCaptionAt = now
@@ -4290,6 +4298,9 @@ final class LyricsSession {
 
     /// When the app's own player's captions changed, over the last 20 s.
     private var playerCaptionTimes: [TimeInterval] = []
+    /// UnderSong: the player's caption lines that came while nothing was showing, written
+    /// out once its captions are taken as the words.
+    private var earlyPlayerCaptions: [(line: String, at: TimeInterval)] = []
 
     // MARK: Captions read online
 
@@ -6640,6 +6651,7 @@ final class LyricsSession {
         lastFlushedCaption = nil
         playerCaptionLines = []
         playerCaptionTimes = []
+        earlyPlayerCaptions = []
         lastPlayerCaptionAt = -.infinity
         stripLines = []
         stripCaptionTimes = []
