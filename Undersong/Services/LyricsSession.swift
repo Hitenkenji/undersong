@@ -2436,7 +2436,7 @@ final class LyricsSession {
                 // Captions just stopped: the replies still out are the last things said before
                 // Stop was tapped, and go in the saved transcript.
                 let finishing = self.isCaptions && self.phase == .idle && SessionClock.now < self.captionsFinishUntil
-                if self.phase == .transcribing || finishing, SessionClock.now - self.lastScreenCaptionAt > 10,
+                if self.phase == .transcribing || finishing, !self.videoCaptionsHoldHeard,
                    shows, self.lyrics?.lines.last?.text != text {
                     if self.isCaptions { self.appendCaptions(words) } else { self.appendHeardLine(text) }
                 } else {
@@ -4277,6 +4277,14 @@ final class LyricsSession {
     /// Whether YouTube's own captions in the app's own player are the captions now.
     var playerCaptionsFlowing: Bool { SessionClock.now - lastPlayerCaptionAt < 20 }
 
+    /// The video's own captions are the words: what the mic (or the phone's sound) hears
+    /// isn't written out. Captions read off the screen hold it for 10 s; the player's own
+    /// for a minute, since a gap in them is the video not speaking (music, a pause), and the
+    /// mic then hears only the room (a line from a call nearby was written into a talk).
+    private var videoCaptionsHoldHeard: Bool {
+        SessionClock.now - lastScreenCaptionAt <= 10 || SessionClock.now - lastPlayerCaptionAt <= 60
+    }
+
     /// YouTube's own captions in the app's own player (turned on there), each time they
     /// change. Exactly in time with the speech and spelled as the uploader (or YouTube)
     /// wrote them, in any script. Captions (and UnderSong with no lyrics to show): they're
@@ -4519,7 +4527,7 @@ final class LyricsSession {
             // Captions on screen are more accurate; skip the mic while they're coming in.
             // So is Whisper: the phone's own recogniser is made for talking, and over music it
             // writes near-misses that read as nonsense. Only use it while Whisper hears nothing.
-            guard SessionClock.now - lastScreenCaptionAt > 10, SessionClock.now - lastCloudTextAt > 20,
+            guard !videoCaptionsHoldHeard, SessionClock.now - lastCloudTextAt > 20,
                   Self.isMeaningful(text) else { return }
             // Keep trying to name the song from its words (a mashup's next part, say).
             Task { await identifyByWords() }
@@ -5836,7 +5844,7 @@ final class LyricsSession {
                 preview = pending.text
             }
         } else if phase == .transcribing, quranFollow == nil, hearing, settings.recogniseSingingOnline,
-           now - lastScreenCaptionAt > 10 {
+           !videoCaptionsHoldHeard {
             // The words since the last one written online.
             let shownUntil = cloudWords.last?.time ?? -.infinity
             let words = transcriber.window(seconds: 10).filter { $0.time > shownUntil + 0.2 }
@@ -6172,7 +6180,9 @@ final class LyricsSession {
                 // Heard lines go with the lines before them as context, and now and then the
                 // reply is a context line's translation again ("Actually, what I find is…" for
                 // "…actually, you're not often at dinner parties"): kept out.
-                if source == .audio, let other = current.lines.first(where: { $0.id != current.lines[i].id && $0.translation == t.meaning && $0.text != current.lines[i].text }) {
+                // (A short reply can rightly repeat: "Yes." and "Yeah." are both "Sí.")
+                if source == .audio, t.meaning.split(separator: " ").count >= 3,
+                   let other = current.lines.first(where: { $0.id != current.lines[i].id && $0.translation == t.meaning && $0.text != current.lines[i].text }) {
                     print("[Undersong] translation for line \(i) is line \(other.id)'s again: not shown\(plain ? "" : ", asked again on its own")")
                     if !plain { askedAgain.append(i) }
                     continue
