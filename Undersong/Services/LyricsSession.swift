@@ -4165,11 +4165,16 @@ final class LyricsSession {
         heardLanguage(code, probability: best.value, text: text)
     }
 
+    /// "[संगीत]", "[Music]", "(Applause)", "♪": a caption's sound tag, not words.
+    static func isSoundTag(_ line: String) -> Bool {
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.range(of: #"^[\[\(♪♫\s]*[^\]\)]{0,24}[\]\)♪♫\s]*$"#, options: .regularExpression) != nil
+            && text.first.map({ "[(♪♫".contains($0) }) == true
+    }
+
     private func holdCaption(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        // "[संगीत]", "[Music]", "(Applause)": sound tags, not words.
-        if text.range(of: #"^[\[\(♪♫\s]*[^\]\)]{0,24}[\]\)♪♫\s]*$"#, options: .regularExpression) != nil,
-           text.first.map({ "[(♪♫".contains($0) }) == true { return }
+        if Self.isSoundTag(text) { return }
         let key = TextNormalizer.normalize(text)
         guard key.count >= 2 else { return }
         noteCaptionLanguage(text)
@@ -4281,8 +4286,21 @@ final class LyricsSession {
     /// isn't written out. Captions read off the screen hold it for 10 s; the player's own
     /// for a minute, since a gap in them is the video not speaking (music, a pause), and the
     /// mic then hears only the room (a line from a call nearby was written into a talk).
+    /// Before the first caption too, for a while, when the video has captions: a talk's
+    /// opening music let the room's talk (a call nearby) in as four lines.
     private var videoCaptionsHoldHeard: Bool {
-        SessionClock.now - lastScreenCaptionAt <= 10 || SessionClock.now - lastPlayerCaptionAt <= 60
+        let now = SessionClock.now
+        return now - lastScreenCaptionAt <= 10 || now - lastPlayerCaptionAt <= 60
+            || (lastPlayerCaptionAt == -.infinity && now - playerCaptionTracksAt <= 90)
+    }
+
+    /// When the video in the app's own player said it has captions (they show there), or
+    /// never: until its first caption, what the mic hears waits too (see above).
+    private var playerCaptionTracksAt: TimeInterval = -.infinity
+
+    /// The app's own player: whether the video loaded has captions (YouTube shows them).
+    func playerCaptionTracks(_ available: Bool) {
+        if !available { playerCaptionTracksAt = -.infinity } else if playerCaptionTracksAt == -.infinity { playerCaptionTracksAt = SessionClock.now }
     }
 
     /// YouTube's own captions in the app's own player (turned on there), each time they
@@ -4307,16 +4325,21 @@ final class LyricsSession {
         #endif
         // UnderSong's own player playing a video no song was named from (nothing to show):
         // its captions are the words, written out as they come.
+        // Captions with words: a second within 20 s, or the first once nothing has been
+        // named for a few seconds (a talk's first line waited 2.6 s for its second).
+        // "[Music]" alone isn't a reason.
         if !isCaptions, embeddedVideo != nil, phase == .listening {
-            if playerCaptionTimes.count >= 2 {
+            earlyPlayerCaptions.removeAll { now - $0.at >= 20 }
+            let worded = fresh.filter { !Self.isSoundTag($0) }
+            if !worded.isEmpty, !earlyPlayerCaptions.isEmpty || now - listeningSince > 5 {
                 print("[Undersong] the app's own player: no song named, but the video has captions: showing them")
                 beginTranscribing()
                 // The captions that came before this one go first ("Good morning" was lost).
                 lastScreenCaptionAt = now
-                for early in earlyPlayerCaptions where now - early.at < 20 { holdCaption(early.line) }
+                for early in earlyPlayerCaptions { holdCaption(early.line) }
                 earlyPlayerCaptions = []
             } else {
-                earlyPlayerCaptions += fresh.map { ($0, now) }
+                earlyPlayerCaptions += worded.map { ($0, now) }
             }
         }
         if phase == .transcribing {

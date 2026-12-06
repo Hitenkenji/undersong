@@ -47,6 +47,7 @@ struct CapicheRoot: View {
             session.attach(modelContext: modelContext)
             // YouTube's own captions in the Watch tab's player: the captions, as they appear.
             dock.player.onCaption = { text, time in session.playerCaption(text, videoTime: time) }
+            dock.player.onCaptionTracks = { session.playerCaptionTracks($0) }
         }
     }
 

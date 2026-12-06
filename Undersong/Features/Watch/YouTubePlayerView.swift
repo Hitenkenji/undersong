@@ -20,6 +20,9 @@ final class YouTubePlayer {
     /// time they change, with the video's time then. Spoken words appear in them as they're
     /// said, so they're exactly in time, and spelled as the uploader (or YouTube) wrote them.
     var onCaption: ((String, Double) -> Void)?
+    /// Whether the video loaded has captions (false as each video loads, true once YouTube
+    /// lists its caption tracks).
+    var onCaptionTracks: ((Bool) -> Void)?
     /// The player shows YouTube's captions (its documented `cc_load_policy`), when the
     /// video has them: both apps read them as they appear (see `onCaption`).
     static let showsCaptions = true
@@ -35,6 +38,12 @@ final class YouTubePlayer {
     @ObservationIgnored var startsMuted = false
     /// An ad is playing in the player (its page says so): its captions are left out.
     @ObservationIgnored private var inAd = false
+    #if DEBUG
+    /// Test builds: when the page last sent the time, and when buffering began, to tell
+    /// a stalled video or page apart from the app falling behind.
+    @ObservationIgnored private var lastPageAt: Date?
+    @ObservationIgnored private var bufferingSince: (at: Date, t: Double)?
+    #endif
 
     /// The page's origin, which YouTube sees as the player's referrer (its rules ask for
     /// the app's bundle id).
@@ -43,6 +52,7 @@ final class YouTubePlayer {
     func makeWebView(for id: String) -> WKWebView {
         state = .unstarted
         started = false
+        onCaptionTracks?(false)
         wantsPlay = true
         time = 0
         problem = nil
@@ -80,6 +90,7 @@ final class YouTubePlayer {
         videoID = id
         state = .unstarted
         started = false
+        onCaptionTracks?(false)
         wantsPlay = true
         time = 0
         problem = nil
@@ -144,6 +155,9 @@ final class YouTubePlayer {
         switch body["e"] as? String {
         case "time", "state":
             if let t = body["t"] as? Double { time = t }
+            #if DEBUG
+            noteStalls(body)
+            #endif
             if let s = body["s"] as? Int, let new = State(rawValue: s) {
                 // Pause asked for a moment ago and on its way: the button doesn't flicker back.
                 let pausing = new == .playing && body["e"] as? String == "time"
@@ -166,7 +180,9 @@ final class YouTubePlayer {
             inAd = false
             onCaption?(text, body["t"] as? Double ?? time)
         case "cctracks":
-            print("[Undersong] watch: the video's caption tracks: \(body["list"] as? String ?? "none")")
+            let list = body["list"] as? String ?? "[]"
+            print("[Undersong] watch: the video's caption tracks: \(list)")
+            onCaptionTracks?(list != "[]")
         case "error":
             let code = body["code"] as? Int ?? 0
             // 101 and 150: the uploader doesn't allow playing it in other apps.
@@ -175,6 +191,26 @@ final class YouTubePlayer {
             break
         }
     }
+
+    #if DEBUG
+    private func noteStalls(_ body: [String: Any]) {
+        let now = Date()
+        if let last = lastPageAt, now.timeIntervalSince(last) > 1 {
+            print(String(format: "[Undersong] watch: the player's page sent nothing for %.1f s (to %.1f s)", now.timeIntervalSince(last), time))
+        }
+        lastPageAt = now
+        guard let s = body["s"] as? Int else { return }
+        if s == State.buffering.rawValue {
+            if bufferingSince == nil, started {
+                bufferingSince = (now, time)
+                print(String(format: "[Undersong] watch: the video is buffering at %.1f s", time))
+            }
+        } else if let since = bufferingSince {
+            bufferingSince = nil
+            print(String(format: "[Undersong] watch: the video went on at %.1f s after %.1f s of buffering", time, now.timeIntervalSince(since.at)))
+        }
+    }
+    #endif
 
     static func page(videoID: String, autoplayFrom: Double? = nil, muted: Bool = false) -> String {
         // The video picked plays as soon as the player is ready (from a point, in test builds).
