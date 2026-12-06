@@ -5933,7 +5933,8 @@ final class LyricsSession {
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 current.lines[i].translation = t.meaning
                 // A note goes with its translation (one in the language chosen before goes with it).
-                current.lines[i].note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+                let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+                current.lines[i].note = note?.isEmpty == false ? note : nil
                 // Prefer the model's transliteration where our rules were guessing.
                 // A heard line's transliteration comes back corrected (misheard words fixed).
                 if let tr = t.transliteration, !tr.isEmpty, source == .audio
