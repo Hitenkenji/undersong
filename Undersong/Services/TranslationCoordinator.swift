@@ -62,7 +62,15 @@ final class TranslationCoordinator {
         defer { self.skipped = skipped }
         if hasCloud {
             do {
-                let reply = try await cloud.translate(request)
+                var reply = try await cloud.translate(request)
+                // The open model slips back into English now and then, most often given the
+                // lines before as context: asked once more with the lines alone.
+                if Self.answeredInEnglish(reply.lines, target: request.target), request.context?.isEmpty == false {
+                    var alone = request
+                    alone.context = nil
+                    print("[Undersong] the online translation came back in English: asking again without the lines before")
+                    if let again = try? await cloud.translate(alone) { reply = again }
+                }
                 if Self.answeredInEnglish(reply.lines, target: request.target) {
                     // An open model slipping back into English (Spanish asked for, English
                     // back): translated on the phone instead.

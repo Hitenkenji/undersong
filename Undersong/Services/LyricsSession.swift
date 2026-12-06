@@ -6098,7 +6098,9 @@ final class LyricsSession {
         return out
     }
 
-    private func translate(lines requested: [Int]) async {
+    /// `plain`: without the lines before as context (asked again after a reply that was a
+    /// context line's translation).
+    private func translate(lines requested: [Int], plain: Bool = false) async {
         guard let lyrics, let song else { return }
         // The lyrics may have been swapped for another copy (with fewer lines) since these
         // line numbers were picked.
@@ -6136,7 +6138,7 @@ final class LyricsSession {
             sourceLanguage = .hindi
         }
         var request = TranslationRequest(song: song, source: sourceLanguage, target: target, lines: texts)
-        if source == .audio, let first = indices.min() {
+        if source == .audio, !plain, let first = indices.min() {
             // Lines heard as the song plays: the lines before them help the translator make
             // sense of a misheard word.
             request.context = lyrics.lines[max(0, first - 4)..<first].map(\.text).filter { !$0.isEmpty }
@@ -6162,6 +6164,8 @@ final class LyricsSession {
             // In a mashup the song may have changed while we waited: write to the right one.
             let onScreen = self.song?.stableKey == key && self.lyrics?.source == source
             guard var current = onScreen ? self.lyrics : songLyrics[key] else { return }
+            var askedAgain: [Int] = []
+            defer { if !askedAgain.isEmpty { Task { await self.translate(lines: askedAgain, plain: true) } } }
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
@@ -6169,7 +6173,8 @@ final class LyricsSession {
                 // reply is a context line's translation again ("Actually, what I find is…" for
                 // "…actually, you're not often at dinner parties"): kept out.
                 if source == .audio, let other = current.lines.first(where: { $0.id != current.lines[i].id && $0.translation == t.meaning && $0.text != current.lines[i].text }) {
-                    print("[Undersong] translation for line \(i) is line \(other.id)'s again: not shown")
+                    print("[Undersong] translation for line \(i) is line \(other.id)'s again: not shown\(plain ? "" : ", asked again on its own")")
+                    if !plain { askedAgain.append(i) }
                     continue
                 }
                 current.lines[i].translation = t.meaning

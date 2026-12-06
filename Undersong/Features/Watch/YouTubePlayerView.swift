@@ -33,6 +33,8 @@ final class YouTubePlayer {
     /// Test builds: the video plays muted (its captions still come), so tests on the Mac
     /// make no sound.
     @ObservationIgnored var startsMuted = false
+    /// An ad is playing in the player (its page says so): its captions are left out.
+    @ObservationIgnored private var inAd = false
 
     /// The page's origin, which YouTube sees as the player's referrer (its rules ask for
     /// the app's bundle id).
@@ -154,6 +156,14 @@ final class YouTubePlayer {
             onTime?(time, state == .playing)
         case "cc":
             guard let text = body["text"] as? String else { return }
+            // An ad's captions (an ad playing before the video, or partway) aren't the video's.
+            if body["ad"] as? Bool == true {
+                if !inAd { print("[Undersong] watch: an ad is playing: its captions are left out") }
+                inAd = true
+                return
+            }
+            if inAd { print("[Undersong] watch: the ad is over") }
+            inAd = false
             onCaption?(text, body["t"] as? Double ?? time)
         case "cctracks":
             print("[Undersong] watch: the video's caption tracks: \(body["list"] as? String ?? "none")")
@@ -204,7 +214,7 @@ extension YouTubePlayer {
     static let captionReader = """
     (function(){
       if (!/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname) || location.pathname.indexOf('/embed/') !== 0) return;
-      var last = null, queued = false;
+      var last = null, lastAd = false, queued = false;
       function read(){
         queued = false;
         var lines = [];
@@ -214,10 +224,13 @@ extension YouTubePlayer {
           else { var t = (w.textContent || '').trim(); if (t) lines.push(t); }
         });
         var text = lines.join('\\n');
-        if (text === last) return;
+        // An ad playing first (or partway): its captions aren't the video's.
+        var ad = !!document.querySelector('.ad-showing, .ad-interrupting');
+        if (text === last && ad === lastAd) return;
         last = text;
+        lastAd = ad;
         var v = document.querySelector('video');
-        try { window.webkit.messageHandlers.yt.postMessage({ e: 'cc', text: text, t: v ? v.currentTime : -1 }); } catch (e) {}
+        try { window.webkit.messageHandlers.yt.postMessage({ e: 'cc', text: text, t: v ? v.currentTime : -1, ad: ad }); } catch (e) {}
       }
       new MutationObserver(function(){ if (!queued) { queued = true; setTimeout(read, 40); } })
         .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
