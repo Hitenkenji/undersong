@@ -4237,8 +4237,9 @@ final class LyricsSession {
     /// (the words appear one by one as they're said; a pause that long ends a phrase).
     static let playerCaptionSettle: TimeInterval = 0.9
     /// Captions that show whole (an uploader's, a block at a time, never growing): written
-    /// out (and translated) this soon after they appear. A TED talk's waited the full 0.9 s.
-    static let wholeCaptionSettle: TimeInterval = 0.3
+    /// out (and translated) this soon after they appear, a block's lines as one. A TED
+    /// talk's waited the full 0.9 s, its second line after its first.
+    static let wholeCaptionSettle: TimeInterval = 0.15
     /// When a caption last grew word by word (YouTube's automatic captions do).
     private var captionGrewAt: TimeInterval = -.infinity
     /// How long a caption waits unchanged before it's written out: briefly while captions
@@ -4278,7 +4279,9 @@ final class LyricsSession {
         }
         if phase == .transcribing {
             lastScreenCaptionAt = now
-            for line in fresh { holdCaption(line) }
+            // Whole captions: the block's new lines are one caption (one line out, one
+            // translation), not a line and then a line added to it.
+            if captionSettle == Self.wholeCaptionSettle { holdCaption(fresh.joined(separator: " ")) } else { for line in fresh { holdCaption(line) } }
             updateLivePreview(at: now)
         } else if !isCaptions {
             useCaptions(fresh, clock: now)
