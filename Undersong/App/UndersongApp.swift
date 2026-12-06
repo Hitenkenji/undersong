@@ -114,15 +114,24 @@ struct MainTabs: View {
     enum Page: Hashable { case listen, watch, library, settings }
     // A scripted Watch test (see SimulatedPlay) opens on Watch.
     @State private var page: Page = SimulatedPlay.watchID == nil ? .listen : .watch
+    /// The Watch tab's video, which plays on (smaller) on the other tabs.
+    @State private var dock = PlayerDock()
 
     var body: some View {
         @Bindable var session = session
         TabView(selection: $page) {
-            Tab("Listen", systemImage: "waveform", value: Page.listen) { ListenView() }
-            Tab("Watch", systemImage: "play.rectangle", value: Page.watch) { WatchView() }
-            Tab("Library", systemImage: "music.note.list", value: Page.library) { LibraryView() }
-            Tab("Settings", systemImage: "slider.horizontal.3", value: Page.settings) { SettingsView() }
+            Tab("Listen", systemImage: "waveform", value: Page.listen) { ListenView().roomForPlayer(dock) }
+            Tab("Watch", systemImage: "play.rectangle", value: Page.watch) { WatchView().roomForPlayer(dock) }
+            Tab("Library", systemImage: "music.note.list", value: Page.library) { LibraryView().roomForPlayer(dock) }
+            Tab("Settings", systemImage: "slider.horizontal.3", value: Page.settings) { SettingsView().roomForPlayer(dock) }
         }
+        .hostsPlayer(dock) {
+            page = .watch
+        } close: {
+            session.stopWatching()
+            dock.video = nil
+        }
+        .environment(dock)
         .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
     }
 }

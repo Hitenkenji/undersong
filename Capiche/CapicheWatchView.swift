@@ -3,6 +3,7 @@ import UndersongCore
 
 /// A YouTube video played inside Capiche, in YouTube's own player, with what's said in it
 /// written out and translated underneath. Search, or paste a link (YouTube's Share › Copy link).
+/// The player itself is the app's (`PlayerDock`): it keeps playing, smaller, on the other tabs.
 struct CapicheWatchView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(LyricsPiPController.self) private var pip
@@ -16,8 +17,9 @@ struct CapicheWatchView: View {
     @State private var results: [EmbeddedVideo] = []
     @State private var searching = false
     @State private var message: String?
-    @State private var playing: EmbeddedVideo?
-    @State private var player = YouTubePlayer()
+    @Environment(PlayerDock.self) private var dock
+    private var playing: EmbeddedVideo? { dock.video }
+    private var player: YouTubePlayer { dock.player }
     /// A pasted link to a video YouTube only plays in its own app.
     @State private var onlyOnYouTube: String?
     @State private var openingYouTube = false
@@ -39,7 +41,7 @@ struct CapicheWatchView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             session.stop()
-                            playing = nil
+                            dock.video = nil
                         } label: {
                             Label("Videos", systemImage: "chevron.left")
                         }
@@ -125,7 +127,8 @@ struct CapicheWatchView: View {
             } placeholder: {
                 Color.black.opacity(0.3)
             }
-            .frame(width: 112, height: 63)
+            // YouTube's smallest for a thumbnail that starts a video: 120 by 70.
+            .frame(width: 124, height: 70)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
                 Text(video.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(2)
@@ -169,7 +172,7 @@ struct CapicheWatchView: View {
 
     private func play(_ video: EmbeddedVideo) async {
         onlyOnYouTube = nil
-        playing = video
+        dock.video = video
         print("[Undersong] watch: captions for \"\(video.title)\" by \(video.channel), \(Int(video.duration)) s")
         // Captions named after the video (a surah in its title is followed from the start).
         if session.isActive { session.stop() }
@@ -215,9 +218,9 @@ struct CapicheWatchView: View {
 
     private func watching(_ video: EmbeddedVideo) -> some View {
         VStack(spacing: 0) {
-            YouTubePlayerView(player: player, videoID: video.id)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .frame(maxWidth: .infinity)
+            // The player shows here (see PlayerDock), with the app's own play button under it.
+            PlayerSlot()
+            PlayerControlsRow(player: player, video: video)
             if let problem = player.problem {
                 VStack(spacing: 8) {
                     Text(problem).font(.footnote).foregroundStyle(Theme.softInk)
@@ -245,7 +248,6 @@ struct CapicheWatchView: View {
                         Text("Capiche hears the video through the speaker: keep the sound up. With headphones in, start screen reading below so it hears the video's own sound.")
                             .font(.caption).foregroundStyle(Theme.softInk.opacity(0.8))
                     }
-                    Text("Video by \(video.channel) on YouTube").font(.caption).foregroundStyle(Theme.softInk.opacity(0.7))
                 }
                 .multilineTextAlignment(.center)
                 .padding()

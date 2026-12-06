@@ -2,16 +2,18 @@ import SwiftUI
 import UndersongCore
 
 /// Play a YouTube video inside Undersong, in YouTube's own player, with its lyrics in time
-/// below it. Search, or paste a link (YouTube's Share › Copy link).
+/// below it. Search, or paste a link (YouTube's Share › Copy link). The player itself is
+/// the app's (`PlayerDock`): it keeps playing, smaller, on the other tabs.
 struct WatchView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(SubscriptionStore.self) private var subscriptions
+    @Environment(PlayerDock.self) private var dock
     @State private var query = ""
     @State private var results: [EmbeddedVideo] = []
     @State private var searching = false
     @State private var message: String?
-    @State private var playing: EmbeddedVideo?
-    @State private var player = YouTubePlayer()
+    private var playing: EmbeddedVideo? { dock.video }
+    private var player: YouTubePlayer { dock.player }
 
     var body: some View {
         NavigationStack {
@@ -30,7 +32,7 @@ struct WatchView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             session.stopWatching()
-                            playing = nil
+                            dock.video = nil
                         } label: {
                             Label("Videos", systemImage: "chevron.left")
                         }
@@ -151,7 +153,8 @@ struct WatchView: View {
             } placeholder: {
                 Color.black.opacity(0.3)
             }
-            .frame(width: 112, height: 63)
+            // YouTube's smallest for a thumbnail that starts a video: 120 by 70.
+            .frame(width: 124, height: 70)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
                 Text(video.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(2)
@@ -185,7 +188,7 @@ struct WatchView: View {
     }
 
     private func play(_ video: EmbeddedVideo) async {
-        playing = video
+        dock.video = video
         await session.watch(video)
     }
 
@@ -193,9 +196,9 @@ struct WatchView: View {
 
     private func watching(_ video: EmbeddedVideo) -> some View {
         VStack(spacing: 0) {
-            YouTubePlayerView(player: player, videoID: video.id)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .frame(maxWidth: .infinity)
+            // The player shows here (see PlayerDock), with the app's own play button under it.
+            PlayerSlot()
+            PlayerControlsRow(player: player, video: video)
             if let problem = player.problem {
                 Text(problem).font(.footnote).foregroundStyle(Theme.softInk).padding()
             }
@@ -228,7 +231,6 @@ struct WatchView: View {
             } else {
                 VStack(spacing: 8) {
                     if let status = session.statusLine { Text(status).font(.subheadline).foregroundStyle(Theme.softInk) }
-                    Text("Video by \(video.channel) on YouTube").font(.caption).foregroundStyle(Theme.softInk.opacity(0.7))
                 }
                 .multilineTextAlignment(.center)
                 .padding()

@@ -135,6 +135,8 @@ struct KaraokeFullView: View {
             if let artist = session.song?.artist, !artist.isEmpty {
                 Text(artist).font(.subheadline).foregroundStyle(Theme.softInk)
             }
+            // The language translated into, changed while it plays.
+            TranslationLanguageMenu().padding(.top, 6)
             // Captions (and a recitation followed in them) find their own place: no lines to tap.
             if session.isCaptions {
                 EmptyView()

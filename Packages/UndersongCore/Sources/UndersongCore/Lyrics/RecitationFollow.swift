@@ -224,11 +224,12 @@ public struct RecitationFollow: Sendable, Equatable {
         let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = max(2.5, endPause * 2)
         let breath = max(0.35, endPause * Self.chainedEndPause)
         if expected < 1.5, !fromItsStart {
-            // At its last word, any pause from a little before it (its time is known to a
-            // second or so). Short of it, only a breath or longer once it's been heard: Sudais's
-            // 0.39 s one before al-Mulk 9's "ضلال كبير", heard at "ضلال", was taken for its end,
-            // and his real one, 2.6 s long, for the 10th's.
-            return atLastWord ? heard.first { $0.at >= -1.2 } : heard.first { $0.at >= 0 && $0.length >= breath }
+            // At its last word, a pause from a little before it (its time is known to a second
+            // or so), not a dip in the word itself (`lastWordDip`). Short of it, only a breath
+            // or longer once it's been heard: Sudais's 0.39 s one before al-Mulk 9's "ضلال كبير",
+            // heard at "ضلال", was taken for its end, and his real one, 2.6 s long, for the 10th's.
+            let dip = max(0.35, min(Self.longestBreath, endPause * Self.lastWordDip))
+            return atLastWord ? heard.first { $0.at >= -1.2 && $0.length >= dip } : heard.first { $0.at >= 0 && $0.length >= breath }
         }
         // Well past where the pace puts the end, a shorter one ends it too.
         let pastTheEnd = max(0.35, min(Self.longestBreath, breath))
@@ -288,6 +289,11 @@ public struct RecitationFollow: Sendable, Equatable {
     /// as learnt), and his 0.81 s one at the 3rd's end (140 to 180% of the way), taken for a
     /// breath, left the card 2.5 s late.
     static let longestBreath = 0.6
+    /// Heard at an ayah's last word, a pause shorter than this share of the reciter's end
+    /// pause (0.35 to 0.6 s) is the word drawn out, dipping, not its end: Husary's 0.4 s dip
+    /// in al-Mulk 5's "السعير" (his end pause 2.9 s) ran the card into the 6th before he'd
+    /// finished the word.
+    static let lastWordDip = 0.3
     /// Heard at an ayah's last word, the seconds of voice past its pace before the card runs
     /// on without a pause (see `predicted`).
     static let lastWordDrawnOut: TimeInterval = 3

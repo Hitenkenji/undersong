@@ -243,7 +243,7 @@ final class LyricsSession {
             return false
         }
         let saved = savedSong(for: m.identity)
-        var lyrics = saved?.lyrics
+        var lyrics = saved.flatMap { savedLyrics($0) }
         if lyrics?.recordID != m.recordID || lyrics?.lines.isEmpty != false, let id = m.recordID {
             lyrics = (try? await LRCLIBClient().lyrics(recordID: id)) ?? lyrics
         }
@@ -710,9 +710,28 @@ final class LyricsSession {
         calls.onChange = { [weak self] onCall in
             Task { @MainActor in self?.callChanged(onCall: onCall) }
         }
+        shownTarget = settings.targetLanguage
+        followTargetLanguage()
     }
 
     func attach(modelContext: ModelContext) { self.modelContext = modelContext }
+
+    /// The language the translations shown are in, to notice another being chosen.
+    @ObservationIgnored private var shownTarget: SongLanguage?
+
+    /// Another language chosen to translate into, wherever it's chosen (the lyrics' own
+    /// menu, Settings, Capiche's home screen): what's showing changes to it at once.
+    private func followTargetLanguage() {
+        withObservationTracking { _ = settings.targetLanguage } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.followTargetLanguage()
+                guard self.settings.targetLanguage != self.shownTarget else { return }
+                self.shownTarget = self.settings.targetLanguage
+                self.targetLanguageChanged()
+            }
+        }
+    }
 
     // MARK: - Control
 
@@ -1626,9 +1645,12 @@ final class LyricsSession {
         async let meaning = quranLibrary.translation(surah: surah, into: target)
         async let latin = quranLibrary.transliteration(surah: surah)
         let (translation, transliteration) = await (meaning, latin)
-        guard quranFollow?.surah == surah, var current = lyrics else { return }
+        guard quranFollow?.surah == surah, settings.targetLanguage == target, var current = lyrics else { return }
+        // None in the language chosen (Arabic itself, or one not offered): no translation,
+        // rather than one in the language chosen before.
+        let none = QuranLibrary.translationEdition[target] == nil
         for i in current.lines.indices {
-            if let t = translation, t.count == current.lines.count { current.lines[i].translation = t[i] }
+            if let t = translation, t.count == current.lines.count { current.lines[i].translation = t[i] } else if none { current.lines[i].translation = nil }
             if let l = transliteration, l.count == current.lines.count { current.lines[i].transliteration = l[i] }
         }
         lyrics = current
@@ -1815,7 +1837,7 @@ final class LyricsSession {
 
     /// Opens a song from the library (always free) and listens to keep it in sync.
     func open(_ saved: SavedSong) async {
-        guard let lyrics = saved.lyrics else { return }
+        guard let lyrics = savedLyrics(saved) else { return }
         if !isActive { await start() }
         let identity = SongIdentity(title: saved.title, artist: saved.artist)
         song = identity
@@ -3336,13 +3358,13 @@ final class LyricsSession {
                let fresh = await self.fetchCommunityLyrics(identity), fresh.script != .latin {
                 print("[Undersong] saved copy of \(identity.title) is in English letters: using one in \(fresh.script) instead")
                 await self.present(fresh, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
-            } else if let saved, let lyrics = saved.lyrics, lyrics.source != .audio {
+            } else if let saved, let lyrics = self.savedLyrics(saved), lyrics.source != .audio {
                 await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
                                    songTime: songTime + (SessionClock.now - now))
             } else if self.settings.useCommunityLyrics, let lyrics = await self.fetchCommunityLyrics(identity) {
                 // Found since only what was heard could be kept: a real copy replaces it.
                 await self.present(lyrics, for: identity, songTime: songTime + (SessionClock.now - now), sourceName: self.lastFoundSourceName)
-            } else if let saved, let lyrics = saved.lyrics, lyrics.lines.filter({ !$0.text.isEmpty }).count >= 8 {
+            } else if let saved, let lyrics = self.savedLyrics(saved), lyrics.lines.filter({ !$0.text.isEmpty }).count >= 8 {
                 // No lyrics anywhere, but the words heard last time were kept: start with those.
                 print("[Undersong] no copy online for \(identity.title): using the \(lyrics.lines.count) lines heard last time")
                 await self.present(lyrics, for: identity, alreadyTranslated: Self.isTranslated(lyrics, saved: saved, target: self.settings.targetLanguage),
@@ -5766,6 +5788,71 @@ final class LyricsSession {
         if !later.isEmpty, song?.stableKey == key { await translate(lines: later) }
     }
 
+    // MARK: Changing the language translated into
+
+    @ObservationIgnored private var retranslating: Task<Void, Never>?
+
+    /// The listener chose another language to translate into, from the lyrics or Settings,
+    /// while something plays: the lines being sung change to it within a moment, each old
+    /// translation staying until its new one comes (no blank lines), then the rest.
+    private func targetLanguageChanged() {
+        let target = settings.targetLanguage
+        translationError = nil
+        retranslating?.cancel()
+        // Other songs of a mashup, and the copies a heard line borrows its translation from:
+        // translated again when they show.
+        for key in Array(songLyrics.keys) where key != song?.stableKey {
+            guard let copy = songLyrics[key] else { continue }
+            songLyrics[key] = Self.withoutTranslations(copy)
+            medley.updateAnnotations(songKey: key, from: songLyrics[key]!)
+        }
+        for key in Array(timelineSongs.keys) {
+            timelineSongs[key]?.lyrics = Self.withoutTranslations(timelineSongs[key]!.lyrics)
+        }
+        if let before = captionsBeforeQuran { captionsBeforeQuran = Self.withoutTranslations(before) }
+        guard isActive, lyrics != nil else { return }
+        print("[Undersong] translating into \(target.rawValue) now")
+        // A surah followed: its translation in the new language, all at once.
+        if let follow = quranFollow {
+            retranslating = Task { await fillQuran(surah: follow.surah) }
+            return
+        }
+        retranslating = Task { await translateShown(into: target) }
+    }
+
+    /// Translates what's on screen again into `target`: the lines being sung (or, in
+    /// captions, the newest) first, then the rest, nearest first.
+    private func translateShown(into target: SongLanguage) async {
+        guard let lyrics, let key = song?.stableKey else { return }
+        let all = lyrics.lines.indices.filter { !lyrics.lines[$0].text.isEmpty }
+        guard !all.isEmpty else { return }
+        // Into the song's own language: nothing to translate, and the old translations go.
+        if lyrics.language == target {
+            let plain = Self.withoutTranslations(lyrics)
+            self.lyrics = plain
+            songLyrics[key] = songLyrics[key].map { _ in plain }
+            if lyrics.source != .audio { medley.updateAnnotations(songKey: key, from: plain) }
+            return
+        }
+        let here: Int
+        if lyrics.source == .audio || isCaptions {
+            here = max(0, (all.last ?? 0) - 8)
+        } else {
+            here = medley.activeKey == key ? (medley.position(atClock: SessionClock.now)?.lineIndex ?? position?.lineIndex ?? 0) : (position?.lineIndex ?? 0)
+        }
+        let soon = all.filter { $0 >= max(0, here - 1) && $0 < here + 12 }
+        // The rest, those nearest the place first, a few dozen at a time.
+        let later = all.filter { !soon.contains($0) }.sorted { abs($0 - here) < abs($1 - here) }
+        await translate(lines: soon)
+        var left = later[...]
+        while !left.isEmpty {
+            guard !Task.isCancelled, settings.targetLanguage == target, song?.stableKey == key else { return }
+            let batch = Array(left.prefix(40)).sorted()
+            left = left.dropFirst(40)
+            await translate(lines: batch)
+        }
+    }
+
     /// The English each line already has, by its exact words.
     private static func knownTranslations(in copies: [Lyrics]) -> [String: String] {
         var out: [String: String] = [:]
@@ -5832,6 +5919,11 @@ final class LyricsSession {
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         do {
             let translated = try await translator.translate(request)
+            // The listener chose another language while this was on its way: it's translated again.
+            guard settings.targetLanguage == target else {
+                print("[Undersong] translated \(translated.count) lines into \(target.rawValue), no longer chosen: not shown")
+                return
+            }
             print("[Undersong] translated \(translated.count) lines\(SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : ""), first: \(translated.first?.meaning ?? "")")
             // In a mashup the song may have changed while we waited: write to the right one.
             let onScreen = self.song?.stableKey == key && self.lyrics?.source == source
@@ -5840,7 +5932,8 @@ final class LyricsSession {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 current.lines[i].translation = t.meaning
-                if let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { current.lines[i].note = note }
+                // A note goes with its translation (one in the language chosen before goes with it).
+                current.lines[i].note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
                 // Prefer the model's transliteration where our rules were guessing.
                 // A heard line's transliteration comes back corrected (misheard words fixed).
                 if let tr = t.transliteration, !tr.isEmpty, source == .audio
@@ -6417,6 +6510,22 @@ final class LyricsSession {
         try? modelContext.save()
         SharedStore.defaults.set(identity.title, forKey: SharedStore.Key.lastSongTitle)
         SharedStore.defaults.set(identity.artist, forKey: SharedStore.Key.lastSongArtist)
+    }
+
+    /// A saved copy's lyrics, without its translations when they're in another language than
+    /// the one chosen now: they're translated again as the song shows.
+    private func savedLyrics(_ saved: SavedSong) -> Lyrics? {
+        guard let lyrics = saved.lyrics else { return nil }
+        return saved.targetLanguageCode == settings.targetLanguage.rawValue ? lyrics : Self.withoutTranslations(lyrics)
+    }
+
+    static func withoutTranslations(_ lyrics: Lyrics) -> Lyrics {
+        var lyrics = lyrics
+        for i in lyrics.lines.indices {
+            lyrics.lines[i].translation = nil
+            lyrics.lines[i].note = nil
+        }
+        return lyrics
     }
 
     /// A saved song only counts as translated if its lines actually carry translations

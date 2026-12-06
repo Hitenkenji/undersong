@@ -3,7 +3,9 @@ import WebKit
 
 /// YouTube's official embedded player (the IFrame Player API) in a web view, reporting the
 /// video's time several times a second. Nothing is drawn over it and it's never changed:
-/// the lyrics go in their own panel below (YouTube's rules for embedded players).
+/// the lyrics go in their own panel below (YouTube's rules for embedded players). A video
+/// picked plays at once (the pick is the listener asking for it); the app's own play and
+/// pause sit beside the player (see `PlayerDock`).
 @MainActor
 @Observable
 final class YouTubePlayer {
@@ -27,13 +29,16 @@ final class YouTubePlayer {
     static var origin: String { "https://" + (Bundle.main.bundleIdentifier ?? "com.undersong.app").lowercased() }
 
     func makeWebView(for id: String) -> WKWebView {
+        state = .unstarted
+        started = false
+        wantsPlay = true
+        time = 0
+        problem = nil
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        // A tap on YouTube's own play button is the listener asking for it, but the player
-        // starts the video only after loading it, and by then WebKit no longer counts the
-        // tap: with its default rule the video stayed paused (it played only when the app
-        // started it, as timing by hand does). Nothing plays by itself: the page never
-        // asks for autoplay (test builds aside).
+        // A video picked, or a tap on play (YouTube's or the app's), is the listener asking
+        // for it, but the player starts the video only after loading it, and by then WebKit
+        // no longer counts the tap: with its default rule the video stayed paused.
         config.mediaTypesRequiringUserActionForPlayback = []
         let relay = MessageRelay { [weak self] body in self?.handle(body) }
         config.userContentController.add(relay, name: "yt")
@@ -59,9 +64,30 @@ final class YouTubePlayer {
         videoID = id
         state = .unstarted
         started = false
+        wantsPlay = true
         time = 0
         problem = nil
         webView?.evaluateJavaScript("loadVideo('\(id)')")
+    }
+
+    /// Playing, or about to (loading after play was asked for).
+    var isPlaying: Bool { state == .playing || (state == .buffering && wantsPlay) }
+    /// Play was asked for last (not pause): the button shows pause straight away.
+    @ObservationIgnored private var wantsPlay = true
+    @ObservationIgnored private var pauseAskedAt: Date?
+
+    /// The app's own play and pause button: one tap, whatever YouTube's player shows.
+    func togglePlay() {
+        if isPlaying {
+            wantsPlay = false
+            state = .paused
+            pause()
+        } else {
+            wantsPlay = true
+            if state == .ended { seek(to: 0) }
+            state = .buffering
+            play()
+        }
     }
 
     /// Moves the video to `seconds` (timing by hand, and test builds).
@@ -69,8 +95,16 @@ final class YouTubePlayer {
         webView?.evaluateJavaScript("if (player && player.seekTo) player.seekTo(\(seconds), true)")
     }
 
-    func play() { webView?.evaluateJavaScript("if (player && player.playVideo) player.playVideo()") }
-    func pause() { webView?.evaluateJavaScript("if (player && player.pauseVideo) player.pauseVideo()") }
+    func play() {
+        wantsPlay = true
+        pauseAskedAt = nil
+        webView?.evaluateJavaScript("if (player && player.playVideo) player.playVideo()")
+    }
+    func pause() {
+        wantsPlay = false
+        pauseAskedAt = Date()
+        webView?.evaluateJavaScript("if (player && player.pauseVideo) player.pauseVideo()")
+    }
     /// Playback speed (1, 0.75, 0.5): slower while timing a video by hand.
     func setRate(_ rate: Double) { webView?.evaluateJavaScript("if (player && player.setPlaybackRate) player.setPlaybackRate(\(rate))") }
 
@@ -79,8 +113,8 @@ final class YouTubePlayer {
     private func tapped() {
         guard !started, problem == nil else { return }
         Task { [weak self] in
-            for _ in 0..<4 {
-                try? await Task.sleep(for: .seconds(1.5))
+            for _ in 0..<6 {
+                try? await Task.sleep(for: .seconds(1))
                 guard let self, !self.started, self.problem == nil else { return }
                 if self.state == .buffering { continue }
                 print("[Undersong] watch: a tap on the player didn't start the video: starting it")
@@ -94,7 +128,14 @@ final class YouTubePlayer {
         switch body["e"] as? String {
         case "time", "state":
             if let t = body["t"] as? Double { time = t }
-            if let s = body["s"] as? Int, let new = State(rawValue: s) { state = new }
+            if let s = body["s"] as? Int, let new = State(rawValue: s) {
+                // Pause asked for a moment ago and on its way: the button doesn't flicker back.
+                let pausing = new == .playing && body["e"] as? String == "time"
+                    && pauseAskedAt.map { Date().timeIntervalSince($0) < 1.5 } == true
+                if !pausing { state = new }
+                // Played or paused with YouTube's own controls.
+                if body["e"] as? String == "state", new == .playing || new == .paused { wantsPlay = new == .playing }
+            }
             if state == .playing { started = true }
             onTime?(time, state == .playing)
         case "error":
@@ -107,7 +148,8 @@ final class YouTubePlayer {
     }
 
     static func page(videoID: String, autoplayFrom: Double? = nil) -> String {
-        let ready = autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? ""
+        // The video picked plays as soon as the player is ready (from a point, in test builds).
+        let ready = autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? "player.playVideo(); "
         return """
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -129,7 +171,7 @@ final class YouTubePlayer {
           });
         }
         function tick(){ if (player && player.getCurrentTime) post({ e: 'time', t: player.getCurrentTime(), s: player.getPlayerState() }); }
-        function loadVideo(id){ if (player && player.cueVideoById) player.cueVideoById(id); }
+        function loadVideo(id){ if (player && player.loadVideoById) player.loadVideoById(id); }
         </script></body></html>
         """
     }

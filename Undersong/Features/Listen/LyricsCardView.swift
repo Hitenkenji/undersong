@@ -105,19 +105,26 @@ struct LyricsCardView: View {
                     .animation(.easeOut(duration: 0.2), value: preview)
             }
             if session.phase == .following, !session.isCaptions { syncNudger }
-            if let source = session.lyricsSource {
-                Button { showSources = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.seal").imageScale(.small)
-                        Text("\(session.isCaptions ? "Captions" : "Lyrics") · \(source.kind.short)"
-                             + (session.translationEngine.map { "  ·  \(settings.targetLanguage.displayName) · \($0.label)" } ?? ""))
+            if session.lyricsSource != nil || hasLines {
+                // Where the lyrics and translation came from, and the language they're
+                // translated into, which can be changed while it plays.
+                HStack(spacing: 10) {
+                    if let source = session.lyricsSource {
+                        Button { showSources = true } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.seal").imageScale(.small)
+                                Text("\(session.isCaptions ? "Captions" : "Lyrics") · \(source.kind.short)"
+                                     + (session.translationEngine.map { "  ·  \($0.label)" } ?? ""))
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Theme.softInk.opacity(0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Lyrics and translation sources")
+                        .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
                     }
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Theme.softInk.opacity(0.8))
+                    TranslationLanguageMenu()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Lyrics and translation sources")
-                .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
             }
             // One note at a time: the status line above says more.
             if let note = session.syncNote, cardStatus == nil {

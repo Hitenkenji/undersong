@@ -12,27 +12,37 @@ struct CapicheRoot: View {
     @State private var tab = CapicheRoot.firstTab
     /// A YouTube link pasted in Apps, for Watch to play.
     @State private var watchLink: String?
+    /// The Watch tab's video, which plays on (smaller) on the other tabs.
+    @State private var dock = PlayerDock()
 
     var body: some View {
         // The floating window's layer can sit in one place at a time: only the tab that's
         // showing hosts it (`isShown`), so it's always on screen when Float is tapped.
         TabView(selection: $tab) {
             Tab("Listen", systemImage: "waveform", value: CapicheTab.listen) {
-                CapicheHome(isShown: tab == .listen)
+                CapicheHome(isShown: tab == .listen).roomForPlayer(dock)
             }
             Tab("Watch", systemImage: "play.rectangle", value: CapicheTab.watch) {
-                CapicheWatchView(isShown: tab == .watch, link: $watchLink)
+                CapicheWatchView(isShown: tab == .watch, link: $watchLink).roomForPlayer(dock)
             }
             Tab("Apps", systemImage: "square.grid.2x2", value: CapicheTab.apps) {
                 CapicheAppsView(isShown: tab == .apps) { link in
                     watchLink = link
                     tab = .watch
                 }
+                .roomForPlayer(dock)
             }
             Tab("Transcripts", systemImage: "text.alignleft", value: CapicheTab.transcripts) {
-                CapicheTranscriptsView()
+                CapicheTranscriptsView().roomForPlayer(dock)
             }
         }
+        .hostsPlayer(dock) {
+            tab = .watch
+        } close: {
+            session.stop()
+            dock.video = nil
+        }
+        .environment(dock)
         .onAppear { session.attach(modelContext: modelContext) }
     }
 
