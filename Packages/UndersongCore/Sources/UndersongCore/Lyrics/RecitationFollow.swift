@@ -181,8 +181,6 @@ public struct RecitationFollow: Sendable, Equatable {
         let expected = Double(max(0, thisEnd - here)) * pace
         let stays = waitsBetweenAyahs || holding || ayah >= letters.count
         let atLastWord = word >= (letters[safe: ayah - 1]?.count ?? 1) - 1
-        // Only the last word left after this one: it's drawn out too.
-        let nearItsEnd = word >= (letters[safe: ayah - 1]?.count ?? 1) - 2
         var target: Int
         var reached = ayah + 1
         if stays {
@@ -199,7 +197,7 @@ public struct RecitationFollow: Sendable, Equatable {
             let on = firstPlace ? (ayah: ayah + 1, since: pause.at) : ayahsOn(from: ayah + 1, since: pause.at, voiced: max(0, voiced), pauses: pauses, pace: pace)
             reached = on.ayah
             target = letterPlace(ayah: on.ayah, word: 0) + Int(min(max(0, voiced) - on.since, 12) / pace)
-        } else if voiceOn, !firstPlace, lead >= expected * slower * 1.5 + (nearItsEnd ? Self.lastWordDrawnOut : 1) {
+        } else if voiceOn, !firstPlace, lead >= expected * slower * 1.5 + Self.lastWordDrawnOut {
             // Not sooner: a reciter's last words are drawn out longer than their pace says
             // (Husary's 3rd ayah of al-Mulk ran on at 125% + 0.5 s, 2.7 s before it ended).
             // Heard at the last word itself, longer still: Alafasy's "المصير", placed 2 s after
@@ -208,7 +206,9 @@ public struct RecitationFollow: Sendable, Equatable {
             // as well: Sudais's "كبير" after al-Mulk 9's "ضلال" (heard 2.8 s of voice before)
             // still had 2 s to go when the card ran on into the 10th. At a slow reciter's pace
             // as heard (`slower`): Husary's "هل ترى من فطور", 10 letters at the 0.277 s learnt,
-            // ran on after 5.2 s of voice, 2.4 s before al-Mulk 4 began.
+            // ran on after 5.2 s of voice, 2.4 s before al-Mulk 4 began. Mid-ayah too, the last
+            // word drawn out still to come: Husary's al-Mulk 1 from "على", four words left, ran
+            // on 1.5 times the pace + 1 s on, 2.5 s before it ended.
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)
@@ -360,8 +360,8 @@ public struct RecitationFollow: Sendable, Equatable {
     /// in al-Mulk 5's "السعير" (his end pause 2.9 s) ran the card into the 6th before he'd
     /// finished the word.
     static let lastWordDip = 0.3
-    /// Heard at an ayah's last word, the seconds of voice past its pace before the card runs
-    /// on without a pause (see `predicted`).
+    /// The seconds of voice past 1.5 times the pace before the card runs on without a pause,
+    /// the ayah's last word drawn out (see `predicted`).
     static let lastWordDrawnOut: TimeInterval = 3
     /// With a word or two left, the seconds of voice a pause past its pace has to be on, the
     /// last word drawn out, before a short one ends the ayah (see `endOfAyah`).

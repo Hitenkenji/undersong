@@ -105,10 +105,10 @@ final class RecitationFollowTests: XCTestCase {
         // the pace put the end and his drawn-out last words were still to come.
         XCTAssertTrue(f.predicted(voiced: 2.7, pauses: [pause(2.0, 0.4)]) == (1, 3))
         // No pause, but well past where it should end: a reciter running ayahs together.
-        XCTAssertTrue(f.predicted(voiced: 4.0, pauses: []) == (1, 3), "an ayah's end is drawn out")
-        XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (2, 3))
+        XCTAssertTrue(f.predicted(voiced: 4.5, pauses: []) == (1, 3), "an ayah's end is drawn out")
+        XCTAssertTrue(f.predicted(voiced: 6.5, pauses: []) == (2, 3))
         // Not once the voice has stopped: the sound ended, or a pause not over yet.
-        XCTAssertTrue(f.predicted(voiced: 4.5, pauses: [], voiceOn: false) == (1, 3))
+        XCTAssertTrue(f.predicted(voiced: 6.5, pauses: [], voiceOn: false) == (1, 3))
         // Never past the end of the next ayah.
         XCTAssertTrue(f.predicted(voiced: 11, pauses: [pause(2.0)]) == (2, 3))
     }
@@ -139,12 +139,13 @@ final class RecitationFollowTests: XCTestCase {
 
     func testOnlyTheLastWordLeftItsDrawnOutToo() {
         // Heard at the word before the last (Sudais's "ضلال" before "كبير"), no pause yet:
-        // not run on at 1.5 times the pace + 1 s, as mid-ayah, but + 3 s, as at the last word.
+        // not run on until 1.5 times the pace + 3 s, as at the last word.
         let g = lettered(word: 2)
         XCTAssertTrue(g.predicted(voiced: 2.8, pauses: []) == (1, 3))
         XCTAssertTrue(g.predicted(voiced: 4.6, pauses: []) == (2, 3))
-        // Mid-ayah, as before.
-        XCTAssertTrue(lettered(word: 1).predicted(voiced: 4.3, pauses: []) == (2, 3))
+        // Mid-ayah too (Husary's al-Mulk 1 from "على", four words left, ran on 2.5 s early).
+        XCTAssertTrue(lettered(word: 1).predicted(voiced: 4.3, pauses: []) == (1, 3))
+        XCTAssertTrue(lettered(word: 1).predicted(voiced: 5.6, pauses: []) == (2, 3))
     }
 
     func testADipInTheLastWordIsntTheAyahsEnd() {
@@ -324,7 +325,8 @@ final class RecitationFollowTests: XCTestCase {
         h.heard(ayah: 3, word: 14, at: 30, voicedTotal: 29.8)
         XCTAssertEqual(h.letterPace, 0.278, accuracy: 0.001)
         XCTAssertTrue(h.predicted(voiced: 5.2, pauses: []) == (3, 17))
-        XCTAssertEqual(h.predicted(voiced: 6.2, pauses: []).ayah, 4, "well past it, a reciter running ayahs together")
+        XCTAssertEqual(h.predicted(voiced: 6.2, pauses: []).ayah, 3)
+        XCTAssertEqual(h.predicted(voiced: 8.2, pauses: []).ayah, 4, "well past it, a reciter running ayahs together")
         XCTAssertTrue(h.predicted(voiced: 5.6, pauses: [pause(5.2, 2.5)]) == (4, 0))
     }
 
