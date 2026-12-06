@@ -873,9 +873,12 @@ final class CloudSinging: @unchecked Sendable {
             let ayahDue = (self?.expectsAyah ?? false) && !text.isEmpty && clip.count >= 2 * Int(Self.sampleRate)
             let rehears = self?.rehearsQuran ?? false
             if let arabicRequest, rehears, sparse || ayahDue || !text.isEmpty && self?.looksQuranic?(text, nearby) == true {
-                // With no Arabic hearing under way already: an ayah in the first reply (in Urdu's
-                // letters, say) is lined up with the Quran now, while it's heard again.
-                if speculative == nil, !text.isEmpty, self?.isRecitation?(text) == true {
+                // An ayah in the first reply (in Urdu's letters, say) is lined up with the Quran
+                // now, while it's heard again: with an Arabic hearing under way already too, which
+                // can be slower (Minshawi's "تبارك الذي بيده الملك", answered in Arabic at 9.3 s,
+                // waited for its hearing as Arabic till 16.6, and al-Mulk 1 was placed at 17.3,
+                // after the 2nd had begun). Its words are kept once (see `noteRecited`).
+                if !text.isEmpty, self?.isRecitation?(text) == true {
                     let words = Self.words(in: used, text: text, clipStart: start, clipEnd: start + Double(clip.count) / Self.sampleRate)
                     if !words.isEmpty { self?.onArabic?(words) }
                 }

@@ -68,7 +68,10 @@ public struct RecitationFollow: Sendable, Equatable {
     /// At-Taghabun to al-Mulk at the usual 0.2 s a letter, Husary's (about twice that) put
     /// his 3 s breath at al-Mulk 3's mark near the ayah's end, and the card went on 9.8 s early.
     public mutating func carryReciter(from other: RecitationFollow) {
-        if secondsPerLetter == nil, let pace = other.secondsPerLetter { secondsPerLetter = pace }
+        if secondsPerLetter == nil, let pace = other.secondsPerLetter {
+            secondsPerLetter = pace
+            heardSecondsPerLetter = other.heardSecondsPerLetter
+        }
         if paceSamples == 0, other.paceSamples > 0 {
             secondsPerWord = other.secondsPerWord
             paceSamples = 1
@@ -136,26 +139,41 @@ public struct RecitationFollow: Sendable, Equatable {
     /// translation may be read after each ayah, and its words come in clips), only after a
     /// clear pause (`firstPlaceEndPause`), not a breath, and not by running on.
     /// `breath`: a pause just after the place heard, before the ayah's last words (the clip
-    /// the place was heard in was cut at it, the place its last word): not its end. With only
-    /// the last word left, that word began after it, and the place is taken as heard there:
-    /// Sudais's breath before al-Mulk 9's "كبير", heard at "ضلال", was taken for its end, and
-    /// running on as from "ضلال", the card was still 1.7 s early.
+    /// the place was heard in was cut at it, the place its last word): not its end. The next
+    /// word began after it, and the card goes on from that word's start then (from the place
+    /// heard, with the breath left out, when it came well after the place's word should have
+    /// ended): Sudais's breath before al-Mulk 9's "كبير", heard at "ضلال", was taken for its
+    /// end, and running on as from "ضلال", the card was still 1.7 s early.
     public func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool = false, voiceOn: Bool = true,
                           firstPlace: Bool = false, breath: VoicePause? = nil) -> (ayah: Int, word: Int) {
         if let breath, word < (letters[safe: ayah - 1]?.count ?? 1) - 1 {
             let rest = pauses.filter { $0 != breath }
-            guard word == (letters[safe: ayah - 1]?.count ?? 1) - 2, breath.at >= 0 else {
+            // The word after the place began when the voice came back: from there, as long as
+            // the breath came about when the place's word would have ended (its time is known
+            // to a second or so). Sudais's breath after al-Mulk 9's "شيء", 0.8 s on, left out
+            // and the rest run on from "شيء" as heard, put his breath before "كبير" at 95% of
+            // the way, and the card went on 3.2 s early.
+            guard breath.at >= 0, word == (letters[safe: ayah - 1]?.count ?? 1) - 2 || breath.at <= Self.wordTimeKnownTo else {
                 return predicted(voiced: voiced, pauses: rest, holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
             }
-            var last = self
-            last.word = word + 1
-            return last.predicted(voiced: voiced - breath.at, pauses: rest.map { VoicePause(at: $0.at - breath.at, length: $0.length) },
-                                  holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
+            var next = self
+            next.word = word + 1
+            return next.predicted(voiced: voiced - breath.at, pauses: rest.map { VoicePause(at: $0.at - breath.at, length: $0.length) },
+                                  holding: holding, voiceOn: voiceOn, firstPlace: firstPlace, fromWordStart: true)
         }
+        return predicted(voiced: voiced, pauses: pauses, holding: holding, voiceOn: voiceOn, firstPlace: firstPlace, fromWordStart: false)
+    }
+
+    /// A word's time is known to about this many seconds of voice.
+    static let wordTimeKnownTo: TimeInterval = 1.0
+
+    /// `fromWordStart`: the place's word began then (rather than was being said).
+    private func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool, voiceOn: Bool,
+                           firstPlace: Bool, fromWordStart: Bool) -> (ayah: Int, word: Int) {
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
-        // The word heard was being said then: from its middle.
-        let here = letterPlace(ayah: ayah, word: word) + (letters[safe: ayah - 1]?[safe: word] ?? 1) / 2
+        // The word heard was being said then: from its middle (from its start, when it began then).
+        let here = letterPlace(ayah: ayah, word: word) + (fromWordStart ? 0 : (letters[safe: ayah - 1]?[safe: word] ?? 1) / 2)
         let thisEnd = letterPlace(ayah: ayah + 1, word: 0)
         let expected = Double(max(0, thisEnd - here)) * pace
         let stays = waitsBetweenAyahs || holding || ayah >= letters.count
@@ -168,7 +186,7 @@ public struct RecitationFollow: Sendable, Equatable {
             target = min(here + Int(lead / pace), thisEnd - 1)
         } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
                                         expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace),
-                                        atLastWord: atLastWord) {
+                                        atLastWord: atLastWord, slower: slower) {
             // The next ayah began when the voice came back after that pause. (A pause more than
             // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
             // last heard in it, and the card waited past it, 3 s into the next ayah.)
@@ -177,14 +195,16 @@ public struct RecitationFollow: Sendable, Equatable {
             let on = firstPlace ? (ayah: ayah + 1, since: pause.at) : ayahsOn(from: ayah + 1, since: pause.at, voiced: max(0, voiced), pauses: pauses, pace: pace)
             reached = on.ayah
             target = letterPlace(ayah: on.ayah, word: 0) + Int(min(max(0, voiced) - on.since, 12) / pace)
-        } else if voiceOn, !firstPlace, lead >= expected * 1.5 + (nearItsEnd ? Self.lastWordDrawnOut : 1) {
+        } else if voiceOn, !firstPlace, lead >= expected * slower * 1.5 + (nearItsEnd ? Self.lastWordDrawnOut : 1) {
             // Not sooner: a reciter's last words are drawn out longer than their pace says
             // (Husary's 3rd ayah of al-Mulk ran on at 125% + 0.5 s, 2.7 s before it ended).
             // Heard at the last word itself, longer still: Alafasy's "المصير", placed 2 s after
             // he began it (Scribe answering within a second), ran the card into al-Mulk 7 5 s
             // early, before the word and his pause after it were done. At the word before it
             // as well: Sudais's "كبير" after al-Mulk 9's "ضلال" (heard 2.8 s of voice before)
-            // still had 2 s to go when the card ran on into the 10th.
+            // still had 2 s to go when the card ran on into the 10th. At a slow reciter's pace
+            // as heard (`slower`): Husary's "هل ترى من فطور", 10 letters at the 0.277 s learnt,
+            // ran on after 5.2 s of voice, 2.4 s before al-Mulk 4 began.
             target = here + Int(lead / pace)
         } else {
             target = min(here + Int(lead / pace), thisEnd - 1)
@@ -222,9 +242,14 @@ public struct RecitationFollow: Sendable, Equatable {
     /// halfway on, not a pause nearer a place the mushaf marks to pause at than to the end
     /// (`marks`, in seconds of voice from the place heard): his 1.8 s breath after al-Mulk 3's
     /// "تفاوت" crossed it 6.4 s early.
+    /// A pause where the mushaf marks one uses that mark up: the next is nearer another mark,
+    /// or the end. Nearer a mark at this reciter's pace, or at their pace as heard when it's
+    /// slower (`slower`): Husary's 1.6 s breath at al-Mulk 2's "عملا ۚ", 6.8 s of voice after
+    /// "ليبلوكم", was nearer its end at the 0.274 s a letter learnt, nearer the mark at the
+    /// 0.33 heard, and the card went on 6.9 s early.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
-                           marks: [TimeInterval] = [], atLastWord: Bool = true) -> VoicePause? {
-        let heard = pauses.filter { $0.at <= lead }
+                           marks: [TimeInterval] = [], atLastWord: Bool = true, slower: Double = 1) -> VoicePause? {
+        let heard = pauses.filter { $0.at <= lead }.sorted { $0.at < $1.at }
         let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = max(2.5, endPause * 2)
         let breath = max(0.35, endPause * Self.chainedEndPause)
         if expected < 1.5, !fromItsStart {
@@ -237,18 +262,30 @@ public struct RecitationFollow: Sendable, Equatable {
         }
         // Well past where the pace puts the end, a shorter one ends it too.
         let pastTheEnd = max(0.35, min(Self.longestBreath, breath))
-        func atAMark(_ p: VoicePause) -> Bool {
-            marks.contains { $0 < expected && abs(p.at - $0) < abs(p.at - expected) }
+        var ahead = marks.filter { $0 < expected }
+        // The mark ahead it's nearest, if it's nearer one than the end.
+        func mark(at p: VoicePause) -> Int? {
+            for scale in slower > 1 ? [1.0, slower] : [1.0] {
+                let end = expected * scale
+                if let i = ahead.indices.filter({ abs(p.at - ahead[$0] * scale) < abs(p.at - end) })
+                    .min(by: { abs(p.at - ahead[$0] * scale) < abs(p.at - ahead[$1] * scale) }) { return i }
+            }
+            return nil
         }
-        return heard.first {
-            ($0.at >= expected * 0.85 && $0.length >= breath)
-                || ($0.at >= expected * Self.wellPastTheEnd && $0.length >= pastTheEnd)
+        for p in heard {
+            let marked = mark(at: p)
+            if (p.at >= expected * 0.85 && p.length >= breath)
+                || (p.at >= expected * Self.wellPastTheEnd && p.length >= pastTheEnd)
                 // Not for the ayahs run through after the next: their whole length is known,
                 // and a long breath partway through one (Sudais's 2.6 s at al-Mulk 9's end,
                 // taken for the 10th's, which had just begun) put the card on the 11th 8 s early.
-                || (!fromItsStart && $0.at >= expected * 0.5 && $0.length >= long && !atAMark($0))
-                || (!fromItsStart && $0.at >= expected * 0.3 && $0.length >= veryLong && $0.length <= Self.longestEndPause && !atAMark($0))
+                || (!fromItsStart && p.at >= expected * 0.5 && p.length >= long && marked == nil)
+                || (!fromItsStart && p.at >= expected * 0.3 && p.length >= veryLong && p.length <= Self.longestEndPause && marked == nil) {
+                return p
+            }
+            if let marked, p.at > 0, p.length >= breath { ahead.removeFirst(marked + 1) }
         }
+        return nil
     }
 
     /// The places this ayah's mushaf marks to pause at that are still ahead of `from` (in
@@ -387,7 +424,22 @@ public struct RecitationFollow: Sendable, Equatable {
         let prior = 40.0
         let pace = (Self.usualSecondsPerLetter * prior + place.voiced - from.voiced) / (prior + Double(place.letter - from.letter))
         secondsPerLetter = min(0.4, max(0.04, pace))
+        heardSecondsPerLetter = (place.voiced - from.voiced) / Double(place.letter - from.letter)
     }
+
+    /// The pace per letter as heard, the usual one not counted in (see `learnPace`).
+    public private(set) var heardSecondsPerLetter: Double?
+
+    /// How much slower than the pace learnt this reciter likely is: the usual pace counted in
+    /// pulls a slow reciter's toward Alafasy's (Husary's learnt at 0.274 s a letter, heard at
+    /// 0.33, 0.36 in al-Mulk 2 in all). As heard, when slower, up to half as slow again; a
+    /// quicker reciter's is taken as learnt. Only to wait longer: for a pause at a mark, or
+    /// before running on without one.
+    var slower: Double {
+        guard let heard = heardSecondsPerLetter, let learnt = secondsPerLetter, learnt > 0 else { return 1 }
+        return min(Self.slowerAtMost, max(1, heard / learnt))
+    }
+    static let slowerAtMost = 1.5
 
     /// The pace from the words the place was found by, before any is learnt: their first at
     /// `ayah`:`word`, `voiced` seconds of voice in all when it was heard, and `voicedNow` when

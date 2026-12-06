@@ -268,6 +268,82 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(f.predicted(voiced: 6.6, pauses: [pause(4.1, 1.8), pause(5.9, 1.0)]) == (2, 1))
     }
 
+    /// Al-Mulk 1 to 3 as the app counts their letters, and a short ayah after.
+    func mulk(ayah: Int, word: Int) -> RecitationFollow {
+        var f = RecitationFollow(surah: 67, ayah: ayah, word: word, heardAt: 0, wordCounts: [9, 11, 18, 4],
+                                 letters: [[5, 4, 4, 5, 3, 3, 2, 3, 4], [4, 3, 5, 7, 7, 4, 4, 4, 3, 6, 6],
+                                           [4, 3, 3, 6, 5, 2, 3, 2, 3, 6, 2, 5, 5, 5, 2, 3, 2, 4], [3, 3, 3, 3]])
+        f.stops = [[], [7], [4, 11], []]
+        return f
+    }
+
+    func testASlowRecitersPauseAtAMarkIsntTheAyahsEnd() {
+        // Husary heard at al-Mulk 2's "ليبلوكم", 52 letters in from 17.2 s of voice: 0.33 s a
+        // letter as heard, 0.274 learnt with the usual pace counted in.
+        var h = mulk(ayah: 1, word: 0)
+        h.noteEndPause(1.6)
+        h.noteEndPause(1.8)
+        h.seedVoiced(0)
+        h.heard(ayah: 2, word: 4, at: 30, voicedTotal: 17.16)
+        XCTAssertEqual(h.letterPace, 25.16 / 92, accuracy: 0.001)
+        XCTAssertEqual(h.heardSecondsPerLetter ?? 0, 0.33, accuracy: 0.001)
+        // His 1.6 s breath at "عملا ۚ" 6.8 s of voice on: nearer the end at 0.274 s a letter,
+        // nearer the mark at 0.33. Not the end; the pause after "الغفور" is.
+        XCTAssertEqual(h.predicted(voiced: 7.0, pauses: [pause(6.8, 1.6)]).ayah, 2)
+        XCTAssertTrue(h.predicted(voiced: 11.5, pauses: [pause(6.8, 1.6), pause(11.0, 2.5)]) == (3, 0))
+        // Unmarked, as before: a long pause past halfway ends it.
+        var unmarked = h
+        unmarked.stops = []
+        XCTAssertEqual(unmarked.predicted(voiced: 7.0, pauses: [pause(6.8, 1.6)]).ayah, 3)
+    }
+
+    func testAPauseUsesUpTheMarkItsAt() {
+        // Ten 3-letter words, a pause marked after the 7th: the mark 4 s of voice on, the end 5.8.
+        var f = RecitationFollow(surah: 67, ayah: 1, word: 0, heardAt: 0, wordCounts: [10, 4],
+                                 letters: [Array(repeating: 3, count: 10), [3, 3, 3, 3]])
+        f.stops = [[6], []]
+        // A breath at the mark, then a long pause a little after it: the reciter quicker than
+        // the pace, at the end.
+        XCTAssertTrue(f.predicted(voiced: 4.0, pauses: [pause(3.4, 1.8)]) == (1, 7))
+        XCTAssertEqual(f.predicted(voiced: 4.8, pauses: [pause(3.4, 1.8), pause(4.4, 1.8)]).ayah, 2)
+    }
+
+    func testASlowReciterIsntRunOnSoon() {
+        // Husary heard at al-Mulk 3's "هل" (ten letters left), 60 letters on from 19.8 s of
+        // voice: 0.278 s a letter learnt, 0.33 heard. Still drawing out "فطور" 5.2 s on.
+        var h = mulk(ayah: 2, word: 10)
+        h.noteEndPause(2.5)
+        h.noteEndPause(2.5)
+        h.seedVoiced(10)
+        h.heard(ayah: 3, word: 14, at: 30, voicedTotal: 29.8)
+        XCTAssertEqual(h.letterPace, 0.278, accuracy: 0.001)
+        XCTAssertTrue(h.predicted(voiced: 5.2, pauses: []) == (3, 17))
+        XCTAssertEqual(h.predicted(voiced: 6.2, pauses: []).ayah, 4, "well past it, a reciter running ayahs together")
+        XCTAssertTrue(h.predicted(voiced: 5.6, pauses: [pause(5.2, 2.5)]) == (4, 0))
+    }
+
+    func testFromABreathAfterThePlaceTheRestBeginsAtTheNextWord() {
+        // Sudais heard at al-Mulk 9's "شيء" (0.171 s a letter learnt), the clip cut at his breath
+        // 0.8 s on. Then "إن أنتم إلا في ضلال", a breath before "كبير" drawn out, and his end.
+        var s = RecitationFollow(surah: 67, ayah: 1, word: 0, heardAt: 0, wordCounts: [18, 4],
+                                 letters: [[5, 3, 2, 5, 4, 6, 5, 2, 3, 4, 2, 3, 2, 4, 3, 2, 4, 4], [3, 3, 3, 3]])
+        s.noteEndPause(0.6)
+        s.noteEndPause(0.6)
+        s.seedVoiced(0)
+        s.heard(ayah: 1, word: 11, at: 20, voicedTotal: 5.85)
+        XCTAssertEqual(s.letterPace, 0.171, accuracy: 0.001)
+        let breath = pause(0.8, 0.4)
+        let pauses = [breath, pause(1.6, 1.0), pause(3.4, 0.4)]
+        // From "شيء" as heard, the breath before "كبير" is 95% of the way: taken for the end.
+        XCTAssertEqual(s.predicted(voiced: 3.6, pauses: Array(pauses.dropFirst())).ayah, 2)
+        // From "إن" once the voice came back after the breath: 2.6 s into its 3.2.
+        XCTAssertEqual(s.predicted(voiced: 3.6, pauses: pauses, breath: breath).ayah, 1)
+        XCTAssertEqual(s.predicted(voiced: 5.0, pauses: pauses + [pause(4.6, 2.6)], breath: breath).ayah, 2)
+        // A pause well after the place's word should have ended isn't where the clip was cut
+        // after it: only that pause left out, as before.
+        XCTAssertEqual(s.predicted(voiced: 3.6, pauses: [pause(1.2, 0.4), pause(3.4, 0.4)], breath: pause(1.2, 0.4)).ayah, 2)
+    }
+
     func testShortAyahsEachEndingAtAPauseAreRunThrough() {
         let f = lettered()
         // The 1st ends at 2.0 s of voice, the 2nd 2.2 s of voice later (its 2.4 s, near enough).
