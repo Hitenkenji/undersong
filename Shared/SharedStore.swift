@@ -41,6 +41,11 @@ enum SharedStore {
         static let screenReadingBeat = "screenReadingBeat"
         /// Quick progress-bar readings, several a second (see the broadcast extension).
         static let screenBar = "screenBar"
+        /// Quick readings of the video's caption strip alone, several a second while captions
+        /// show and the app asks for them (`wantsCaptionStrip`), so each caption reaches the
+        /// app as it appears.
+        static let screenCaptions = "screenCaptions"
+        static let wantsCaptionStrip = "wantsCaptionStrip"
         /// Set by "Start Undersong" (Control Center, Shortcuts, Back Tap).
         static let startListeningAt = "startListeningAt"
     }

@@ -16,6 +16,18 @@ final class YouTubePlayer {
     private(set) var problem: String?
     /// The time and whether it's playing, several times a second.
     var onTime: ((Double, Bool) -> Void)?
+    /// YouTube's own captions, turned on in the player (Capiche): the lines showing, each
+    /// time they change, with the video's time then. Spoken words appear in them as they're
+    /// said, so they're exactly in time, and spelled as the uploader (or YouTube) wrote them.
+    var onCaption: ((String, Double) -> Void)?
+    /// Whether the player shows YouTube's captions (its documented `cc_load_policy`).
+    static let showsCaptions: Bool = {
+        #if CAPICHE
+        true
+        #else
+        false
+        #endif
+    }()
     private(set) var videoID: String?
     @ObservationIgnored fileprivate weak var webView: WKWebView?
     /// Whether the video has played since it was loaded.
@@ -42,6 +54,10 @@ final class YouTubePlayer {
         config.mediaTypesRequiringUserActionForPlayback = []
         let relay = MessageRelay { [weak self] body in self?.handle(body) }
         config.userContentController.add(relay, name: "yt")
+        if Self.showsCaptions {
+            // Reads the captions YouTube's player shows (in its own frame), never changing them.
+            config.userContentController.addUserScript(WKUserScript(source: Self.captionReader, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        }
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
         view.backgroundColor = .black
@@ -138,6 +154,11 @@ final class YouTubePlayer {
             }
             if state == .playing { started = true }
             onTime?(time, state == .playing)
+        case "cc":
+            guard let text = body["text"] as? String else { return }
+            onCaption?(text, body["t"] as? Double ?? time)
+        case "cctracks":
+            print("[Undersong] watch: the video's caption tracks: \(body["list"] as? String ?? "none")")
         case "error":
             let code = body["code"] as? Int ?? 0
             // 101 and 150: the uploader doesn't allow playing it in other apps.
@@ -162,9 +183,10 @@ final class YouTubePlayer {
         function onYouTubeIframeAPIReady(){
           player = new YT.Player('player', {
             width: '100%', height: '100%', videoId: '\(videoID)',
-            playerVars: { playsinline: 1, rel: 0, origin: '\(origin)' },
+            playerVars: { playsinline: 1, rel: 0, origin: '\(origin)'\(showsCaptions ? ", cc_load_policy: 1" : "") },
             events: {
               onReady: function(){ \(ready)setInterval(tick, 200); },
+              onApiChange: function(){ try { var l = player.getOption('captions', 'tracklist'); if (l) post({ e: 'cctracks', list: JSON.stringify(l.map(function(t){ return t.languageCode + (t.kind ? '/' + t.kind : ''); })) }); } catch(e) {} },
               onStateChange: function(ev){ post({ e: 'state', s: ev.data, t: player.getCurrentTime() }); },
               onError: function(ev){ post({ e: 'error', code: ev.data }); }
             }
@@ -175,6 +197,33 @@ final class YouTubePlayer {
         </script></body></html>
         """
     }
+}
+
+extension YouTubePlayer {
+    /// Runs in YouTube's player frame only: posts the caption lines showing whenever they
+    /// change (a word added, a new line), with the video's time. Reads, never changes.
+    static let captionReader = """
+    (function(){
+      if (!/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname) || location.pathname.indexOf('/embed/') !== 0) return;
+      var last = null, queued = false;
+      function read(){
+        queued = false;
+        var lines = [];
+        document.querySelectorAll('.caption-window').forEach(function(w){
+          var rows = w.querySelectorAll('.caption-visual-line');
+          if (rows.length) { rows.forEach(function(r){ var t = (r.textContent || '').trim(); if (t) lines.push(t); }); }
+          else { var t = (w.textContent || '').trim(); if (t) lines.push(t); }
+        });
+        var text = lines.join('\\n');
+        if (text === last) return;
+        last = text;
+        var v = document.querySelector('video');
+        try { window.webkit.messageHandlers.yt.postMessage({ e: 'cc', text: text, t: v ? v.currentTime : -1 }); } catch (e) {}
+      }
+      new MutationObserver(function(){ if (!queued) { queued = true; setTimeout(read, 40); } })
+        .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    })();
+    """
 }
 
 /// Notices taps on the web view without taking them from it.

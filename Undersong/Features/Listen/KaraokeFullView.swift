@@ -49,6 +49,17 @@ struct KaraokeFullView: View {
                                     scrolledAt = .distantPast
                                 }
                         }
+                        // Captions: the words being said right now, faint, until the clearer
+                        // line arrives and takes their place.
+                        if session.isCaptions, let preview = session.livePreview {
+                            Text(preview)
+                                .font(.system(size: 24 * settings.textScale, weight: .regular, design: .rounded))
+                                .foregroundStyle(Theme.softInk.opacity(0.7))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .id(Self.liveID)
+                                .transition(.opacity)
+                        }
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
                         }
@@ -71,6 +82,11 @@ struct KaraokeFullView: View {
                     now = Date()
                     guard let index, following else { return }
                     withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(index, anchor: .center) }
+                }
+                // The words being said keep in view as they come.
+                .onChange(of: session.livePreview != nil) { _, live in
+                    guard live, following, session.isCaptions else { return }
+                    withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(Self.liveID, anchor: .center) }
                 }
                 .onAppear {
                     if let index = currentIndex { proxy.scrollTo(index, anchor: .center) }
@@ -151,6 +167,9 @@ struct KaraokeFullView: View {
         .multilineTextAlignment(.center)
         .padding(.bottom, 20)
     }
+
+    /// The live words' row in the scroll view.
+    private static let liveID = "live"
 
     @ViewBuilder private func row(_ line: LyricLine) -> some View {
         let isBreak = session.position?.isBreak == true

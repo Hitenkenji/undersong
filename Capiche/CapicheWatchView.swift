@@ -52,7 +52,55 @@ struct CapicheWatchView: View {
         }
         .onAppear { takeLink() }
         .onChange(of: link) { _, _ in takeLink() }
+        #if DEBUG
+        // Its own task, so a redrawn tab can't cancel the test halfway.
+        .onAppear {
+            guard SimulatedPlay.watchID != nil, !Self.scriptStarted else { return }
+            Self.scriptStarted = true
+            Task { await runScriptedWatch() }
+        }
+        #endif
     }
+
+    #if DEBUG
+    nonisolated(unsafe) private static var scriptStarted = false
+
+    /// Test builds on the Mac's Simulator: play UNDERSONG_WATCH_ID with captions, until
+    /// UNDERSONG_WATCH_SECONDS (or its end), then stop (logging the transcript's scorecard).
+    private func runScriptedWatch() async {
+        guard let id = SimulatedPlay.watchID, playing == nil else { return }
+        player.autoplayFrom = SimulatedPlay.watchStart
+        guard let video = try? await YouTubeSearch.find("https://youtu.be/\(id)").first(where: { $0.id == id }) else {
+            print("[Undersong] watch: couldn't look up \(id)")
+            print("[Undersong] watch: done")
+            return
+        }
+        print("[Undersong] watch: playing \(id), \(Int(video.duration)) s")
+        await play(video)
+        let end = SimulatedPlay.watchSeconds ?? (video.duration > 0 ? video.duration : .infinity)
+        var lastTime = -1.0
+        var movedAt = Date()
+        var why = "cancelled"
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            let t = player.time
+            if t >= end - 0.5 { why = "reached \(Int(end)) s"; break }
+            if player.state == .ended { why = "the video ended"; break }
+            if player.problem != nil { why = "the player failed"; break }
+            if t != lastTime {
+                lastTime = t
+                movedAt = Date()
+            } else if Date().timeIntervalSince(movedAt) > 60 {
+                why = "the video stopped moving"
+                break
+            }
+        }
+        print("[Undersong] watch: stopping at \(String(format: "%.1f", player.time)) s (\(why), state \(player.state), captions \(session.playerCaptionsFlowing ? "from the player" : "heard"))")
+        if let problem = player.problem { print("[Undersong] watch: \(problem)") }
+        session.stop()
+        print("[Undersong] watch: done")
+    }
+    #endif
 
     private func takeLink() {
         guard let pasted = link else { return }

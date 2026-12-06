@@ -136,7 +136,7 @@ public struct ScreenTextInterpreter: Sendable {
     /// window can appear in the screen recording), compared after normalising.
     /// Captions are centred in the lower part of the video: the top third of the screen
     /// in portrait (player above the title), the bottom of the screen in landscape.
-    static func isCaptionPlace(_ item: Item, landscape: Bool) -> Bool {
+    public static func isCaptionPlace(_ item: Item, landscape: Bool) -> Bool {
         let centre = item.x + item.w / 2
         guard abs(centre - 0.5) < 0.18 else { return false }
         return landscape ? (item.y > 0.6 && item.y < 0.97) : (item.y > 0.04 && item.y < 0.34)

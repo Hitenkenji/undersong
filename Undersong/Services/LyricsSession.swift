@@ -78,6 +78,7 @@ final class LyricsSession {
     var lyricsSource: (kind: LyricsSourceKind, name: String)? {
         if quranFollow != nil { return nil }
         if phase == .transcribing {
+            if playerCaptionsFlowing { return (.captions, "YouTube") }
             return SessionClock.now - lastScreenCaptionAt < 20 ? (.captions, "Screen") : (.heard, "Mic")
         }
         return song.flatMap { songSources[$0.stableKey] }
@@ -89,6 +90,7 @@ final class LyricsSession {
     var lyricsCredit: String? {
         if quranFollow != nil { return settings.quranFont.isIndoPak ? "Quran · IndoPak mushaf" : "Quran · Madinah mushaf" }
         if phase == .transcribing {
+            if isCaptions, SessionClock.now - lastPlayerCaptionAt < 30 { return "Captions from YouTube" }
             return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by \(AppBrand.name)"
         }
         guard let lyrics else { return nil }
@@ -4003,13 +4005,60 @@ final class LyricsSession {
             print("[Undersong] screen captions: \(reading.captions.count - readable.count) unreadable line(s) dropped")
         }
         updateCaptionCrops(language: captionLanguage)
+        // The quick strip readings write captions out as they appear (`readCaptionStrip`):
+        // this reading, up to a second older, would only cut a growing caption short.
+        let stripFlowing = phase == .transcribing && SessionClock.now - lastStripCaptionAt < 2
         if let at = body["crop"] as? Double, at > lastCropAt {
             lastCropAt = at
             // The iPhone couldn't read these captions: have the strip read online.
             if readable.count < reading.captions.count || reading.captions.isEmpty { readCaptionsOnline(language: captionLanguage, seenAt: clock) }
         }
-        useCaptions(readable, clock: clock)
+        useCaptions(stripFlowing ? [] : readable, clock: clock)
         screenWords.removeAll { $0.time < SessionClock.now - 12 }
+    }
+
+    // MARK: The caption strip, read several times a second
+
+    private var lastStripAt: Double = 0
+    private var lastStripCaptionAt: TimeInterval = -.infinity
+    private var stripLines: [String] = []
+    private var wantsCaptionStrip = false
+
+    /// Asks the screen recorder for quick readings of the caption strip while captions are
+    /// being written out (no published lyrics: the video's captions are the words).
+    private func updateCaptionStrip() {
+        let want = isActive && isScreenReading && embeddedVideo == nil && phase == .transcribing && quranFollow == nil
+        guard want != wantsCaptionStrip else { return }
+        wantsCaptionStrip = want
+        SharedStore.defaults.set(want, forKey: SharedStore.Key.wantsCaptionStrip)
+    }
+
+    /// The caption strip's quick readings: a caption line is held (and shown live) the
+    /// moment it appears on the video, instead of at the next full reading.
+    private func readCaptionStrip() {
+        guard wantsCaptionStrip, UIApplication.shared.applicationState != .active || SimulatedPlay.isOn,
+              let data = SharedStore.defaults.data(forKey: SharedStore.Key.screenCaptions),
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let at = body["at"] as? Double, at > lastStripAt else { return }
+        lastStripAt = at
+        let age = Date().timeIntervalSince1970 - at
+        guard age < 3 else { return }
+        let landscape = body["landscape"] as? Bool ?? false
+        let language = songLanguage ?? lyrics?.language ?? settings.listeningLanguages.first
+        let lines = (body["items"] as? [[String: Any]] ?? []).compactMap { item -> ScreenTextInterpreter.Item? in
+            guard let t = item["t"] as? String else { return nil }
+            return .init(text: t, x: item["x"] as? Double ?? 0, y: item["y"] as? Double ?? 0, w: item["w"] as? Double ?? 0, h: item["h"] as? Double ?? 0)
+        }
+        .filter { ScreenTextInterpreter.isCaptionPlace($0, landscape: landscape) && ScreenTextInterpreter.isReadableCaption($0.text, language: language) }
+        .sorted { $0.y < $1.y }
+        .map(\.text)
+        // A line still showing from the reading before (the older line of two) isn't new.
+        let fresh = lines.filter { !stripLines.contains($0) }
+        stripLines = lines
+        guard !fresh.isEmpty else { return }
+        if SessionClock.now - lastStripCaptionAt > 30 { print("[Undersong] screen captions: read from the caption strip as they appear") }
+        lastStripCaptionAt = SessionClock.now
+        useCaptions(fresh, clock: SessionClock.now - age)
     }
 
     /// Caption lines that were really read (by the iPhone, or online), as the video plays.
@@ -4086,6 +4135,8 @@ final class LyricsSession {
     /// A caption read from the screen, held until it stops changing: the same line is read
     /// again every second or two, often cut short ("…मैं दिल" then "…मैं दिल बोले").
     private var pendingCaption: (text: String, key: String, lastSeen: TimeInterval)?
+    /// When the held caption first showed (before it was read further).
+    private var pendingCaptionSince: TimeInterval = 0
     private var shownCaptions: [(key: String, at: TimeInterval)] = []
 
     private func holdCaption(_ line: String) {
@@ -4108,20 +4159,104 @@ final class LyricsSession {
             flushCaption()
         }
         pendingCaption = (text, key, now)
+        pendingCaptionSince = now
     }
 
-    /// Shows the held caption once it has settled, unless it was just shown.
-    private func flushCaption(ifStableAt now: TimeInterval? = nil) {
+    /// Shows the held caption once it has settled (`settle` seconds unchanged), unless it
+    /// was just shown.
+    private func flushCaption(ifStableAt now: TimeInterval? = nil, settle: TimeInterval = 1.2) {
         guard let pending = pendingCaption else { return }
-        if let now, now - pending.lastSeen < 1.2 { return }
+        if let now, now - pending.lastSeen < settle { return }
         pendingCaption = nil
         let now = SessionClock.now
+        #if DEBUG
+        if now - lastPlayerCaptionAt < 5 || now - lastStripCaptionAt < 5 {
+            print(String(format: "[Undersong] caption written out %.2f s after it first showed (live at once)", now - pendingCaptionSince))
+        }
+        #endif
+        // The caption written out last, read further after it settled (a word-by-word
+        // caption that paused: "so today we are", then "so today we are going to talk"):
+        // its line grows, instead of the caption's start showing twice.
+        if let last = lastFlushedCaption, now - last.at < 15, pending.key.hasPrefix(last.key + " "),
+           phase == .transcribing, growCaptionLine(last.lineID, from: last.text, to: pending.text) {
+            lastFlushedCaption = (pending.key, pending.text, last.lineID, now)
+            shownCaptions.append((pending.key, now))
+            return
+        }
         shownCaptions.removeAll { now - $0.at > 30 }
         let repeated = shownCaptions.contains { $0.key == pending.key || $0.key.hasPrefix(pending.key)
             || TextNormalizer.similarity($0.key, pending.key) >= 0.85 }
         shownCaptions.append((pending.key, now))
         guard !repeated, phase == .transcribing else { return }
+        let linesBefore = lyrics?.lines.count ?? 0
+        let writtenBefore = lastCaptionLine?.at
         appendHeardLine(pending.text)
+        // Where it went: a line of its own, or (captions) the end of the sentence before it.
+        if isCaptions, let line = lastCaptionLine, line.at != writtenBefore {
+            lastFlushedCaption = (pending.key, pending.text, line.id, now)
+        } else if !isCaptions, (lyrics?.lines.count ?? 0) > linesBefore, let id = lyrics?.lines.last?.id {
+            lastFlushedCaption = (pending.key, pending.text, id, now)
+        }
+    }
+
+    /// The caption last written out from the video's captions, and the line it went into.
+    private var lastFlushedCaption: (key: String, text: String, lineID: Int, at: TimeInterval)?
+
+    /// The words a caption gained since it was written out (`from` → `to`), added to its
+    /// line (the last one), which is translated again.
+    private func growCaptionLine(_ id: Int, from old: String, to new: String) -> Bool {
+        guard var lyrics, let i = lyrics.lines.indices.last, lyrics.lines[i].id == id else { return false }
+        let had = old.split(whereSeparator: \.isWhitespace).count
+        let more = new.split(whereSeparator: \.isWhitespace).dropFirst(had).joined(separator: " ")
+        guard !more.isEmpty else { return false }
+        let language = songLanguage ?? .english
+        let before = lyrics.lines[i]
+        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + Self.inSpokenScript(more, language: language),
+                             translation: before.translation, source: before.source)
+        line.transliteration = ScreenTextInterpreter.looksEnglish(line.text) ? line.text
+            : Transliterator.romanize(line.text, language: language, style: settings.romanizationStyle).text
+        lyrics.lines[i] = line
+        self.lyrics = lyrics
+        if isCaptions { lastCaptionLine = (line.id, SessionClock.now) }
+        position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+        keepCaptions()
+        Task { await translate(lines: [line.id]) }
+        return true
+    }
+
+    // MARK: YouTube's captions in the app's own player
+
+    /// The caption lines showing in the app's own player at their last change, and when
+    /// they last changed (see `playerCaption`).
+    private var playerCaptionLines: [String] = []
+    private var lastPlayerCaptionAt: TimeInterval = -.infinity
+    /// A caption from the app's own player settles into its line after this long unchanged
+    /// (the words appear one by one as they're said; a pause that long ends a phrase).
+    static let playerCaptionSettle: TimeInterval = 0.9
+
+    /// Whether YouTube's own captions in the app's own player are the captions now.
+    var playerCaptionsFlowing: Bool { SessionClock.now - lastPlayerCaptionAt < 20 }
+
+    /// YouTube's own captions in the app's own player (Capiche turns them on there), each
+    /// time they change. Exactly in time with the speech and spelled as the uploader (or
+    /// YouTube) wrote them, in any script: while they come they're the captions, and what
+    /// the mic hears waits (as with captions read off the screen).
+    func playerCaption(_ text: String, videoTime: Double) {
+        guard isActive, isCaptions, phase == .transcribing, quranFollow == nil else { return }
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // A line still showing from before (the older line of a two-line caption) isn't new.
+        let fresh = lines.filter { !playerCaptionLines.contains($0) }
+        playerCaptionLines = lines
+        guard !fresh.isEmpty else { return }
+        let now = SessionClock.now
+        if now - lastPlayerCaptionAt > 30 { print(String(format: "[Undersong] the player's own captions: flowing from %.1f s", videoTime)) }
+        lastPlayerCaptionAt = now
+        lastScreenCaptionAt = now
+        #if DEBUG
+        print(String(format: "[Undersong] player caption at %.2f s: %@", videoTime, String(fresh.joined(separator: " / ").prefix(40))))
+        #endif
+        for line in fresh { holdCaption(line) }
+        updateLivePreview(at: now)
     }
 
     // MARK: Captions read online
@@ -5614,7 +5749,17 @@ final class LyricsSession {
 
     private func updateLivePreview(at now: TimeInterval) {
         var preview: String?
-        if phase == .transcribing, quranFollow == nil, hearing, settings.recogniseSingingOnline,
+        if phase == .transcribing, quranFollow == nil, now - lastScreenCaptionAt <= 10, let pending = pendingCaption,
+           !shownCaptions.contains(where: { $0.key == pending.key }) {
+            // The video's own caption as it's being said, before it settles into its line
+            // (only what it adds, when it's the line just written out read further).
+            if let last = lastFlushedCaption, pending.key.hasPrefix(last.key + " "), lyrics?.lines.last?.id == last.lineID {
+                let more = pending.text.split(whereSeparator: \.isWhitespace).dropFirst(last.text.split(whereSeparator: \.isWhitespace).count)
+                if !more.isEmpty { preview = more.joined(separator: " ") }
+            } else {
+                preview = pending.text
+            }
+        } else if phase == .transcribing, quranFollow == nil, hearing, settings.recogniseSingingOnline,
            now - lastScreenCaptionAt > 10 {
             // The words since the last one written online.
             let shownUntil = cloudWords.last?.time ?? -.infinity
@@ -6070,6 +6215,12 @@ final class LyricsSession {
             readScreen()
             readQuickBar()
         }
+        updateCaptionStrip()
+        readCaptionStrip()
+        // YouTube's captions in the app's own player, or the caption strip read several times
+        // a second: a caption is written out as soon as it has settled, not at the next
+        // once-a-second check.
+        if now - lastPlayerCaptionAt < 5 || now - lastStripCaptionAt < 5 { flushCaption(ifStableAt: now, settle: Self.playerCaptionSettle) }
         if now - lastTitleHintCheck > 1 {
             scoreTick(at: now)
             lastTitleHintCheck = now
@@ -6092,7 +6243,8 @@ final class LyricsSession {
             print("[Undersong] no recitation followed for a while: listening for songs again")
             switchMode(captions: false, title: nil)
         }
-        if isCaptions, now - lastPreviewAt > 0.4 {
+        // Live words keep up with the speech (the recogniser's words, or the video's caption).
+        if isCaptions || now - lastScreenCaptionAt <= 10, now - lastPreviewAt > 0.15 {
             lastPreviewAt = now
             updateLivePreview(at: now)
         }
@@ -6448,6 +6600,15 @@ final class LyricsSession {
         remixReturnKey = nil
         pendingCaption = nil
         shownCaptions = []
+        lastFlushedCaption = nil
+        playerCaptionLines = []
+        lastPlayerCaptionAt = -.infinity
+        stripLines = []
+        lastStripCaptionAt = -.infinity
+        if wantsCaptionStrip {
+            wantsCaptionStrip = false
+            SharedStore.defaults.set(false, forKey: SharedStore.Key.wantsCaptionStrip)
+        }
         timelines = [:]
         pastedTimeline = nil
         mashupOffsets = [:]

@@ -23,6 +23,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var barBusy = false
     private var lastBarFrame: CFTimeInterval = 0
     private let barInterval: CFTimeInterval = 0.3
+    /// Captions on the video: once a full reading finds them, the caption strip alone is
+    /// read several times a second (while the app asks), so each caption reaches the app as
+    /// it appears; the full reading, once every 1.2 s, kept captions 2 to 3 s behind the speech.
+    /// The strip in Vision's coordinates (normalised, origin bottom-left), and when captions
+    /// were last seen in it.
+    private var captionZone: CGRect?
+    private var captionsSeenAt: CFTimeInterval = 0
+    private var lastStrip: CFTimeInterval = 0
+    private let stripInterval: CFTimeInterval = 0.35
+    private var wantsStrip = false
+    private var wantsStripCheckedAt: CFTimeInterval = 0
     /// The phone's own sound, for the app to recognise (see `AppAudioPipe`).
     private let audioOut = AppAudioPipe.Writer()
     private var counts = [0, 0, 0]   // video, app sound, mic
@@ -91,6 +102,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenBar)
             }
         }
+        if now - wantsStripCheckedAt > 1 {
+            wantsStripCheckedAt = now
+            wantsStrip = SharedStore.defaults.bool(forKey: SharedStore.Key.wantsCaptionStrip)
+        }
+        // Between full readings: the caption strip alone, while captions are coming.
+        if !busy, wantsStrip, now - lastFrame < interval, now - lastStrip >= stripInterval, now - captionsSeenAt < 8,
+           let zone = captionZone, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            lastStrip = now
+            busy = true
+            readCaptionStrip(pixels, zone: zone, orientation: Self.orientation(of: sampleBuffer))
+            return
+        }
         guard !busy, now - lastFrame >= interval, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
         busy = true
@@ -136,8 +159,65 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     body["crop"] = crop
                 }
                 if let bar { body["bar"] = bar.fraction; body["barStep"] = bar.step; body["barY"] = bar.y }
+                self?.noteCaptions(request.results ?? [], landscape: landscape)
                 guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
                 SharedStore.defaults.set(data, forKey: SharedStore.Key.screenText)
+            }
+        }
+    }
+
+    /// Whether text sits where a video's captions do: centred, in the lower part of the
+    /// video (the top third of the screen in portrait). Vision's box, origin bottom-left.
+    private static func isCaptionPlace(_ box: CGRect, landscape: Bool) -> Bool {
+        let top = 1 - box.maxY
+        guard abs(box.midX - 0.5) < 0.18 else { return false }
+        return landscape ? (top > 0.6 && top < 0.97) : (top > 0.04 && top < 0.34)
+    }
+
+    /// After a full reading: captions on the video start (or keep up) the strip readings.
+    private func noteCaptions(_ observations: [VNRecognizedTextObservation], landscape: Bool) {
+        guard observations.contains(where: { Self.isCaptionPlace($0.boundingBox, landscape: landscape) }) else { return }
+        // The whole band captions can sit in (one line or two, any width).
+        captionZone = landscape ? CGRect(x: 0.08, y: 0.03, width: 0.84, height: 0.37) : CGRect(x: 0.08, y: 0.66, width: 0.84, height: 0.3)
+        captionsSeenAt = CACurrentMediaTime()
+    }
+
+    /// Reads the caption strip alone and hands its text to the app (`screenCaptions`), with
+    /// each line's place on the whole screen, as a full reading gives it.
+    private func readCaptionStrip(_ pixels: CVPixelBuffer, zone: CGRect, orientation: CGImagePropertyOrientation) {
+        let rotated = [.left, .right, .leftMirrored, .rightMirrored].contains(orientation)
+        let (w, h) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels))
+        let landscape = rotated ? h > w : w > h
+        let capturedAt = Date().timeIntervalSince1970
+        queue.async { [weak self] in
+            defer { self?.busy = false }
+            autoreleasepool {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                request.recognitionLanguages = Self.textLanguages(for: request)
+                // Heights relative to the strip (a caption is about a twentieth of it).
+                request.minimumTextHeight = 0.025
+                request.regionOfInterest = zone
+                let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: orientation, options: [:])
+                guard (try? handler.perform([request])) != nil else { return }
+                // Boxes come relative to the strip: back to the whole screen.
+                let items: [[String: Any]] = (request.results ?? []).prefix(12).compactMap { observation in
+                    guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
+                    let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard text.count >= 2 else { return nil }
+                    let b = observation.boundingBox
+                    let box = CGRect(x: zone.minX + b.minX * zone.width, y: zone.minY + b.minY * zone.height,
+                                     width: b.width * zone.width, height: b.height * zone.height)
+                    return ["t": text, "x": box.minX, "y": 1 - box.maxY, "w": box.width, "h": box.height]
+                }
+                let boxes = (request.results ?? []).map { o -> CGRect in
+                    let b = o.boundingBox
+                    return CGRect(x: zone.minX + b.minX * zone.width, y: zone.minY + b.minY * zone.height, width: b.width * zone.width, height: b.height * zone.height)
+                }
+                if boxes.contains(where: { Self.isCaptionPlace($0, landscape: landscape) }) { self?.captionsSeenAt = CACurrentMediaTime() }
+                guard let data = try? JSONSerialization.data(withJSONObject: ["at": capturedAt, "items": items, "landscape": landscape] as [String: Any]) else { return }
+                SharedStore.defaults.set(data, forKey: SharedStore.Key.screenCaptions)
             }
         }
     }

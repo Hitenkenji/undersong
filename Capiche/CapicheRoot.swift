@@ -43,7 +43,11 @@ struct CapicheRoot: View {
             dock.video = nil
         }
         .environment(dock)
-        .onAppear { session.attach(modelContext: modelContext) }
+        .onAppear {
+            session.attach(modelContext: modelContext)
+            // YouTube's own captions in the Watch tab's player: the captions, as they appear.
+            dock.player.onCaption = { text, time in session.playerCaption(text, videoTime: time) }
+        }
     }
 
     /// Listen; test builds open another with UNDERSONG_CAPICHE_TAB=watch, apps or transcripts
