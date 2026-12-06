@@ -66,6 +66,7 @@ public enum TranslationPrompt {
         (for Urdu/Hindi: "dil", "mohabbat", "zindagi"; for Farsi: "eshgh", "del"; for Arabic: "habibi").
         \(request.includePoetic ? "- \"poetic\": a looser version that keeps the feeling and could be sung.\n" : "")\
         \(request.includeNotes ? "- \"note\": only when needed, one short sentence explaining an idiom, poetic reference (ghazal imagery, Sufi terms) or wordplay a literal translation would miss.\n" : "")\
+        Write every "meaning" in \(request.target.displayName), whatever language the lines or these instructions are in.
         Keep the same number of lines, in order. Never add lines that are not in the input.
         Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}
         """

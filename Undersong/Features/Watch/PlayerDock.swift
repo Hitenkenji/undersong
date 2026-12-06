@@ -93,6 +93,15 @@ private struct PlayerDockHost: ViewModifier {
                     let rect = playerRect(in: proxy)
                     ZStack(alignment: .topLeading) {
                         if mini {
+                            // A backdrop down to the tab bar, so the tab's content doesn't peek
+                            // out between them ("Fl…" of Float did).
+                            LinearGradient(stops: [.init(color: Theme.midnight.opacity(0), location: 0),
+                                                   .init(color: Theme.midnight.opacity(0.96), location: 0.12)],
+                                           startPoint: .top, endPoint: .bottom)
+                                .frame(width: proxy.size.width, height: rect.height + PlayerDock.barHeight + 34)
+                                .position(x: proxy.size.width / 2, y: rect.maxY + 10 - (rect.height + PlayerDock.barHeight + 34) / 2)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
                             // The card behind the small player and its bar.
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .fill(Theme.midnight)

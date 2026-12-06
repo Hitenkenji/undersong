@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import Observation
 import SwiftUI
 import Translation
@@ -32,6 +33,14 @@ final class TranslationCoordinator {
     /// Why better engines weren't used last time, for the source sheet.
     private(set) var skipped: [TranslationEngine: String] = [:]
 
+    /// The lines came back in English when another language was asked for.
+    static func answeredInEnglish(_ lines: [TranslatedLine], target: SongLanguage) -> Bool {
+        guard target != .english else { return false }
+        let text = lines.map(\.meaning).joined(separator: " ")
+        guard text.count >= 20 else { return false }
+        return NLLanguageRecognizer.dominantLanguage(for: text) == .english
+    }
+
     func route(from source: SongLanguage?, to target: SongLanguage) async -> Route {
         guard let source else { return .cloud }
         let status = await LanguageAvailability().status(from: Locale.Language(identifier: source.rawValue),
@@ -54,11 +63,17 @@ final class TranslationCoordinator {
         if hasCloud {
             do {
                 let reply = try await cloud.translate(request)
-                if !reply.lines.isEmpty {
+                if Self.answeredInEnglish(reply.lines, target: request.target) {
+                    // An open model slipping back into English (Spanish asked for, English
+                    // back): translated on the phone instead.
+                    print("[Undersong] the online translation came back in English, not \(request.target.rawValue): translating on the phone instead")
+                    skipped[.freeAI] = "Answered in English, not \(request.target.displayName)"
+                } else if !reply.lines.isEmpty {
                     lastEngine = reply.engine == "anthropic" ? .claude : .freeAI
                     return reply.lines
+                } else {
+                    skipped[.freeAI] = "Gave no lines"
                 }
-                skipped[.freeAI] = "Gave no lines"
             } catch {
                 skipped[.freeAI] = error.localizedDescription
             }

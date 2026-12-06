@@ -105,26 +105,19 @@ struct LyricsCardView: View {
                     .animation(.easeOut(duration: 0.2), value: preview)
             }
             if session.phase == .following, !session.isCaptions { syncNudger }
-            if session.lyricsSource != nil || hasLines {
-                // Where the lyrics and translation came from, and the language they're
-                // translated into, which can be changed while it plays.
-                HStack(spacing: 10) {
-                    if let source = session.lyricsSource {
-                        Button { showSources = true } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark.seal").imageScale(.small)
-                                Text("\(session.isCaptions ? "Captions" : "Lyrics") · \(source.kind.short)"
-                                     + (session.translationEngine.map { "  ·  \($0.label)" } ?? ""))
-                            }
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Theme.softInk.opacity(0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Lyrics and translation sources")
-                        .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
+            if let source = session.lyricsSource {
+                Button { showSources = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal").imageScale(.small)
+                        Text("\(session.isCaptions ? "Captions" : "Lyrics") · \(source.kind.short)"
+                             + (session.translationEngine.map { "  ·  \(settings.targetLanguage.displayName) · \($0.label)" } ?? ""))
                     }
-                    TranslationLanguageMenu()
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Theme.softInk.opacity(0.8))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lyrics and translation sources")
+                .popover(isPresented: $showSources) { SourceLadderView().presentationCompactAdaptation(.sheet) }
             }
             // One note at a time: the status line above says more.
             if let note = session.syncNote, cardStatus == nil {
@@ -200,6 +193,9 @@ struct LyricsCardView: View {
                     }
                 }
                 Spacer(minLength: 4)
+                // The language translated into, at the top where it's always in reach (the
+                // small video player can cover the card's foot).
+                TranslationLanguageMenu(compact: true)
                 if hasSongMenu { songMenu }
             }
             if let credit = session.lyricsCredit { SourceBadge(label: credit) }

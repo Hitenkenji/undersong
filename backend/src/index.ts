@@ -143,8 +143,15 @@ function systemPrompt(req: TranslateRequest): string {
         'set "meaning" to an empty string rather than guessing.'
       : "",
     req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    inTarget(to),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
+}
+
+/** The listener can switch language mid-song: an open model, its guide's examples in English,
+ *  answered Spanish requests in English. */
+function inTarget(to: string): string {
+  return `Write every "meaning" in ${to}, whatever language the lines, the examples or these instructions are in.`;
 }
 
 /** Live captions of speech: a talk, a lecture, a sermon, a video. Talks on Islam are a
@@ -175,6 +182,7 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
     req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    inTarget(to),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
 }
@@ -359,7 +367,9 @@ async function hashKey(model: string, req: TranslateRequest): Promise<string> {
   const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines,
     ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech"] : [])]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
-  return "t1:" + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  // t2: answers into other languages than English kept before every prompt said to write
+  // in the target language (some Spanish ones came back in English) aren't served again.
+  return (req.target === "en" ? "t1:" : "t2:") + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function numbered(req: TranslateRequest, indices: number[]): string {
@@ -577,7 +587,8 @@ const OPEN_MODEL_GUIDE = [
     "'ishq'/'pyaar'/'mohabbat' = love, 'zindagi' = life, 'saans' = breath, 'aankhein' = eyes, 'raat' = night.",
   "- Translate the idea, not each word. Example: 'Kal ho naa ho' = 'Tomorrow may never come'. " +
     "'Main hoon na' = 'I am here for you'. 'Tujhe dekha to ye jaana sanam' = 'When I saw you, my love, I understood'.",
-  "- Keep it natural, warm English that a fan would recognise. Do not explain, do not add quotation marks.",
+  "- Keep it natural and warm, as a fan would say it in the target language (the examples above are in English " +
+    "only to show the idea). Do not explain, do not add quotation marks.",
   "- A line that is only a sound ('oh', 'aa', 'la la') stays as it is.",
   'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
 ].join("\n");
