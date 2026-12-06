@@ -30,6 +30,9 @@ final class YouTubePlayer {
     @ObservationIgnored private var tapWatcher: TapWatcher?
     /// Test builds: start playing by itself, this many seconds in (see SimulatedPlay).
     @ObservationIgnored var autoplayFrom: Double?
+    /// Test builds: the video plays muted (its captions still come), so tests on the Mac
+    /// make no sound.
+    @ObservationIgnored var startsMuted = false
 
     /// The page's origin, which YouTube sees as the player's referrer (its rules ask for
     /// the app's bundle id).
@@ -66,7 +69,7 @@ final class YouTubePlayer {
         tapWatcher = watcher
         webView = view
         videoID = id
-        view.loadHTMLString(Self.page(videoID: id, autoplayFrom: autoplayFrom), baseURL: URL(string: Self.origin))
+        view.loadHTMLString(Self.page(videoID: id, autoplayFrom: autoplayFrom, muted: startsMuted), baseURL: URL(string: Self.origin))
         return view
     }
 
@@ -163,9 +166,10 @@ final class YouTubePlayer {
         }
     }
 
-    static func page(videoID: String, autoplayFrom: Double? = nil) -> String {
+    static func page(videoID: String, autoplayFrom: Double? = nil, muted: Bool = false) -> String {
         // The video picked plays as soon as the player is ready (from a point, in test builds).
-        let ready = autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? "player.playVideo(); "
+        let ready = (muted ? "player.mute(); " : "")
+            + (autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? "player.playVideo(); ")
         return """
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">

@@ -64,6 +64,9 @@ struct WatchView: View {
     private func runScriptedWatch() async {
         guard let id = SimulatedPlay.watchID, playing == nil else { return }
         player.autoplayFrom = SimulatedPlay.watchStart
+        // Silent: the captions come from the player, the sound isn't needed (and the Mac
+        // may be on a call).
+        player.startsMuted = SimulatedPlay.watchMuted
         // As a link, so it's looked up by id (a bare id is searched as words, and "-…" excludes them).
         guard let video = try? await YouTubeSearch.find("https://youtu.be/\(id)").first(where: { $0.id == id }) else {
             print("[Undersong] watch: couldn't look up \(id)")

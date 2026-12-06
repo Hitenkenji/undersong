@@ -91,7 +91,7 @@ final class LyricsSession {
     var lyricsCredit: String? {
         if quranFollow != nil { return settings.quranFont.isIndoPak ? "Quran · IndoPak mushaf" : "Quran · Madinah mushaf" }
         if phase == .transcribing {
-            if isCaptions, SessionClock.now - lastPlayerCaptionAt < 30 { return "Captions from YouTube" }
+            if SessionClock.now - lastPlayerCaptionAt < 30 { return isCaptions || song == nil ? "Captions from YouTube" : "Lyrics from YouTube's captions" }
             return SessionClock.now - lastScreenCaptionAt < 30 ? "Lyrics from the video's captions" : "Transcribed by \(AppBrand.name)"
         }
         guard let lyrics else { return nil }
@@ -491,7 +491,8 @@ final class LyricsSession {
             return song != nil ? "On a call: following the song without the mic" : "Paused for your call"
         }
         if micPause == .busy, !hearsPhoneSound { return "Waiting for the microphone…" }
-        let source = hearsPhoneSound ? "Hearing your iPhone's sound" : "Listening with the mic"
+        // The app's own player: the video's title and clock (and captions), no mic.
+        let source = embeddedVideo != nil ? "Watching" : hearsPhoneSound ? "Hearing your iPhone's sound" : "Listening with the mic"
         switch phase {
         case .listening:
             // An early check rests on one match, which is often wrong: don't name it yet.
@@ -4217,7 +4218,9 @@ final class LyricsSession {
         guard !repeated, phase == .transcribing else { return }
         let linesBefore = lyrics?.lines.count ?? 0
         let writtenBefore = lastCaptionLine?.at
-        appendHeardLine(pending.text)
+        // YouTube's captions in the app's own player are exact: a short line ("In fact, I'm
+        // leaving.") isn't dropped as unclear, as a short heard one is in a song.
+        appendHeardLine(pending.text, exact: now - lastPlayerCaptionAt < 5)
         // Where it went: a line of its own, or (captions) the end of the sentence before it.
         if isCaptions, let line = lastCaptionLine, line.at != writtenBefore {
             lastFlushedCaption = (pending.key, pending.text, line.id, now)
@@ -5707,7 +5710,9 @@ final class LyricsSession {
         }
     }
 
-    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false) {
+    /// `exact`: the words as the video's own captions in the app's own player spell them
+    /// (not heard, nor read off the screen), so no clarity check.
+    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false) {
         guard var lyrics, !heardBeforeArabic(heard) else { return }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
@@ -5742,7 +5747,7 @@ final class LyricsSession {
         // Over a remix's beat the recogniser often returns scraps, or English it made up:
         // showing and translating those is worse than showing nothing.
         let remix = remixReturnKey != nil
-        guard HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix, speech: isCaptions) else {
+        guard exact || HeardLineMatcher.isClear(text, language: language, minimumWords: remix ? 4 : 3, allowEnglish: !remix, speech: isCaptions) else {
             // Not shown, but it may hold what the next line is about: keep it for the translator.
             if isCaptions { unshownHeard.append((text, SessionClock.now)) }
             print("[Undersong] heard line not clear enough to show: \"\(text.prefix(24))\"")

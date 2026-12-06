@@ -31,6 +31,7 @@ import UndersongCore
 ///   UNDERSONG_WATCH_START   start this many seconds in (optional)
 ///   UNDERSONG_WATCH_SEEKS   seeks to make, "at>to" in video seconds, comma-separated, e.g.
 ///                           "60>75,100>90" (at 60 s go to 75 s, at 100 s back to 90 s)
+///   UNDERSONG_WATCH_SOUND   1 to play the video with its sound (muted by default)
 ///   UNDERSONG_WATCH_LEAVE   at this many seconds of video, go to the Listen tab: the video
 ///                           should play on in the small player (see PlayerDock), e.g. 40
 ///   UNDERSONG_SWITCH_TARGET translate into another language partway, "language@seconds"
@@ -50,6 +51,8 @@ enum SimulatedPlay {
     static var watchSeconds: Double? { environment["UNDERSONG_WATCH_SECONDS"].flatMap(Double.init) }
     static var watchStart: Double { environment["UNDERSONG_WATCH_START"].flatMap(Double.init) ?? 0 }
     static var watchLeaveAt: Double? { environment["UNDERSONG_WATCH_LEAVE"].flatMap(Double.init) }
+    /// The scripted video plays muted unless UNDERSONG_WATCH_SOUND=1.
+    static var watchMuted: Bool { environment["UNDERSONG_WATCH_SOUND"] != "1" }
     static var switchTarget: (language: SongLanguage, at: Double)? {
         guard let parts = environment["UNDERSONG_SWITCH_TARGET"]?.split(separator: "@"), parts.count == 2,
               let language = SongLanguage(rawValue: String(parts[0])), let at = Double(parts[1]) else { return nil }
