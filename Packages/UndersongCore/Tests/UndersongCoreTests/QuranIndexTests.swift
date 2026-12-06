@@ -233,6 +233,16 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertNil(two.matchOpening(heard("له الملك وهو"), unique: true))
         // Al-Mulk's start, a word lost between short clips.
         XCTAssertEqual(two.matchOpening(heard("تبارك الذي الملك وهو"), unique: true)?.surah, 67)
+        // A word cut off at a clip's end ("بيـ..."), the rest of it misheard in the next ("له"):
+        // left out, not counted against the match.
+        XCTAssertEqual(two.matchOpening(heard("تبارك الذي بيـ... له الملك وهو-"), unique: true)?.surah, 67)
+    }
+
+    func testAWordCutOffAtAClipsEndIsLeftOut() {
+        XCTAssertEqual(QuranIndex.fold("بيـ..."), "")
+        XCTAssertEqual(QuranIndex.fold("تبارك الذي بيـ"), QuranIndex.fold("تبارك الذي"))
+        XCTAssertEqual(QuranIndex.fold("بيـده"), QuranIndex.fold("بيده"), "a tatweel inside a word stays a word")
+        XCTAssertEqual(QuranIndex.folded(heard("الذي بيـ... الملك")).map(\.text), [QuranIndex.fold("الذي"), QuranIndex.fold("الملك")])
     }
 
     func testOfTwoPlacesAsFullTheCloserWordsWin() {

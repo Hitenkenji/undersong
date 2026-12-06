@@ -117,7 +117,7 @@ public struct QuranIndex: Sendable {
     public static func fold(_ text: String) -> String { foldedTokens(text).joined(separator: " ") }
 
     static func foldedTokens(_ text: String) -> [String] {
-        TextNormalizer.tokens(text).map { word in
+        TextNormalizer.tokens(withoutCutOffWords(text)).map { word in
             var w = word
             if w.count > 3, w.hasSuffix("اه") { w.removeLast() }
             if w.count > 2, w.hasSuffix("ی") { w.removeLast(); w.append("ا") }
@@ -125,6 +125,20 @@ public struct QuranIndex: Sendable {
             else if w.count >= 5, w.hasPrefix("ال") { w.removeFirst(2) }
             return w
         }
+    }
+
+    /// Without a word cut off where a clip ended, written ending in a tatweel ("بيـ...": Scribe's
+    /// clip ended inside al-Mulk 1's "بيده"). No word ends in one; its letters lined up with
+    /// nothing, counted against the match, and Husary's al-Mulk was found 2 s later.
+    static func withoutCutOffWords(_ text: String) -> String {
+        guard text.unicodeScalars.contains("\u{0640}") else { return text }
+        return text.split(whereSeparator: \.isWhitespace).filter { token in
+            let last = token.unicodeScalars.reversed().first { s in
+                !(CharacterSet.punctuationCharacters.contains(s) || CharacterSet.symbols.contains(s)
+                  || (0x064B...0x065F).contains(s.value) || s.value == 0x0670)
+            }
+            return last?.value != 0x0640
+        }.joined(separator: " ")
     }
 
     /// Clips' words, one clip after another, without the words a clip opens with that the
@@ -166,8 +180,12 @@ public struct QuranIndex: Sendable {
     static let openingWordsLost = 3
 
     /// Heard words folded the same way, for comparing with `matchLyrics`.
+    /// The heard words folded (see `fold`), without any that come to nothing (a cut-off word).
     public static func folded(_ heard: [HeardWord]) -> [HeardWord] {
-        heard.map { HeardWord(text: fold($0.text), time: $0.time) }
+        heard.compactMap { word in
+            let text = fold(word.text)
+            return text.isEmpty ? nil : HeardWord(text: text, time: word.time)
+        }
     }
 
     /// Some of a surah's ayahs, folded for comparing with heard words (see `fold`): line 0
