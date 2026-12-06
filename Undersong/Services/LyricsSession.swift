@@ -4237,12 +4237,13 @@ final class LyricsSession {
     /// Whether YouTube's own captions in the app's own player are the captions now.
     var playerCaptionsFlowing: Bool { SessionClock.now - lastPlayerCaptionAt < 20 }
 
-    /// YouTube's own captions in the app's own player (Capiche turns them on there), each
-    /// time they change. Exactly in time with the speech and spelled as the uploader (or
-    /// YouTube) wrote them, in any script: while they come they're the captions, and what
-    /// the mic hears waits (as with captions read off the screen).
+    /// YouTube's own captions in the app's own player (turned on there), each time they
+    /// change. Exactly in time with the speech and spelled as the uploader (or YouTube)
+    /// wrote them, in any script. Captions (and UnderSong with no lyrics to show): they're
+    /// the lines, and what the mic hears waits, as with captions read off the screen.
+    /// UnderSong with lyrics showing: they help line the lyrics up, or translate them.
     func playerCaption(_ text: String, videoTime: Double) {
-        guard isActive, isCaptions, phase == .transcribing, quranFollow == nil else { return }
+        guard isActive, quranFollow == nil else { return }
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         // A line still showing from before (the older line of a two-line caption) isn't new.
         let fresh = lines.filter { !playerCaptionLines.contains($0) }
@@ -4251,13 +4252,28 @@ final class LyricsSession {
         let now = SessionClock.now
         if now - lastPlayerCaptionAt > 30 { print(String(format: "[Undersong] the player's own captions: flowing from %.1f s", videoTime)) }
         lastPlayerCaptionAt = now
-        lastScreenCaptionAt = now
+        playerCaptionTimes.append(now)
+        playerCaptionTimes.removeAll { $0 < now - 20 }
         #if DEBUG
         print(String(format: "[Undersong] player caption at %.2f s: %@", videoTime, String(fresh.joined(separator: " / ").prefix(40))))
         #endif
-        for line in fresh { holdCaption(line) }
-        updateLivePreview(at: now)
+        // UnderSong's own player playing a video no song was named from (nothing to show):
+        // its captions are the words, written out as they come.
+        if !isCaptions, embeddedVideo != nil, phase == .listening, playerCaptionTimes.count >= 2 {
+            print("[Undersong] the app's own player: no song named, but the video has captions: showing them")
+            beginTranscribing()
+        }
+        if phase == .transcribing {
+            lastScreenCaptionAt = now
+            for line in fresh { holdCaption(line) }
+            updateLivePreview(at: now)
+        } else if !isCaptions {
+            useCaptions(fresh, clock: now)
+        }
     }
+
+    /// When the app's own player's captions changed, over the last 20 s.
+    private var playerCaptionTimes: [TimeInterval] = []
 
     // MARK: Captions read online
 
@@ -6602,6 +6618,7 @@ final class LyricsSession {
         shownCaptions = []
         lastFlushedCaption = nil
         playerCaptionLines = []
+        playerCaptionTimes = []
         lastPlayerCaptionAt = -.infinity
         stripLines = []
         lastStripCaptionAt = -.infinity

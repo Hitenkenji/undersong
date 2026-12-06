@@ -51,7 +51,7 @@ struct KaraokeFullView: View {
                         }
                         // Captions: the words being said right now, faint, until the clearer
                         // line arrives and takes their place.
-                        if session.isCaptions, let preview = session.livePreview {
+                        if session.isCaptions || session.phase == .transcribing, let preview = session.livePreview {
                             Text(preview)
                                 .font(.system(size: 24 * settings.textScale, weight: .regular, design: .rounded))
                                 .foregroundStyle(Theme.softInk.opacity(0.7))
@@ -85,7 +85,7 @@ struct KaraokeFullView: View {
                 }
                 // The words being said keep in view as they come.
                 .onChange(of: session.livePreview != nil) { _, live in
-                    guard live, following, session.isCaptions else { return }
+                    guard live, following, session.isCaptions || session.phase == .transcribing else { return }
                     withAnimation(.spring(duration: 0.6)) { proxy.scrollTo(Self.liveID, anchor: .center) }
                 }
                 .onAppear {

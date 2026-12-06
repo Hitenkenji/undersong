@@ -42,6 +42,8 @@ struct WatchView: View {
         }
         .onAppear {
             player.onTime = { time, isPlaying in session.embeddedPlayer(time: time, playing: isPlaying) }
+            // YouTube's own captions in the player: the words as they're said.
+            player.onCaption = { text, time in session.playerCaption(text, videoTime: time) }
         }
         #if DEBUG
         // Its own task, so a redrawn tab can't cancel the test halfway.

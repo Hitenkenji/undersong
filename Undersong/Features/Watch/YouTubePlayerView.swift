@@ -16,18 +16,13 @@ final class YouTubePlayer {
     private(set) var problem: String?
     /// The time and whether it's playing, several times a second.
     var onTime: ((Double, Bool) -> Void)?
-    /// YouTube's own captions, turned on in the player (Capiche): the lines showing, each
+    /// YouTube's own captions, turned on in the player: the lines showing, each
     /// time they change, with the video's time then. Spoken words appear in them as they're
     /// said, so they're exactly in time, and spelled as the uploader (or YouTube) wrote them.
     var onCaption: ((String, Double) -> Void)?
-    /// Whether the player shows YouTube's captions (its documented `cc_load_policy`).
-    static let showsCaptions: Bool = {
-        #if CAPICHE
-        true
-        #else
-        false
-        #endif
-    }()
+    /// The player shows YouTube's captions (its documented `cc_load_policy`), when the
+    /// video has them: both apps read them as they appear (see `onCaption`).
+    static let showsCaptions = true
     private(set) var videoID: String?
     @ObservationIgnored fileprivate weak var webView: WKWebView?
     /// Whether the video has played since it was loaded.
