@@ -362,6 +362,15 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertTrue(lettered(word: 2).predicted(voiced: 0.8, pauses: [pause(0.4, 1.0), pause(0.5, 1.8)]) == (2, 0))
         // Further apart: a word between them, two pauses.
         XCTAssertEqual(RecitationFollow.joined([pause(0.4, 1.0), pause(0.8, 1.0)]).count, 2)
+        // Not mid-ayah: Minshawi's stop at al-Mulk 9's "من شيء" (0.6 s and 1.4 s, a moment
+        // apart), joined, ended it 12 words early.
+        XCTAssertEqual(lettered().predicted(voiced: 2.0, pauses: [pause(1.2, 0.6), pause(1.35, 1.0)]).ayah, 1)
+    }
+
+    func testAClipsPauseWellPastTheEndIsntABreathAfterThePlace() {
+        // Alafasy heard at al-Mulk 6's "جهنم", the next clip cut at his end 4.5 s of voice on and
+        // heard as "موسیقی": not a breath after "جهنم", the ayah's end.
+        XCTAssertEqual(lettered(word: 1).predicted(voiced: 2.8, pauses: [pause(2.5, 0.6)], breath: pause(2.5, 0.6)).ayah, 2)
     }
 
     func testWellPastTheLastWordsAShortPauseEndsTheAyah() {

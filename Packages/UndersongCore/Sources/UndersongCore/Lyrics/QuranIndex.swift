@@ -149,6 +149,17 @@ public struct QuranIndex: Sendable {
         return letters.count >= 2 ? (letters, word.time) : nil
     }
 
+    /// A clip's last word as Scribe writes a word its clip ended inside, without a tatweel:
+    /// two or three letters and a full stop or dash after them ("بي." for al-Mulk 1's "بيده").
+    /// Its letters, and when it was heard. Nil for any other word (see `matchOpening`).
+    static func endOfClipPart(_ word: HeardWord?) -> (letters: String, time: TimeInterval)? {
+        guard let word, word.text.split(whereSeparator: \.isWhitespace).count == 1,
+              let last = word.text.unicodeScalars.reversed().first(where: { !(0x064B...0x065F).contains($0.value) && $0.value != 0x0670 }),
+              [".", "…", "-", "—", "\u{06D4}"].contains(Character(last)) else { return nil }
+        let letters = TextNormalizer.normalize(word.text).filter { !$0.isWhitespace }
+        return (2...3).contains(letters.count) ? (letters, word.time) : nil
+    }
+
     /// The word of `lyrics` (folded) after the last one lined up in `r`: on in its line, or
     /// the next line's first.
     static func word(after r: AlignmentResult, in lyrics: Lyrics) -> (text: String, line: Int, word: Int)? {
@@ -368,6 +379,9 @@ public struct QuranIndex: Sendable {
         let words = Self.folded(kept)
         guard !words.isEmpty else { return nil }
         let cut = Self.cutOff(kept.last)
+        // Or written whole with a full stop ("تبارك الذي بي."): the start of the next word only
+        // when it's shorter than that word, and lined up with nothing else.
+        let part = cut == nil ? Self.endOfClipPart(kept.last) : nil
         var best: Match?
         var bestSpan = Int.max
         var tied = false
@@ -385,6 +399,17 @@ public struct QuranIndex: Sendable {
                 r.lineIndex = next.line
                 r.wordIndex = next.word
                 r.heardAt = cut.time
+            } else if let part, part.time > r.heardAt, let next = Self.word(after: r, in: lyrics),
+                      next.text.count > part.letters.count, Self.begins(next.text, with: part.letters) {
+                // Counted among the words heard already: lined up now instead of not.
+                let n = Double(max(1, words.count))
+                r.confidence = min(1, (r.confidence * n + 1) / n)
+                r.matchedWords += 1
+                r.lastLineWords = next.line == r.lineIndex ? r.lastLineWords + 1 : 1
+                r.spannedWords = r.spannedWords.map { $0 + 1 }
+                r.lineIndex = next.line
+                r.wordIndex = next.word
+                r.heardAt = part.time
             }
             guard r.matchedWords >= minimumWords, r.confidence >= minimumConfidence else { continue }
             // From the surah's first words (Al-Fatiha's after the basmala, its first ayah), a

@@ -157,7 +157,15 @@ public struct RecitationFollow: Sendable, Equatable {
             // and the rest run on from "شيء" as heard, put his breath before "كبير" at 95% of
             // the way, and the card went on 3.2 s early.
             guard breath.at >= 0, word == (letters[safe: ayah - 1]?.count ?? 1) - 2 || breath.at <= Self.wordTimeKnownTo else {
-                return predicted(voiced: voiced, pauses: rest, holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
+                // Only that pause left out, while it could be a breath before the last words
+                // (Sudais's before al-Mulk 9's "كبير", 2.5 s of voice after "أنتم", its clip's
+                // words not back yet). Not well past where the pace puts the end: a later
+                // clip's, its words lost (Alafasy's after al-Mulk 6, 4.5 s after "جهنم", heard
+                // as "موسیقی": the card went on by pace, 2.8 s late).
+                let here = letterPlace(ayah: ayah, word: word) + (letters[safe: ayah - 1]?[safe: word] ?? 1) / 2
+                let expected = Double(max(0, letterPlace(ayah: ayah + 1, word: 0) - here)) * max(0.02, letterPace)
+                let past = breath.at >= expected * Self.wellPastTheEnd
+                return predicted(voiced: voiced, pauses: past ? pauses : rest, holding: holding, voiceOn: voiceOn, firstPlace: firstPlace)
             }
             var next = self
             next.word = word + 1
@@ -173,11 +181,12 @@ public struct RecitationFollow: Sendable, Equatable {
     /// Two pauses with only a moment of sound between them (a click, a breath drawn in): one
     /// pause, as long as both and that moment. Minshawi's after al-Mulk 1, heard as 1 s and
     /// 1.8 s a tenth of a second of voice apart, was taken for a breath before its last
-    /// word, and the card went on 2.5 s late.
-    public static func joined(_ pauses: [VoicePause]) -> [VoicePause] {
+    /// word, and the card went on 2.5 s late. Only where the ayah may end (`from` seconds of
+    /// voice on): his stop at al-Mulk 9's "من شيء", joined so, ended it 12 words early.
+    public static func joined(_ pauses: [VoicePause], from: TimeInterval = -.infinity) -> [VoicePause] {
         var out: [VoicePause] = []
         for p in pauses.sorted(by: { $0.at < $1.at }) {
-            if let last = out.last, p.at - last.at < Self.blip {
+            if let last = out.last, last.at >= from, p.at - last.at < Self.blip {
                 out[out.count - 1] = VoicePause(at: last.at, length: last.length + max(0, p.at - last.at) + p.length)
             } else {
                 out.append(p)
@@ -190,9 +199,8 @@ public struct RecitationFollow: Sendable, Equatable {
     static let blip: TimeInterval = 0.25
 
     /// `fromWordStart`: the place's word began then (rather than was being said).
-    private func predicted(voiced: TimeInterval, pauses given: [VoicePause], holding: Bool, voiceOn: Bool,
+    private func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool, voiceOn: Bool,
                            firstPlace: Bool, fromWordStart: Bool) -> (ayah: Int, word: Int) {
-        let pauses = Self.joined(given)
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle (from its start, when it began then).
@@ -274,7 +282,8 @@ public struct RecitationFollow: Sendable, Equatable {
     /// `lastWord`: the seconds of voice the ayah's last word takes at the reciter's pace.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
                            marks: [TimeInterval] = [], atLastWord: Bool = true, slower: Double = 1, lastWord: TimeInterval = 0) -> VoicePause? {
-        let heard = pauses.filter { $0.at <= lead }.sorted { $0.at < $1.at }
+        let near = expected < 1.5 && !fromItsStart
+        let heard = Self.joined(pauses.filter { $0.at <= lead }, from: near ? -.infinity : expected * 0.85)
         let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = veryLongPause
         let breath = max(0.35, endPause * Self.chainedEndPause)
         if expected < 1.5, !fromItsStart {

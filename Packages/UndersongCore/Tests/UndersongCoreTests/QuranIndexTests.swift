@@ -268,6 +268,11 @@ final class QuranIndexTests: XCTestCase {
         XCTAssertEqual(cut?.word, 2)
         XCTAssertEqual(three.matchOpening(heard("تبارك ك الذي بيـ..."), unique: true)?.surah, 67, "with the clip's overlap")
         XCTAssertNil(three.matchOpening(heard("تبارك الذي قلـ-"), unique: true), "the start of neither's next word")
+        // Scribe writing the cut-off start whole, with a full stop ("ك الذي بي."): al-Mulk's too.
+        XCTAssertEqual(three.matchOpening(heard("تبارك ك الذي بي."), unique: true)?.surah, 67)
+        XCTAssertEqual(three.matchOpening(heard("تبارك الذي نز."), unique: true)?.surah, 25)
+        XCTAssertNil(three.matchOpening(heard("تبارك الذي بي"), unique: true), "without the stop, a word lined up with nothing")
+        XCTAssertEqual(three.matchOpening(heard("تبارك الذي بيده."), unique: true)?.word, 2, "a whole word, lined up as itself")
         // "له الملك" in a clip of its own, read on from the clips before it: two short words as
         // folded ("له ملك"), but not as said.
         let clips = [("تبارك", 5.5), ("ك", 6.8), ("الذي", 7.4), ("به.", 8.6), ("له", 10.0), ("الملك", 10.8)]
