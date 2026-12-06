@@ -170,9 +170,29 @@ public struct RecitationFollow: Sendable, Equatable {
     /// A word's time is known to about this many seconds of voice.
     static let wordTimeKnownTo: TimeInterval = 1.0
 
+    /// Two pauses with only a moment of sound between them (a click, a breath drawn in): one
+    /// pause, as long as both and that moment. Minshawi's after al-Mulk 1, heard as 1 s and
+    /// 1.8 s a tenth of a second of voice apart, was taken for a breath before its last
+    /// word, and the card went on 2.5 s late.
+    public static func joined(_ pauses: [VoicePause]) -> [VoicePause] {
+        var out: [VoicePause] = []
+        for p in pauses.sorted(by: { $0.at < $1.at }) {
+            if let last = out.last, p.at - last.at < Self.blip {
+                out[out.count - 1] = VoicePause(at: last.at, length: last.length + max(0, p.at - last.at) + p.length)
+            } else {
+                out.append(p)
+            }
+        }
+        return out
+    }
+
+    /// Less voice than this between two pauses is a moment of sound in one (see `joined`).
+    static let blip: TimeInterval = 0.25
+
     /// `fromWordStart`: the place's word began then (rather than was being said).
-    private func predicted(voiced: TimeInterval, pauses: [VoicePause], holding: Bool, voiceOn: Bool,
+    private func predicted(voiced: TimeInterval, pauses given: [VoicePause], holding: Bool, voiceOn: Bool,
                            firstPlace: Bool, fromWordStart: Bool) -> (ayah: Int, word: Int) {
+        let pauses = Self.joined(given)
         let pace = max(0.02, letterPace)
         let lead = min(max(0, voiced), 12)
         // The word heard was being said then: from its middle (from its start, when it began then).

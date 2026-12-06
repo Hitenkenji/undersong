@@ -1398,13 +1398,37 @@ final class LyricsSession {
     }
 
     /// The pause the clip the place was heard in was cut at, when the place is that clip's
-    /// last word and not its ayah's last (see `CloudSinging.pauseCut`).
+    /// last word and not its ayah's last (see `CloudSinging.pauseCut`). Not one well after
+    /// the place: that's a later clip's, whose words didn't come back (Alafasy's after al-Mulk
+    /// 6, 4.5 s of voice after "جهنم", its clip heard as "موسیقی", was taken for a breath and
+    /// the card went on by pace, 2.8 s late).
     private func breathAfterPlace(_ follow: QuranFollow, pauses: [RecitationFollow.VoicePause]) -> RecitationFollow.VoicePause? {
         guard follow.word < (follow.wordCounts[safe: follow.ayah - 1] ?? 1) - 1,
-              let cut = singing.pauseCut(after: follow.heardAt - Self.cloudWordLag).map({ $0 + Self.cloudWordLag }),
+              let cut = singing.pauseCut(after: follow.heardAt - Self.cloudWordLag).map({ $0.at + Self.cloudWordLag }),
               !cloudWords.contains(where: { $0.time > follow.heardAt && $0.time < cut }),
-              let toCut = singing.voicedSeconds(from: follow.heardAt, to: cut) else { return nil }
+              let toCut = singing.voicedSeconds(from: follow.heardAt, to: cut), toCut <= Self.breathAfterPlaceWithin else { return nil }
         return pauses.filter { abs($0.at - toCut) < 0.6 }.min { abs($0.at - toCut) < abs($1.at - toCut) }
+    }
+
+    /// Seconds of voice after the place heard a pause its clip was cut at can be a breath
+    /// after the place's word (Sudais's came 0.8 and 1.2 s on).
+    static let breathAfterPlaceWithin: TimeInterval = 2.5
+
+    /// Heard at the ayah's last word, in a clip cut where the voice paused after it, with the
+    /// voice back since: that pause, the ayah's end, as long as the clip cutter heard it,
+    /// when the voice's own pauses don't list it (too short for them: Sudais's after al-Mulk
+    /// 7, a third of a second, and the card waited for the last word "drawn out", 2.4 s
+    /// late). A dip in a drawn-out last word that a clip was cut at stays too short for the
+    /// reciter's end (see `RecitationFollow.lastWordDip`).
+    private func endAfterLastWord(_ follow: QuranFollow, pauses: [RecitationFollow.VoicePause], now: TimeInterval) -> RecitationFollow.VoicePause? {
+        guard follow.word >= (follow.wordCounts[safe: follow.ayah - 1] ?? 1) - 1,
+              let found = singing.pauseCut(after: follow.heardAt - Self.cloudWordLag, within: 4) else { return nil }
+        let cut = found.at + Self.cloudWordLag
+        guard !cloudWords.contains(where: { $0.time > follow.heardAt && $0.time < cut }),
+              let toCut = singing.voicedSeconds(from: follow.heardAt, to: cut),
+              (singing.voicedSeconds(from: cut, to: now) ?? 0) >= 0.15,
+              !pauses.contains(where: { abs($0.at - toCut) < 0.4 }) else { return nil }
+        return RecitationFollow.VoicePause(at: toCut, length: found.length)
     }
 
     /// How much of what was said (its words that carry meaning) is in the translations of
@@ -6484,12 +6508,13 @@ final class LyricsSession {
             if let voiced = singing.voicedSeconds(from: follow.heardAt, to: now) {
                 // From a little before the place heard: its word's time is known to a second or so,
                 // and the pause after an ayah's last word can come before it.
-                let pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
+                var pauses = singing.voicePauses(from: follow.heardAt - 1.5, relativeTo: follow.heardAt)
                 // Heard short of the ayah's end, in a clip that ended where the reciter paused
                 // after it: that pause comes before the ayah's last words, not after them.
                 // (Sudais's breath before al-Mulk 9's last word, "كبير", heard at "ضلال", was
                 // taken for its end, and the 10th was shown 2.7 s early.)
                 let breath = breathAfterPlace(follow, pauses: pauses)
+                if let end = endAfterLastWord(follow, pauses: pauses, now: now) { pauses.append(end) }
                 place = follow.predicted(voiced: voiced, pauses: pauses, holding: held, voiceOn: singing.voiceIsOn(at: now),
                                          firstPlace: firstPlace, breath: breath)
                 #if DEBUG

@@ -335,12 +335,14 @@ final class CloudSinging: @unchecked Sendable {
                 let full = take >= Int(Self.phrase.longest * rate)
                 guard spoken >= Int(rule.shortest * rate) || full else { return nil }
                 var cut: Int
+                var paused: TimeInterval = 0
                 let forced = full || spoken >= Int(rule.longest * rate)
                 if forced {
                     cut = Self.quietestPoint(in: samples, from: samples.count - max(min(take, spoken), Int(rule.shortest * rate)) * 45 / 100)
                 } else {
                     guard let pause = Self.pauseAtEnd(of: samples, span: take),
                           pause >= (spoken < Int(rule.longPauseUntil * rate) ? rule.longPause : rule.shortPause) else { return nil }
+                    paused = pause
                     // Into the pause by up to 0.2 s: the clip ends on the hush after the last
                     // word, and the next one starts with the rest of it.
                     let quiet = Int(pause * rate)
@@ -348,8 +350,8 @@ final class CloudSinging: @unchecked Sendable {
                 }
                 cut = max(samples.count - take + 1, min(samples.count, cut))
                 if !forced {
-                    pauseCuts.append(now - Double(samples.count - cut) / rate - latency)
-                    pauseCuts.removeAll { $0 < now - 60 }
+                    pauseCuts.append((now - Double(samples.count - cut) / rate - latency, paused))
+                    pauseCuts.removeAll { $0.at < now - 60 }
                 }
                 #if DEBUG
                 // Ending this long before the newest sound (what's after the cut waits for the next clip).
@@ -505,13 +507,14 @@ final class CloudSinging: @unchecked Sendable {
         lock.withLock { voicedTotalLocked(at: time) }
     }
 
-    /// Where clips were cut at a pause, the last minute, as the clips' words' times run.
-    private var pauseCuts: [TimeInterval] = []
+    /// Where clips were cut at a pause, the last minute, as the clips' words' times run, and
+    /// how long the pause was by then.
+    private var pauseCuts: [(at: TimeInterval, length: TimeInterval)] = []
 
     /// The first clip cut at a pause after `time` (as its words' times run), within `within`
-    /// seconds: its words end before it, and the voice paused there.
-    func pauseCut(after time: TimeInterval, within: TimeInterval = 10) -> TimeInterval? {
-        lock.withLock { pauseCuts.first { $0 > time && $0 <= time + within } }
+    /// seconds: its words end before it, and the voice paused there (at least `length`).
+    func pauseCut(after time: TimeInterval, within: TimeInterval = 10) -> (at: TimeInterval, length: TimeInterval)? {
+        lock.withLock { pauseCuts.first { $0.at > time && $0.at <= time + within } }
     }
 
     /// The voice's pauses from `start` to now that it came back after, at least `shortest`

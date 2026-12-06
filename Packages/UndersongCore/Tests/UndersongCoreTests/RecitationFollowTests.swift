@@ -352,6 +352,18 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(s.predicted(voiced: 3.6, pauses: [pause(1.2, 0.4), pause(3.4, 0.4)], breath: pause(1.2, 0.4)).ayah, 2)
     }
 
+    func testAPauseWithAMomentOfSoundInItIsOnePause() {
+        // Minshawi heard at al-Mulk 1's "كل شيء", "قدير" left: his pause at the end heard as
+        // 1 s and 1.8 s with a tenth of a second of sound between, taken for a breath.
+        let joined = RecitationFollow.joined([pause(0.5, 1.8), pause(0.4, 1.0)])
+        XCTAssertEqual(joined.count, 1)
+        XCTAssertEqual(joined[0].at, 0.4, accuracy: 0.001)
+        XCTAssertEqual(joined[0].length, 2.9, accuracy: 0.001)
+        XCTAssertTrue(lettered(word: 2).predicted(voiced: 0.8, pauses: [pause(0.4, 1.0), pause(0.5, 1.8)]) == (2, 0))
+        // Further apart: a word between them, two pauses.
+        XCTAssertEqual(RecitationFollow.joined([pause(0.4, 1.0), pause(0.8, 1.0)]).count, 2)
+    }
+
     func testWellPastTheLastWordsAShortPauseEndsTheAyah() {
         // Alafasy (end pause learnt as 2.4 s) heard at "من" before "فطور": his 0.8 s pause
         // between al-Mulk 3 and 4, 3.3 s of voice on.
