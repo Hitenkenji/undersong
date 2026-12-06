@@ -111,6 +111,7 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(LyricsSession.self) private var session
+    @Environment(UserSettings.self) private var settings
     enum Page: Hashable { case listen, watch, library, settings }
     // A scripted Watch test (see SimulatedPlay) opens on Watch.
     @State private var page: Page = SimulatedPlay.watchID == nil ? .listen : .watch
@@ -133,5 +134,37 @@ struct MainTabs: View {
         }
         .environment(dock)
         .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
+        #if DEBUG
+        .task { await runTestSwitches() }
+        #endif
     }
+
+    #if DEBUG
+    /// Test builds: leave the Watch tab partway (the video should play on, small), and change
+    /// the language translated into partway (see SimulatedPlay).
+    private func runTestSwitches() async {
+        let leaveAt = SimulatedPlay.watchLeaveAt, change = SimulatedPlay.switchTarget
+        guard leaveAt != nil || change != nil else { return }
+        var leftAt: Double?, changed = false, lastLog = Date.distantPast
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(500))
+            let t = dock.video != nil ? dock.player.time : SimulatedPlay.elapsed
+            if leftAt == nil, let at = leaveAt, dock.video != nil, dock.player.time >= at {
+                leftAt = dock.player.time
+                page = .listen
+                print("[Undersong] watch: left the Watch tab at \(String(format: "%.1f", t)) s of video")
+            }
+            if leftAt != nil, Date().timeIntervalSince(lastLog) >= 10 {
+                lastLog = Date()
+                print("[Undersong] watch: on another tab, the video at \(String(format: "%.1f", dock.player.time)) s, \(dock.player.state), small player \(dock.isMini ? "showing" : "not showing")")
+            }
+            if !changed, let change, t >= change.at {
+                changed = true
+                settings.targetLanguage = change.language
+                print("[Undersong] test: translating into \(change.language.rawValue) from \(String(format: "%.1f", t)) s")
+            }
+            if (leaveAt == nil || leftAt != nil) && (change == nil || changed) && leaveAt == nil { return }
+        }
+    }
+    #endif
 }

@@ -1,4 +1,5 @@
 import AVFoundation
+import UndersongCore
 
 /// Test builds on the Mac's iPhone Simulator: plays a test video's sound and title into
 /// the app exactly where screen reading would (the phone-sound pipe and the screen text in
@@ -30,6 +31,10 @@ import AVFoundation
 ///   UNDERSONG_WATCH_START   start this many seconds in (optional)
 ///   UNDERSONG_WATCH_SEEKS   seeks to make, "at>to" in video seconds, comma-separated, e.g.
 ///                           "60>75,100>90" (at 60 s go to 75 s, at 100 s back to 90 s)
+///   UNDERSONG_WATCH_LEAVE   at this many seconds of video, go to the Listen tab: the video
+///                           should play on in the small player (see PlayerDock), e.g. 40
+///   UNDERSONG_SWITCH_TARGET translate into another language partway, "language@seconds"
+///                           of video (or of the test sound), e.g. "es@60"
 /// It logs "[Undersong] watch: seek a>b" for each, stops (logging the scorecard) and prints
 /// "[Undersong] watch: done".
 enum SimulatedPlay {
@@ -44,6 +49,12 @@ enum SimulatedPlay {
     static var watchID: String? { environment["UNDERSONG_WATCH_ID"].flatMap { $0.isEmpty ? nil : $0 } }
     static var watchSeconds: Double? { environment["UNDERSONG_WATCH_SECONDS"].flatMap(Double.init) }
     static var watchStart: Double { environment["UNDERSONG_WATCH_START"].flatMap(Double.init) ?? 0 }
+    static var watchLeaveAt: Double? { environment["UNDERSONG_WATCH_LEAVE"].flatMap(Double.init) }
+    static var switchTarget: (language: SongLanguage, at: Double)? {
+        guard let parts = environment["UNDERSONG_SWITCH_TARGET"]?.split(separator: "@"), parts.count == 2,
+              let language = SongLanguage(rawValue: String(parts[0])), let at = Double(parts[1]) else { return nil }
+        return (language, at)
+    }
     static var watchSeeks: [(at: Double, to: Double)] {
         (environment["UNDERSONG_WATCH_SEEKS"] ?? "").split(separator: ",").compactMap { pair in
             let parts = pair.split(separator: ">").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
