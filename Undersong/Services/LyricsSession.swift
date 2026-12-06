@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NaturalLanguage
 import Observation
 import SwiftData
 import UIKit
@@ -4142,6 +4143,27 @@ final class LyricsSession {
     private var pendingCaptionSince: TimeInterval = 0
     private var shownCaptions: [(key: String, at: TimeInterval)] = []
 
+    /// Captions: the video's own captions' recent text, for the language they're in.
+    private var captionTextForLanguage = ""
+    private var lastCaptionLanguageCheck: TimeInterval = -.infinity
+
+    /// Captions: the language of the video's own captions tells the language spoken, with
+    /// no clip heard (an English talk, with Urdu set first, was translated "ur → es" all
+    /// through when no clip went online).
+    private func noteCaptionLanguage(_ text: String) {
+        guard isCaptions, quranFollow == nil else { return }
+        captionTextForLanguage = String((captionTextForLanguage + " " + text).suffix(400))
+        let now = SessionClock.now
+        guard captionTextForLanguage.count >= 40, now - lastCaptionLanguageCheck >= (languageSettled ? 20 : 4) else { return }
+        lastCaptionLanguageCheck = now
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(captionTextForLanguage)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return }
+        // "zh-Hans" and the like: the language's own code.
+        let code = String(best.key.rawValue.prefix(while: { $0 != "-" }))
+        heardLanguage(code, probability: best.value, text: text)
+    }
+
     private func holdCaption(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
         // "[संगीत]", "[Music]", "(Applause)": sound tags, not words.
@@ -4149,6 +4171,7 @@ final class LyricsSession {
            text.first.map({ "[(♪♫".contains($0) }) == true { return }
         let key = TextNormalizer.normalize(text)
         guard key.count >= 2 else { return }
+        noteCaptionLanguage(text)
         let now = SessionClock.now
         if let pending = pendingCaption {
             if pending.key == key || pending.key.hasPrefix(key) {
@@ -6137,13 +6160,23 @@ final class LyricsSession {
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
+                // Heard lines go with the lines before them as context, and now and then the
+                // reply is a context line's translation again ("Actually, what I find is…" for
+                // "…actually, you're not often at dinner parties"): kept out.
+                if source == .audio, let other = current.lines.first(where: { $0.id != current.lines[i].id && $0.translation == t.meaning && $0.text != current.lines[i].text }) {
+                    print("[Undersong] translation for line \(i) is line \(other.id)'s again: not shown")
+                    continue
+                }
                 current.lines[i].translation = t.meaning
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
                 current.lines[i].note = note?.isEmpty == false ? note : nil
                 // Prefer the model's transliteration where our rules were guessing.
                 // A heard line's transliteration comes back corrected (misheard words fixed).
-                if let tr = t.transliteration, !tr.isEmpty, source == .audio
+                // Not for a line already in Latin letters: its "transliteration" is the line
+                // again, a little changed ("…in education --" without the dashes), and it
+                // showed as a second copy under the line.
+                if let tr = t.transliteration, !tr.isEmpty, Script.detect(in: current.lines[i].text) != .latin, source == .audio
                     || Transliterator.romanize(current.lines[i].text, language: current.language, style: settings.romanizationStyle).certainty < 0.8 {
                     current.lines[i].transliteration = tr
                 }
@@ -6195,8 +6228,22 @@ final class LyricsSession {
         }
     }
 
+    #if DEBUG
+    /// Test builds: when the last tick ran, to notice the main thread held up.
+    private var lastTickAt: TimeInterval = 0
+    #endif
+
     private func tick() {
         let now = SessionClock.now
+        #if DEBUG
+        // Ticks come every 0.1 s: a longer gap means the main thread was busy.
+        if lastTickAt > 0, now - lastTickAt > 0.6 { print(String(format: "[Undersong] main thread held up %.2f s before this tick", now - lastTickAt)) }
+        lastTickAt = now
+        defer {
+            let took = SessionClock.now - now
+            if took > 0.25 { print(String(format: "[Undersong] a tick took %.2f s (phase \(phase))", took)) }
+        }
+        #endif
         if isCaptions {
             singing.sendHeldTalk(at: now)
             singing.passOverdue()
@@ -6652,6 +6699,8 @@ final class LyricsSession {
         playerCaptionLines = []
         playerCaptionTimes = []
         earlyPlayerCaptions = []
+        captionTextForLanguage = ""
+        lastCaptionLanguageCheck = -.infinity
         lastPlayerCaptionAt = -.infinity
         stripLines = []
         stripCaptionTimes = []
