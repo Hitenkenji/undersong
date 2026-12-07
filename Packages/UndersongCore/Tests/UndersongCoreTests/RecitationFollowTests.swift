@@ -367,6 +367,20 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(lettered().predicted(voiced: 2.0, pauses: [pause(1.2, 0.6), pause(1.35, 1.0)]).ayah, 1)
     }
 
+    func testALongerPauseJustAfterADipIsTheAyahsEnd() {
+        // Sudais at al-Mulk 5's last word: a 0.4 s dip in it, then his 0.6 s end a moment on.
+        // The next ayah from the end, not from the dip.
+        XCTAssertTrue(lettered(word: 3).predicted(voiced: 2.0, pauses: [pause(0.0, 0.4), pause(0.9, 0.6)]) == (2, 1))
+        XCTAssertTrue(lettered(word: 3).predicted(voiced: 2.0, pauses: [pause(0.0, 0.4)]) == (2, 3))
+    }
+
+    func testPastTheNextAyahOnlyWhileThePlaceIsFresh() {
+        // 13 s of voice since the place heard, nothing placed since: no further than the next
+        // ayah on pauses alone (Husary's breath at al-Mulk 5's mark ran the card into the 6th).
+        XCTAssertEqual(lettered().predicted(voiced: 13, pauses: [pause(2.0, 0.6), pause(4.2, 0.6)]).ayah, 2)
+        XCTAssertEqual(lettered().predicted(voiced: 4.6, pauses: [pause(2.0, 0.6), pause(4.2, 0.6)]).ayah, 3)
+    }
+
     func testAClipsPauseWellPastTheEndIsntABreathAfterThePlace() {
         // Alafasy heard at al-Mulk 6's "جهنم", the next clip cut at his end 4.5 s of voice on and
         // heard as "موسیقی": not a breath after "جهنم", the ayah's end.

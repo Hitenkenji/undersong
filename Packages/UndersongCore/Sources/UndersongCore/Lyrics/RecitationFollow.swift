@@ -213,16 +213,31 @@ public struct RecitationFollow: Sendable, Equatable {
         var reached = ayah + 1
         if stays {
             target = min(here + Int(lead / pace), thisEnd - 1)
-        } else if let pause = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
-                                        expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace),
-                                        atLastWord: atLastWord, slower: slower,
-                                        lastWord: Double(letters[safe: ayah - 1]?.last ?? 1) * pace) {
+        } else if let found = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
+                                         expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace),
+                                         atLastWord: atLastWord, slower: slower,
+                                         lastWord: Double(letters[safe: ayah - 1]?.last ?? 1) * pace) {
             // The next ayah began when the voice came back after that pause. (A pause more than
             // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
             // last heard in it, and the card waited past it, 3 s into the next ayah.)
+            // Or after a longer one soon after it, before the next ayah could have got far: the
+            // one found was a dip in the last word drawn out (Sudais's "السعير" at al-Mulk 5's
+            // end, 0.4 s, then his 0.6 s end 1.3 s of voice on: counted from the dip, the card
+            // ran through the 6th and showed the 7th 3 s early).
+            var pause = found
+            let lastWord = Double(letters[safe: ayah - 1]?.last ?? 1) * pace
+            let nextLength = Double(letterPlace(ayah: ayah + 2, word: 0) - letterPlace(ayah: ayah + 1, word: 0)) * pace
+            let soon = min(Self.lastWordWindow.upperBound, max(Self.lastWordWindow.lowerBound, lastWord * 2.5), nextLength * 0.4)
+            if let longer = pauses.filter({ $0.at > found.at && $0.at <= found.at + soon && $0.at <= lead && $0.length > found.length })
+                .max(by: { $0.length < $1.length }) {
+                pause = longer
+            }
             // And on through the ayahs after it that ended at a pause too (not from the first
-            // place alone: a translation may come after it).
-            let on = firstPlace ? (ayah: ayah + 1, since: pause.at) : ayahsOn(from: ayah + 1, since: pause.at, voiced: max(0, voiced), pauses: pauses, pace: pace)
+            // place alone: a translation may come after it, nor from a place heard over 12 s of
+            // voice ago: Husary's breath at al-Mulk 5's mark, 21 s of voice after the place
+            // heard in the 4th, nothing heard since, ran the card on into the 6th).
+            let on = firstPlace || voiced > Self.chainsWithin ? (ayah: ayah + 1, since: pause.at)
+                : ayahsOn(from: ayah + 1, since: pause.at, voiced: max(0, voiced), pauses: pauses, pace: pace)
             reached = on.ayah
             target = letterPlace(ayah: on.ayah, word: 0) + Int(min(max(0, voiced) - on.since, 12) / pace)
         } else if voiceOn, !firstPlace, lead >= expected * slower * 1.5 + Self.lastWordDrawnOut {
@@ -368,6 +383,9 @@ public struct RecitationFollow: Sendable, Equatable {
         }
         return on
     }
+
+    /// Past the next ayah only within this many seconds of voice of the place heard.
+    static let chainsWithin: TimeInterval = 12
 
     /// No breath is this long: twice the reciter's end pause, 2.5 s at least (see `endOfAyah`).
     public var veryLongPause: TimeInterval { max(2.5, endPause * 2) }

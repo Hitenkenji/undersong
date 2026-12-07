@@ -1475,20 +1475,21 @@ final class LyricsSession {
         min(10, max(8, sinceAyah))
     }
 
-    /// Further on in this ayah or the next than the reciter's voice since the place heard
-    /// could have said, at up to twice their pace (1.6 times, once it's learnt) and 1.5 s
-    /// more: an engine finishing the ayah from memory. Scribe gave the rest of al-Mulk 3,
-    /// fourteen words, for a 4.5 s clip that held four of them, and the 4th ayah showed 6.6 s
-    /// early. Left for the next reply, which says where the reciter is.
+    /// Further on in this ayah or the next than the reciter could have said in the time since
+    /// the place heard (pauses and all: their held vowels can count as quiet), at up to twice
+    /// their pace (1.6 times, once it's learnt) and 1.5 s more: an engine finishing the ayah
+    /// from memory. Scribe gave the rest of al-Mulk 3, fourteen words, for a 4.5 s clip that
+    /// held four of them, and the 4th ayah showed 6.6 s early. Left for the next reply, which
+    /// says where the reciter is.
     private func outrunsVoice(_ follow: QuranFollow, ayah: Int, word: Int, heardAt: TimeInterval) -> Bool {
-        guard !follow.waitsBetweenAyahs, ayah <= follow.ayah + 1,
-              let voiced = singing.voicedSeconds(from: follow.heardAt, to: heardAt) else { return false }
+        guard !follow.waitsBetweenAyahs, ayah <= follow.ayah + 1 else { return false }
+        let span = max(0, heardAt - follow.heardAt)
         let letters = follow.letterPlace(ayah: ayah, word: word) - follow.letterPlace(ayah: follow.ayah, word: follow.word)
         let needed = Double(max(0, letters)) * follow.letterPace
-        let could = voiced * (follow.secondsPerLetter == nil ? 2 : 1.6) + 1.5
+        let could = span * (follow.secondsPerLetter == nil ? 2 : 1.6) + 1.5
         guard needed > could else { return false }
-        print(String(format: "[Undersong] quran: %d:%d heard, %.1f s of voice on at the pace, with %.1f s of voice since %d:%d: further than said, left for the next reply",
-                     ayah, word, needed, voiced, follow.ayah, follow.word))
+        print(String(format: "[Undersong] quran: %d:%d heard, %.1f s of voice on at the pace, %.1f s after %d:%d: further than said, left for the next reply",
+                     ayah, word, needed, span, follow.ayah, follow.word))
         return true
     }
 
