@@ -877,6 +877,9 @@ final class LyricsSession {
     private var recitedWords: [HeardWord] = []
     /// When other speech was heard (a clip that isn't a recitation), for two minutes.
     private var otherSpeechAt: [TimeInterval] = []
+    /// Ayahs heard one straight after the other, nothing else said between, while the card
+    /// waits at each ayah's end (see `advance`).
+    private var ayahsStraightOn = 0
     /// When a clip was last heard as a recitation.
     private var recitedAt: TimeInterval?
     /// How many recited words a simulated play's log last listed.
@@ -1212,8 +1215,10 @@ final class LyricsSession {
             return
         }
         // Other speech after the ayah being recited (a translation read out after it) before
-        // the card knew to wait: it waits now, rather than leaving during it.
-        if !follow.waitsBetweenAyahs, otherSpeechAt.contains(where: { $0 > follow.heardAt + 1 }) {
+        // the card knew to wait: it waits now, rather than leaving during it. Two clips of it,
+        // not one: a translation takes several, and one stray reply (Whisper's "ویمشیه از love
+        // and truth" in Minshawi's al-Mulk) had the card wait at every ayah's end, 5 to 8 s late.
+        if !follow.waitsBetweenAyahs, otherSpeechAt.filter({ $0 > follow.heardAt + 1 }).count >= 2 {
             follow.waitsBetweenAyahs = true
             if quranInterludes.isEmpty { quranInterludes = [Self.unconfirmedInterlude(now - follow.heardAt)] }
             quranFollow = follow
@@ -1504,6 +1509,22 @@ final class LyricsSession {
             if ayahStart - follow.heardAt > 4, Self.distinctWords(foreign) >= 4, Double(foreign.count) >= 0.6 * Double(between.count) {
                 // Ayahs unheard between: the time shared among them.
                 noteInterlude((ayahStart - follow.heardAt) / Double(ayah - follow.ayah), in: &follow)
+            }
+        }
+        // The next ayah straight after this one, nothing else said between, twice in a row
+        // while the card waits at each ayah's end: the reciter goes straight on, and it no
+        // longer waits.
+        if ayah == follow.ayah + 1, follow.waitsBetweenAyahs {
+            if otherSpeechAt.contains(where: { $0 > follow.heardAt + 0.5 && $0 < heardAt }) {
+                ayahsStraightOn = 0
+            } else {
+                ayahsStraightOn += 1
+                if ayahsStraightOn >= 2 {
+                    follow.waitsBetweenAyahs = false
+                    quranInterludes = []
+                    ayahsStraightOn = 0
+                    print("[Undersong] quran: two ayahs straight on, nothing said between: no longer waiting at each ayah's end")
+                }
             }
         }
         let moved = ayah != follow.ayah
@@ -6759,6 +6780,7 @@ final class LyricsSession {
         sungInArabic = false
         quranCardFloor = nil
         otherSpeechAt = []
+        ayahsStraightOn = 0
         recitedAt = nil
         singing.recitationNearby = false
         Theme.quranFont = nil
