@@ -226,6 +226,7 @@ final class TranslationCoordinator {
         if installedPairs[key].map({ $0.ok || Date().timeIntervalSince($0.at) < 30 }) != true {
             let status = await LanguageAvailability().status(from: from, to: to)
             installedPairs[key] = (status == .installed, Date())
+            print("[Undersong] instant translation \(key): \(status == .installed ? "on the phone" : status == .supported ? "not downloaded" : "not offered")")
             if status == .supported { offerDownload(key, from: from, to: to) }
         }
         guard installedPairs[key]?.ok == true else { return nil }

@@ -6339,8 +6339,15 @@ final class LyricsSession {
         }
         if isCaptions, source == .audio { request.speech = true }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
+        let askedAt = SessionClock.now
         do {
             let translated = try await translator.translate(request)
+            #if DEBUG
+            if source == .audio {
+                print(String(format: "[Undersong] full translation of %d lines back in %.2f s (%@)", texts.count, SessionClock.now - askedAt,
+                             translator.lastEngine.map { "\($0)" } ?? "?"))
+            }
+            #endif
             // The listener chose another language while this was on its way: it's translated again.
             guard settings.targetLanguage == target else {
                 print("[Undersong] translated \(translated.count) lines into \(target.rawValue), no longer chosen: not shown")
