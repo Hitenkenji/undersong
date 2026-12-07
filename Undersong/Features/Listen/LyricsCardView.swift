@@ -103,6 +103,15 @@ struct LyricsCardView: View {
                     .multilineTextAlignment(.center)
                     .transition(.opacity)
                     .animation(.easeOut(duration: 0.2), value: preview)
+                // Its translation, made on the phone as the words come.
+                if settings.showTranslation, let meaning = session.livePreviewTranslation {
+                    Text(meaning)
+                        .font(.system(size: 14 * settings.textScale, design: .rounded))
+                        .foregroundStyle(Theme.ink.opacity(0.6))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .transition(.opacity)
+                }
             }
             if session.phase == .following, !session.isCaptions { syncNudger }
             if let source = session.lyricsSource {

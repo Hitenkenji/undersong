@@ -51,14 +51,22 @@ struct KaraokeFullView: View {
                         }
                         // Captions: the words being said right now, faint, until the clearer
                         // line arrives and takes their place.
+                        // Its translation under it, made on the phone as the words come.
                         if session.isCaptions || session.phase == .transcribing, let preview = session.livePreview {
-                            Text(preview)
-                                .font(.system(size: 24 * settings.textScale, weight: .regular, design: .rounded))
-                                .foregroundStyle(Theme.softInk.opacity(0.7))
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                                .id(Self.liveID)
-                                .transition(.opacity)
+                            VStack(spacing: 6) {
+                                Text(preview)
+                                    .font(.system(size: 24 * settings.textScale, weight: .regular, design: .rounded))
+                                    .foregroundStyle(Theme.softInk.opacity(0.7))
+                                if settings.showTranslation, let meaning = session.livePreviewTranslation {
+                                    Text(meaning)
+                                        .font(.system(size: 17 * settings.textScale, design: .rounded))
+                                        .foregroundStyle(Theme.ink.opacity(0.6))
+                                }
+                            }
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .id(Self.liveID)
+                            .transition(.opacity)
                         }
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)

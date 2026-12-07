@@ -19,9 +19,15 @@ final class TranslationCoordinator {
         let lines: [String]
         let source: Locale.Language?
         let target: Locale.Language
+        /// Only asks the listener to download the pair's languages (no lines).
+        var prepare = false
         let continuation: CheckedContinuation<[String], Error>
     }
     private var pending: [Job] = []
+    /// Wakes the session running for `configuration`, which stays open for the next lines
+    /// (a new session for each line cost time on every caption).
+    private var wake: AsyncStream<Void>.Continuation?
+    private var sessionID: UUID?
     private let cloud = CloudTranslator()
 
     enum Route { case onDevice, cloud }
@@ -138,26 +144,111 @@ final class TranslationCoordinator {
         throw CloudTranslator.Failure.notConfigured
     }
 
-    private func onDevice(_ lines: [String], source: Locale.Language?, target: Locale.Language) async throws -> [String] {
+    private func onDevice(_ lines: [String], source: Locale.Language?, target: Locale.Language, prepare: Bool = false) async throws -> [String] {
         try await withCheckedThrowingContinuation { continuation in
-            pending.append(Job(lines: lines, source: source, target: target, continuation: continuation))
+            pending.append(Job(lines: lines, source: source, target: target, prepare: prepare, continuation: continuation))
             if configuration?.source == source && configuration?.target == target {
-                configuration?.invalidate()
+                // The session for this pair is open: it takes the lines at once.
+                if let wake { wake.yield() } else { configuration?.invalidate() }
             } else {
+                // The open session is another pair's: it ends, and this pair's opens.
+                wake?.finish()
+                wake = nil
+                sessionID = nil
                 configuration = TranslationSession.Configuration(source: source, target: target)
             }
         }
     }
 
-    /// Called by `TranslationHost` with a live session for the current configuration.
+    /// Called by `TranslationHost` with a live session for the current configuration. It
+    /// stays open, translating each job as it comes, until the configuration changes.
     func run(_ session: TranslationSession) async {
-        while let index = pending.firstIndex(where: { $0.source == configuration?.source && $0.target == configuration?.target }) {
-            let job = pending.remove(at: index)
-            do {
-                job.continuation.resume(returning: try await Self.translateInVerses(job.lines, session: session))
-            } catch {
-                job.continuation.resume(throwing: error)
+        // The pair this session is for (the configuration may change while it runs).
+        let pair = (source: configuration?.source, target: configuration?.target)
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        wake?.finish()
+        wake = continuation
+        sessionID = id
+        defer {
+            if sessionID == id { wake = nil; sessionID = nil }
+            continuation.finish()
+        }
+        continuation.yield()
+        for await _ in stream {
+            while !Task.isCancelled,
+                  let index = pending.firstIndex(where: { $0.source == pair.source && $0.target == pair.target }) {
+                let job = pending.remove(at: index)
+                do {
+                    if job.prepare {
+                        try await session.prepareTranslation()
+                        job.continuation.resume(returning: [])
+                    } else {
+                        job.continuation.resume(returning: try await Self.translateInVerses(job.lines, session: session))
+                    }
+                } catch {
+                    job.continuation.resume(throwing: error)
+                }
             }
+            if Task.isCancelled || configuration?.source != pair.source || configuration?.target != pair.target { break }
+            // Lines for another pair waited behind these: that pair's session next.
+            if let next = pending.first {
+                wake = nil
+                sessionID = nil
+                configuration = TranslationSession.Configuration(source: next.source, target: next.target)
+                break
+            }
+        }
+    }
+
+    // MARK: Instant
+
+    /// Pairs whose languages are on the phone, checked now and then (a download finishes).
+    private var installedPairs: [String: (ok: Bool, at: Date)] = [:]
+    private var offeredDownload: Set<String> = []
+
+    /// The lines translated on the phone at once: Apple's translator, only for a pair whose
+    /// languages are already downloaded. Never goes online and never waits on the listener
+    /// (nil when it can't, the first time asking once to download the pair).
+    func quick(_ original: [String], source: SongLanguage?, target: SongLanguage) async -> [String]? {
+        var lines = original
+        var spoken = source
+        // As for the full translation: Urdu, Punjabi and romanised Hindi go as Hindi.
+        let script = Script.detect(in: lines.joined(separator: " "))
+        if let lang = spoken, lang.isHindustani, lang != .hindi || script != .devanagari {
+            lines = ScriptConverter.devanagariForTranslation(lines, from: script)
+            spoken = .hindi
+        }
+        guard let language = spoken, language != target,
+              !lines.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
+        let from = Locale.Language(identifier: language.rawValue), to = Locale.Language(identifier: target.rawValue)
+        let key = language.rawValue + ">" + target.rawValue
+        if installedPairs[key].map({ $0.ok || Date().timeIntervalSince($0.at) < 30 }) != true {
+            let status = await LanguageAvailability().status(from: from, to: to)
+            installedPairs[key] = (status == .installed, Date())
+            if status == .supported { offerDownload(key, from: from, to: to) }
+        }
+        guard installedPairs[key]?.ok == true else { return nil }
+        do {
+            return try await onDevice(lines, source: from, target: to)
+        } catch {
+            print("[Undersong] instant translation failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Asks once for the pair's languages (Apple's own sheet), so translations come at once
+    /// from then on. Not in test runs.
+    private func offerDownload(_ key: String, from: Locale.Language, to: Locale.Language) {
+        let asked = "translationDownloadOffered." + key
+        guard !offeredDownload.contains(key), !UserDefaults.standard.bool(forKey: asked),
+              !ProcessInfo.processInfo.environment.keys.contains(where: { $0.hasPrefix("UNDERSONG_") }) else { return }
+        offeredDownload.insert(key)
+        UserDefaults.standard.set(true, forKey: asked)
+        print("[Undersong] instant translation: asking to download \(key)")
+        Task {
+            _ = try? await onDevice([], source: from, target: to, prepare: true)
+            installedPairs[key] = nil
         }
     }
 }

@@ -149,6 +149,7 @@ final class LyricsPiPController: NSObject {
         parts.append(session.shownTime ?? "")
         parts.append(session.lyricsCheck?.rawValue ?? "")
         parts.append(session.livePreview ?? "")
+        parts.append(session.livePreviewTranslation ?? "")
         parts.append("\(session.isCaptions)")
         // The break dots and the "finding your place" wave move: redraw them ~6 times a second.
         parts.append(moving ? "\(Int(now * 6))" : "")
@@ -176,7 +177,10 @@ final class LyricsPiPController: NSObject {
                                time: session.shownTime,
                                check: session.lyricsCheck,
                                credit: session.lyricsCredit,
-                               preview: session.livePreview,
+                               // The words being said, in the language chosen once the phone has
+                               // translated them (the floating card has room for one line).
+                               preview: settings.showTranslation && session.livePreview != nil
+                                   ? session.livePreviewTranslation ?? session.livePreview : session.livePreview,
                                captions: session.isCaptions,
                                settings: settings)
             .frame(width: size.width, height: size.height)

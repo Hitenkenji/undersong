@@ -4311,6 +4311,7 @@ final class LyricsSession {
         self.lyrics = lyrics
         if isCaptions { lastCaptionLine = (line.id, SessionClock.now) }
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+        translateAtOnce(line.id, added: more, before: before)
         keepCaptions()
         Task { await translate(lines: [line.id]) }
         return true
@@ -5870,6 +5871,7 @@ final class LyricsSession {
             self.lyrics = lyrics
             lastCaptionLine = (last, now)
             position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+            translateAtOnce(line.id, added: heard, before: before)
             Task { await translate(lines: [line.id]) }
             return
         }
@@ -5879,6 +5881,7 @@ final class LyricsSession {
         self.lyrics = lyrics
         lastCaptionLine = (line.id, now)
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+        translateAtOnce(line.id, added: heard)
         Task { await translate(lines: [line.id]) }
     }
 
@@ -5911,9 +5914,91 @@ final class LyricsSession {
     /// written online (which takes a few seconds): shown faintly until that line arrives.
     private(set) var livePreview: String?
     private var lastPreviewAt: TimeInterval = 0
+    /// The live words are only those the line just written out gained (it's read further).
+    private var livePreviewExtends = false
+    /// The live words' translation, made on the phone as they're said (nil: none yet, or
+    /// the languages aren't on the phone). The line they settle into gets it at once.
+    private(set) var livePreviewTranslation: String?
+    /// The live words last translated on the phone, and their translation.
+    private var previewMeaning: (text: String, meaning: String)?
+    private var previewTranslatingSince: TimeInterval?
+    /// Lines whose translation is the full translator's for the words they have now (by
+    /// line id): an instant translation never takes its place.
+    private var refinedLineTexts: [Int: String] = [:]
+
+    /// Translates the live words on the phone as they come (one at a time: the words said
+    /// meanwhile go as soon as it's back), so the translation keeps up with the speaker.
+    private func translateLivePreview() {
+        guard let preview = livePreview else {
+            livePreviewTranslation = nil
+            return
+        }
+        // Other words than those translated (not the same words read further): theirs goes.
+        if livePreviewTranslation != nil, let seen = previewMeaning, !preview.hasPrefix(seen.text) { livePreviewTranslation = nil }
+        guard settings.showTranslation, quranFollow == nil else { return }
+        let started = SessionClock.now
+        if let since = previewTranslatingSince, started - since < 3 { return }
+        let target = settings.targetLanguage
+        guard let source = lyrics?.language ?? songLanguage, source != target else { return }
+        // Only the words a line gained: with the line before them, so they read as its sentence.
+        let context = livePreviewExtends ? lyrics?.lines.last?.text : nil
+        previewTranslatingSince = started
+        Task {
+            let lines = await translator.quick(context.map { [$0, preview] } ?? [preview], source: source, target: target)
+            previewTranslatingSince = nil
+            if let meaning = lines?.last?.trimmingCharacters(in: .whitespacesAndNewlines), !meaning.isEmpty,
+               settings.targetLanguage == target {
+                previewMeaning = (preview, meaning)
+                if let live = livePreview, live.hasPrefix(preview) { livePreviewTranslation = meaning }
+                #if DEBUG
+                print(String(format: "[Undersong] live words translated on the phone in %.2f s (%d words)",
+                             SessionClock.now - started, preview.split(separator: " ").count))
+                #endif
+            }
+            if let live = livePreview, live != preview { translateLivePreview() }
+        }
+    }
+
+    /// The live words' phone translation, when it was made for `text` (the words written out).
+    private func instantMeaning(for text: String) -> String? {
+        guard let seen = previewMeaning, TextNormalizer.normalize(seen.text) == TextNormalizer.normalize(text) else { return nil }
+        return seen.meaning
+    }
+
+    /// A line just written out (or grown by `added`) has a translation at once: the live
+    /// words' one when it was made for these words, else Apple's on the phone (a fraction
+    /// of a second). The full translation, online, follows and takes its place.
+    private func translateAtOnce(_ id: Int, added: String, before: LyricLine? = nil) {
+        guard settings.showTranslation, quranFollow == nil, var lyrics,
+              let i = lyrics.lines.firstIndex(where: { $0.id == id }) else { return }
+        let target = settings.targetLanguage
+        guard let source = lyrics.language ?? songLanguage, source != target else { return }
+        let text = lyrics.lines[i].text
+        if let meaning = instantMeaning(for: added) {
+            lyrics.lines[i].translation = [before?.translation, meaning].compactMap { $0 }.joined(separator: " ")
+            self.lyrics = lyrics
+            #if DEBUG
+            print("[Undersong] line written with the live words' translation (at once)")
+            #endif
+            return
+        }
+        let started = SessionClock.now
+        Task {
+            guard let meaning = await translator.quick([text], source: source, target: target)?.first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !meaning.isEmpty,
+                  settings.targetLanguage == target, refinedLineTexts[id] != text, var current = self.lyrics,
+                  let j = current.lines.firstIndex(where: { $0.id == id }), current.lines[j].text == text else { return }
+            current.lines[j].translation = meaning
+            self.lyrics = current
+            #if DEBUG
+            print(String(format: "[Undersong] line translated on the phone %.2f s after it was written", SessionClock.now - started))
+            #endif
+        }
+    }
 
     private func updateLivePreview(at now: TimeInterval) {
         var preview: String?
+        var extends = false
         if phase == .transcribing, quranFollow == nil, now - lastScreenCaptionAt <= 10, let pending = pendingCaption,
            !shownCaptions.contains(where: { $0.key == pending.key }) {
             // The video's own caption as it's being said, before it settles into its line
@@ -5921,6 +6006,7 @@ final class LyricsSession {
             if let last = lastFlushedCaption, pending.key.hasPrefix(last.key + " "), lyrics?.lines.last?.id == last.lineID {
                 let more = pending.text.split(whereSeparator: \.isWhitespace).dropFirst(last.text.split(whereSeparator: \.isWhitespace).count)
                 if !more.isEmpty { preview = more.joined(separator: " ") }
+                extends = true
             } else {
                 preview = pending.text
             }
@@ -5937,7 +6023,11 @@ final class LyricsSession {
             }
             if words.count >= 2, Self.isMeaningful(text) { preview = text }
         }
-        if preview != livePreview { livePreview = preview }
+        if preview != livePreview {
+            livePreview = preview
+            livePreviewExtends = extends
+            translateLivePreview()
+        }
     }
 
     /// Captions: the language the video is spoken in, as Whisper hears it (nil: the
@@ -6203,11 +6293,18 @@ final class LyricsSession {
         // again, or a remix singing the original's words) takes the English it has instead
         // of a new wording.
         if source == .audio {
-            let known = Self.knownTranslations(in: [lyrics] + lyricsToSnapTo)
-            let reused = indices.filter { lyrics.lines[$0].translation == nil && known[lyrics.lines[$0].text] != nil }
+            // Only full translations count (not a line's instant one, made on the phone).
+            var refined = lyrics
+            for k in refined.lines.indices where refinedLineTexts[refined.lines[k].id] != refined.lines[k].text {
+                refined.lines[k].translation = nil
+            }
+            let known = Self.knownTranslations(in: [refined] + lyricsToSnapTo)
+            let reused = indices.filter { (lyrics.lines[$0].translation == nil || refinedLineTexts[lyrics.lines[$0].id] != lyrics.lines[$0].text)
+                && known[lyrics.lines[$0].text] != nil }
             if !reused.isEmpty, var current = self.lyrics, current.source == .audio, self.song?.stableKey == key {
                 for i in reused where current.lines.indices.contains(i) && current.lines[i].text == lyrics.lines[i].text {
                     current.lines[i].translation = known[lyrics.lines[i].text]
+                    refinedLineTexts[current.lines[i].id] = current.lines[i].text
                 }
                 self.lyrics = current
                 indices.removeAll { reused.contains($0) }
@@ -6269,6 +6366,7 @@ final class LyricsSession {
                     continue
                 }
                 current.lines[i].translation = t.meaning
+                if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
                 current.lines[i].note = note?.isEmpty == false ? note : nil
@@ -6765,6 +6863,11 @@ final class LyricsSession {
         openingHeardAt = nil
         nextOpeningHeardAt = nil
         livePreview = nil
+        livePreviewTranslation = nil
+        livePreviewExtends = false
+        previewMeaning = nil
+        previewTranslatingSince = nil
+        refinedLineTexts = [:]
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil
