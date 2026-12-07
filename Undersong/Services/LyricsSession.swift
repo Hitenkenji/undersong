@@ -1269,6 +1269,7 @@ final class LyricsSession {
                    let own = QuranIndex.aligner(near).align(newest, near: follow.ayah - lo, skipAfterPause: QuranIndex.pause),
                    own.matchedWords >= 3, own.confidence >= 0.6, own.lineIndex + lo == follow.ayah,
                    own.wordIndex >= follow.word - 6, own.heardAt > follow.heardAt + 0.5 {
+                    if outrunsVoice(follow, ayah: follow.ayah, word: own.wordIndex, heardAt: own.heardAt) { return }
                     advance(&follow, ayah: follow.ayah, word: own.wordIndex, firstAyah: follow.ayah, heardAt: own.heardAt, index: index)
                     return
                 }
@@ -1322,6 +1323,7 @@ final class LyricsSession {
                 logUnplaced(r, from: follow, why: "not clear enough that far from the place")
                 return
             }
+            if outrunsVoice(follow, ayah: ayah, word: r.wordIndex, heardAt: r.heardAt) { return }
             advance(&follow, ayah: ayah, word: r.wordIndex, firstAyah: first, heardAt: r.heardAt, index: index)
             return
         }
@@ -1471,6 +1473,23 @@ final class LyricsSession {
     /// through about 25 to 30 s of it (three times this) before the captions come back.
     static func unconfirmedInterlude(_ sinceAyah: TimeInterval) -> TimeInterval {
         min(10, max(8, sinceAyah))
+    }
+
+    /// Further on in this ayah or the next than the reciter's voice since the place heard
+    /// could have said, at up to twice their pace (1.6 times, once it's learnt) and 1.5 s
+    /// more: an engine finishing the ayah from memory. Scribe gave the rest of al-Mulk 3,
+    /// fourteen words, for a 4.5 s clip that held four of them, and the 4th ayah showed 6.6 s
+    /// early. Left for the next reply, which says where the reciter is.
+    private func outrunsVoice(_ follow: QuranFollow, ayah: Int, word: Int, heardAt: TimeInterval) -> Bool {
+        guard !follow.waitsBetweenAyahs, ayah <= follow.ayah + 1,
+              let voiced = singing.voicedSeconds(from: follow.heardAt, to: heardAt) else { return false }
+        let letters = follow.letterPlace(ayah: ayah, word: word) - follow.letterPlace(ayah: follow.ayah, word: follow.word)
+        let needed = Double(max(0, letters)) * follow.letterPace
+        let could = voiced * (follow.secondsPerLetter == nil ? 2 : 1.6) + 1.5
+        guard needed > could else { return false }
+        print(String(format: "[Undersong] quran: %d:%d heard, %.1f s of voice on at the pace, with %.1f s of voice since %d:%d: further than said, left for the next reply",
+                     ayah, word, needed, voiced, follow.ayah, follow.word))
+        return true
     }
 
     /// The reciter heard at `ayah` (1-based) and `word` in it, at `heardAt`: the card moves on.
