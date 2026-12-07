@@ -367,6 +367,14 @@ final class RecitationFollowTests: XCTestCase {
         XCTAssertEqual(lettered().predicted(voiced: 2.0, pauses: [pause(1.2, 0.6), pause(1.35, 1.0)]).ayah, 1)
     }
 
+    func testWithAWordLeftAClearPauseEndsTheAyahWhateverThePace() {
+        // Long last words, a word left after the place heard: 1.8 s at the pace. A pause as long
+        // as an end, a moment on, ends it; a breath doesn't.
+        let f = RecitationFollow(surah: 67, ayah: 1, word: 0, heardAt: 0, wordCounts: [2, 2], letters: [[6, 6], [6, 6]])
+        XCTAssertTrue(f.predicted(voiced: 1.0, pauses: [pause(0.6, 2.4)]) == (2, 0))
+        XCTAssertEqual(f.predicted(voiced: 1.0, pauses: [pause(0.6, 0.5)]).ayah, 1)
+    }
+
     func testALongerPauseJustAfterADipIsTheAyahsEnd() {
         // Sudais at al-Mulk 5's last word: a 0.4 s dip in it, then his 0.6 s end a moment on.
         // The next ayah from the end, not from the dip.

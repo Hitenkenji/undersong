@@ -216,7 +216,8 @@ public struct RecitationFollow: Sendable, Equatable {
         } else if let found = endOfAyah(in: firstPlace ? pauses.filter { $0.length >= Self.firstPlaceEndPause } : pauses,
                                          expected: expected, lead: max(0, voiced), marks: marks(in: ayah, from: here, pace: pace),
                                          atLastWord: atLastWord, slower: slower,
-                                         lastWord: Double(letters[safe: ayah - 1]?.last ?? 1) * pace) {
+                                         lastWord: Double(letters[safe: ayah - 1]?.last ?? 1) * pace,
+                                         wordLeft: word >= (letters[safe: ayah - 1]?.count ?? 1) - 2) {
             // The next ayah began when the voice came back after that pause. (A pause more than
             // 12 s of voice on counts too: Ayat al-Kursi's end came 12.1 s after the place
             // last heard in it, and the card waited past it, 3 s into the next ayah.)
@@ -296,12 +297,16 @@ public struct RecitationFollow: Sendable, Equatable {
     /// 0.33 heard, and the card went on 6.9 s early.
     /// `lastWord`: the seconds of voice the ayah's last word takes at the reciter's pace.
     private func endOfAyah(in pauses: [VoicePause], expected: TimeInterval, lead: TimeInterval, fromItsStart: Bool = false,
-                           marks: [TimeInterval] = [], atLastWord: Bool = true, slower: Double = 1, lastWord: TimeInterval = 0) -> VoicePause? {
-        let near = expected < 1.5 && !fromItsStart
+                           marks: [TimeInterval] = [], atLastWord: Bool = true, slower: Double = 1, lastWord: TimeInterval = 0,
+                           wordLeft: Bool = false) -> VoicePause? {
+        // A word or so left: by the pace, or by the words (a slow reciter's long last words:
+        // Husary heard at al-Mulk 2's "العزيز", "الغفور" left, 2.5 s at his pace, and his 2.4 s
+        // pause after it, too soon for halfway, left the card waiting for the next reply, 1.9 s).
+        let near = (expected < 1.5 || wordLeft) && !fromItsStart
         let heard = Self.joined(pauses.filter { $0.at <= lead }, from: near ? -.infinity : expected * 0.85)
         let long = max(1.5, endPause * Self.nearlyAnEndPause), veryLong = veryLongPause
         let breath = max(0.35, endPause * Self.chainedEndPause)
-        if expected < 1.5, !fromItsStart {
+        if near {
             // At its last word, a pause from a little before it (its time is known to a second
             // or so), not a dip in the word itself (`lastWordDip`). Short of it, only a breath
             // or longer once it's been heard: Sudais's 0.39 s one before al-Mulk 9's "ضلال كبير",
