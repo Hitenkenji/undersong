@@ -159,6 +159,51 @@ async function stopTabAudio() {
 
 ext.tabs.onRemoved.addListener((tabId) => { if (tabId === capturedTab) stopTabAudio(); });
 
+// ---------- Pro (Stripe, through the API: backend/src/pro.ts) ----------
+
+Plan.useServer((query) => api("/v1/pro/status", { query: { app: APP.id, ...query }, timeout: 8000 }));
+
+/** What the server says about a subscription, as Plan stores it. */
+const proFrom = (r) => ({ status: r.status, plan: r.plan || null, until: r.until || null, trialEnd: r.trialEnd || null, cancelAtPeriodEnd: !!r.cancelAtPeriodEnd, key: r.key || null });
+
+// App Store rules: in Safari (part of the iPhone, iPad and Mac app) Pro is bought in the app.
+const sellsPro = APP.browser !== "safari";
+
+async function proCheckout(m) {
+  if (!sellsPro) return { error: `In Safari, Pro comes with the ${APP.name} app.` };
+  const plan = m.plan === "monthly" ? "monthly" : "yearly";
+  const reply = await api("/v1/pro/checkout", { method: "POST", json: { app: APP.id, plan, install: await Plan.install() }, timeout: 15000 });
+  if (reply.error) {
+    // The server says this browser is Pro already (paid in another tab, say).
+    if (reply.status === 409) { await Plan.refresh(); return { ok: true, already: true }; }
+    return reply;
+  }
+  await Plan.checkoutStarted();
+  await ext.tabs.create({ url: reply.url });
+  return { ok: true, trial: reply.trial };
+}
+
+async function proLink(m) {
+  const reply = await api("/v1/pro/link", { method: "POST", json: { app: APP.id, install: await Plan.install(), key: m.key }, timeout: 10000 });
+  if (reply.error) return reply;
+  return Plan.setPro(proFrom(reply));
+}
+
+async function proPortal() {
+  const st = await Plan.status();
+  const reply = await api("/v1/pro/portal", { method: "POST", json: { app: APP.id, install: await Plan.install(), key: st.key }, timeout: 15000 });
+  if (reply.error) return reply;
+  await ext.tabs.create({ url: reply.url });
+  return { ok: true };
+}
+
+// Stripe sends people back to the API's /v1/pro/done page: look again as soon as it loads.
+ext.tabs.onUpdated.addListener(async (tabId, change, tab) => {
+  if (change.status !== "complete" || !tab.url) return;
+  const { base } = await server();
+  if (base && tab.url.startsWith(`${base}/v1/pro/done`)) await Plan.refresh();
+});
+
 // ---------- Messages ----------
 
 const handlers = {
@@ -187,7 +232,12 @@ const handlers = {
   "offscreen.clip": (m) => sendToTab(m.tabId, { ...m, type: "clip" }),
   "offscreen.ended": () => stopTabAudio(),
   openOptions: () => ext.runtime.openOptionsPage(),
-  openPro: () => ext.tabs.create({ url: APP.proUrl }),
+  // Plans, checkout and the Pro code live on the settings page.
+  openPro: () => ext.tabs.create({ url: ext.runtime.getURL("options/options.html#plan") }),
+  "pro.checkout": (m) => proCheckout(m),
+  "pro.link": (m) => proLink(m),
+  "pro.portal": () => proPortal(),
+  "pro.refresh": async () => { await Plan.refresh(); return Plan.status(); },
 };
 
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {

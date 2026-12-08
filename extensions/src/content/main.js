@@ -134,7 +134,7 @@
     ui.setPlan(planStatus);
     if (gate && gate.allowed === false) {
       s.blocked = true;
-      ui.setStatus(`You've had today's free ${APP.unit.one}. Go Pro for unlimited ${APP.unit.many}, or come back tomorrow.`, { action: { label: "Go Pro", kind: "pro" } });
+      ui.setStatus(`You've had today's free ${APP.unit.one}. Go Pro for unlimited ${APP.unit.many}, or come back tomorrow.`, { action: { label: planStatus?.trialOffer > 0 && APP.browser !== "safari" ? `Try Pro free for ${planStatus.trialOffer} days` : "Go Pro", kind: "pro" } });
       return;
     }
     if (talk) await startCaptions(s);

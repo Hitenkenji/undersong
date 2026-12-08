@@ -1,7 +1,16 @@
 // A stand-in for the UnderSong API and LRCLIB, with test pages, for the end-to-end test
 // (e2e.mjs). Translations are "EN: <line>", the karaoke spelling "latin: <line>", and every
-// sound clip is "heard" as the same Urdu words.
+// sound clip is "heard" as the same Urdu words. Pro runs the real backend/src/pro.ts against a
+// fake Stripe at /stripe (set up by backend/scripts/stripe-setup.mjs, as Shan would).
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { createFakeStripe, memoryKV } from "../../backend/test/fake-stripe.mjs";
+import { handlePro, proRoute } from "../../backend/src/pro.ts";
+
+const backend = join(dirname(fileURLToPath(import.meta.url)), "../../backend");
 
 export const HEARD = "دل دل پاکستان جان جان پاکستان";
 const URDU = ["السلام علیکم، آج ہم صبر کے بارے میں بات کریں گے۔", "اللہ تعالیٰ صبر کرنے والوں کے ساتھ ہے۔", "یہ قرآن مجید میں کئی جگہ آیا ہے۔", "تو ہمیں مشکل وقت میں صبر کرنا چاہیے۔", "اور شکر بھی ادا کرنا چاہیے۔", "یہی مومن کی نشانی ہے۔", "اب ہم ایک حدیث سنتے ہیں۔", "جزاک اللہ خیراً۔"];
@@ -33,14 +42,36 @@ const page = (title, body, script = "") => `<!doctype html><html><head><meta cha
 <style>body{margin:0;font:16px system-ui;background:#0f0f0f;color:#eee}video{display:block;width:960px;height:540px;background:#222;margin:24px auto}</style></head>
 <body><h1 style="text-align:center;font-weight:600">${title}</h1>${body}<script>${script}</script></body></html>`;
 
-export const log = { translate: [], transcribe: [], lyrics: [] };
+export const log = { translate: [], transcribe: [], lyrics: [], pro: [] };
 
-export function start(port = 8787) {
+export const TOKEN = "test-token";
+
+export async function start(port = 8787) {
+  const origin = `http://localhost:${port}`;
+  const kv = memoryKV();
+  const stripe = createFakeStripe({
+    base: `${origin}/stripe`,
+    deliver: (payload, signature) => fetch(`${origin}/v1/stripe/webhook`, { method: "POST", body: payload, headers: { "stripe-signature": signature } }),
+  });
+  const proEnv = () => ({ STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_WEBHOOK_SECRET: stripe.state.webhookSecret, STRIPE_API_BASE: `${origin}/stripe`, TRANSLATIONS: kv });
+
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, `http://localhost:${port}`);
+    const url = new URL(req.url, origin);
     const body = await new Promise((r) => { const parts = []; req.on("data", (c) => parts.push(c)); req.on("end", () => r(Buffer.concat(parts))); });
     const json = (data, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
     const send = (type, data) => { res.writeHead(200, { "content-type": type }); res.end(data); };
+    if (url.pathname.startsWith("/stripe/")) return stripe.serve(req, res, url.pathname.slice("/stripe".length), body.toString());
+    // As backend/src/index.ts routes them.
+    const pro = proRoute(url, req.method);
+    if (pro) {
+      log.pro.push({ method: req.method, path: url.pathname, token: req.headers["x-undersong-token"] || null });
+      if (!pro.open && req.headers["x-undersong-token"] !== TOKEN) return json({ error: "Unauthorized" }, 401);
+      const headers = Object.fromEntries(["content-type", "stripe-signature", "x-undersong-token"].filter((h) => req.headers[h]).map((h) => [h, req.headers[h]]));
+      const request = new Request(url, { method: req.method, headers, body: req.method === "POST" ? body : undefined });
+      const reply = await handlePro(request, url, proEnv());
+      res.writeHead(reply.status, Object.fromEntries(reply.headers));
+      return res.end(Buffer.from(await reply.arrayBuffer()));
+    }
     switch (url.pathname) {
       case "/health": return json({ ok: true });
       case "/v1/translate": {
@@ -75,7 +106,14 @@ export function start(port = 8787) {
       default: res.writeHead(404); res.end("not found");
     }
   });
-  return new Promise((resolve) => server.listen(port, () => resolve(server)));
+  await new Promise((resolve) => server.listen(port, resolve));
+  // Products, prices, portal and webhook, made by the real setup script.
+  await promisify(execFile)(process.execPath, [join(backend, "scripts/stripe-setup.mjs"), origin], {
+    env: { ...process.env, STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_API_BASE: `${origin}/stripe` },
+  });
+  server.stripe = stripe;
+  server.kv = kv;
+  return server;
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {

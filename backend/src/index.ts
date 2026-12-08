@@ -15,8 +15,9 @@
  * every later play (by anyone) is instant and costs nothing.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { handlePro, proRoute, type ProEnv } from "./pro";
 
-export interface Env {
+export interface Env extends ProEnv {
   /** "workers-ai" (default) or "anthropic". */
   PROVIDER?: string;
   /** Workers AI model id; see https://developers.cloudflare.com/workers-ai/models/ */
@@ -234,6 +235,15 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json({ ok: true });
+    // Pro for the browser extensions (Stripe): see pro.ts. Stripe's webhook and the pages
+    // Checkout returns to can't send the app token; the rest must.
+    const pro = proRoute(url, request.method);
+    if (pro) {
+      if (!pro.open && env.APP_TOKEN && request.headers.get("X-Undersong-Token") !== env.APP_TOKEN) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      return handlePro(request, url, env);
+    }
     const isTranslate = url.pathname === "/v1/translate" && request.method === "POST";
     const isVideo = url.pathname === "/v1/video" && request.method === "GET";
     const isTranscribe = url.pathname === "/v1/transcribe" && request.method === "POST";

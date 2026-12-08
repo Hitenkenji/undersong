@@ -1,14 +1,21 @@
 // Free tier, trial and Pro for the browser extensions: the same rules as the iPhone app
 // (UndersongCore.UsagePolicy). Runs in the background so every tab sees one count.
 //
-// * A 3-day free trial of everything starts when the extension is installed.
 // * Free: 1 new song (UnderSong) or video (Capiche) a day. Replays of it that day are free.
 //   It's counted only after 30 s on screen, so a wrong song never uses up the day.
-// * Pro (monthly or yearly) and the trial: unlimited, with a fair-use cap of 50 new a day.
+// * Pro, monthly or yearly, bought with Stripe (backend/src/pro.ts). As in the app, a first
+//   subscription starts with a 3-day free trial. Pro and the trial: unlimited, with a fair-use
+//   cap of 50 new a day.
+// * In Safari inside the iPhone, iPad or Mac app, the app's own (App Store) subscription counts.
+// * A Pro code from another browser unlocks this one too.
 (() => {
   const KEY = "plan";
   const DAY = 24 * 60 * 60 * 1000;
   const FAIR_USE = 50;
+  /** Pro stays on this long past the paid period while Stripe retries a card (as the server does). */
+  const GRACE = 3 * DAY;
+  /** How often Pro is checked with the server while it looks fine. */
+  const RECHECK = 6 * 60 * 60 * 1000;
 
   const startOfDay = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
@@ -18,14 +25,22 @@
   }
   async function save(plan) { await ext.storage.local.set({ [KEY]: plan }); }
 
+  /** Sets up a new install: its private id (paying links it to the subscription) and, if this
+   *  build has one, a no-card trial. Named for the trial it used to start; safe to call often. */
   async function ensureTrial(now = Date.now()) {
     const plan = await load();
+    let changed = false;
     if (!plan.installedAt) {
       plan.installedAt = now;
-      plan.trialEndsAt = now + APP.pricing.trialDays * DAY;
+      plan.trialEndsAt = now + (APP.pricing.installTrialDays || 0) * DAY;
       plan.uses = [];
-      await save(plan);
+      changed = true;
     }
+    if (!plan.install) {
+      plan.install = crypto.randomUUID();
+      changed = true;
+    }
+    if (changed) await save(plan);
     return plan;
   }
 
@@ -46,18 +61,88 @@
     return pro;
   }
 
+  /** Is this stored subscription Pro now? The same rule as the server's isPro. */
+  function subscribed(pro, now) {
+    if (!pro || !["active", "trialing", "past_due"].includes(pro.status)) return false;
+    return !pro.until || now <= pro.until + GRACE;
+  }
+
+  // ---------- The server ----------
+
+  /** The background sets this: (query) => the server's /v1/pro/status reply. */
+  let remote = null;
+  function useServer(fn) { remote = fn; }
+
+  let checking = null;
+  /** Asks the server about this install's subscription and stores the answer. */
+  async function refresh() {
+    if (!remote) return (await load()).pro || null;
+    if (checking) return checking;
+    checking = (async () => {
+      const plan = await ensureTrial();
+      const reply = await remote({ install: plan.install, key: plan.pro?.key });
+      if (!reply || reply.error) return plan.pro || null; // offline: keep what we knew
+      const fresh = await load();
+      fresh.pro = reply.status === "none" || reply.status === "other-app" ? null : {
+        source: "stripe",
+        status: reply.status,
+        plan: reply.plan || null,
+        until: reply.until || null,
+        trialEnd: reply.trialEnd || null,
+        cancelAtPeriodEnd: !!reply.cancelAtPeriodEnd,
+        key: reply.key || fresh.pro?.key || null,
+      };
+      if (fresh.pro) fresh.pro.checkedAt = Date.now();
+      if (typeof reply.trial === "number") fresh.offer = reply.trial;
+      fresh.checkedAt = Date.now();
+      if (subscribed(fresh.pro, Date.now())) delete fresh.checkoutAt;
+      await save(fresh);
+      return fresh.pro;
+    })().finally(() => { checking = null; });
+    return checking;
+  }
+
+  /** Checks with the server when the stored answer may be out of date. Waits for the answer only
+   *  when it matters (a paid period has run out), never while Pro looks fine. */
+  async function maybeRefresh(plan, now) {
+    if (!remote) return plan;
+    const since = now - (plan.checkedAt || 0);
+    const live = plan.pro && ["active", "trialing", "past_due"].includes(plan.pro.status);
+    // Just back from Stripe's checkout (or still there): look every few seconds.
+    const pending = plan.checkoutAt && now - plan.checkoutAt < 2 * DAY && since > 5000;
+    if (live && plan.pro.until && now > plan.pro.until && since > 60_000) {
+      await Promise.race([refresh(), new Promise((r) => setTimeout(r, 4000))]);
+      return load();
+    }
+    if (pending || (live && since > RECHECK)) refresh().catch(() => {});
+    return plan;
+  }
+
+  // ---------- Rules ----------
+
   async function status(now = Date.now()) {
-    const plan = await ensureTrial(now);
+    let plan = await ensureTrial(now);
+    plan = await maybeRefresh(plan, now);
     const today = (plan.uses || []).filter((u) => u.at >= startOfDay(now));
     const resetsAt = startOfDay(now) + DAY;
+    const sub = subscribed(plan.pro, now) ? plan.pro : null;
     let kind = "free";
-    if (APP.tester || (plan.pro && (!plan.pro.until || plan.pro.until > now)) || (await nativePro())) kind = "pro";
-    else if (plan.trialEndsAt > now) kind = "trial";
+    let trialEndsAt = plan.trialEndsAt || 0;
+    if (sub && sub.status === "trialing" && sub.trialEnd > now) { kind = "trial"; trialEndsAt = sub.trialEnd; }
+    else if (APP.tester || sub || (await nativePro())) kind = "pro";
+    else if (trialEndsAt > now) kind = "trial";
     return {
       kind,
-      plan: plan.pro?.plan || null,
-      trialEndsAt: plan.trialEndsAt,
-      trialDaysLeft: Math.max(0, Math.ceil((plan.trialEndsAt - now) / DAY)),
+      // Stripe's trial turns into the plan by itself; the no-card one just ends.
+      subscribed: !!sub,
+      plan: sub?.plan || null,
+      renewsAt: sub && !sub.cancelAtPeriodEnd ? sub.until : null,
+      endsAt: sub && sub.cancelAtPeriodEnd ? sub.until : null,
+      key: sub?.key || null,
+      trialEndsAt,
+      trialDaysLeft: Math.max(0, Math.ceil((trialEndsAt - now) / DAY)),
+      // Days of free trial a checkout would start with (the server knows if one was used).
+      trialOffer: plan.offer ?? APP.pricing.trialDays,
       usedToday: today.length,
       freeLeft: kind === "free" ? Math.max(0, APP.pricing.freePerDay - today.length) : null,
       resetsAt,
@@ -84,13 +169,23 @@
     return status(now);
   }
 
-  /** Pro from the payment provider (see extensions/README.md, "Selling Pro"). */
+  /** Stores Pro as the server described it (after a Pro code is entered, say). */
   async function setPro(pro) {
     const plan = await ensureTrial();
-    plan.pro = pro;
+    plan.pro = pro ? { source: "stripe", ...pro, checkedAt: Date.now() } : null;
+    plan.checkedAt = Date.now();
     await save(plan);
     return status();
   }
 
-  globalThis.Plan = { ensureTrial, status, decide, count, setPro, COUNT_AFTER: 30 };
+  /** A checkout page was opened: look for the subscription until it shows up. */
+  async function checkoutStarted(now = Date.now()) {
+    const plan = await ensureTrial(now);
+    plan.checkoutAt = now;
+    await save(plan);
+  }
+
+  async function install() { return (await ensureTrial()).install; }
+
+  globalThis.Plan = { ensureTrial, status, decide, count, setPro, refresh, useServer, checkoutStarted, install, COUNT_AFTER: 30 };
 })();

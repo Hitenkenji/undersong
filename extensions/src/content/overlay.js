@@ -261,10 +261,12 @@
       const text =
         st.kind === "pro" ? `${APP.name} Pro: unlimited ${unit.many}.`
         : st.kind === "trial" ? `Free trial: ${st.trialDaysLeft} day${st.trialDaysLeft === 1 ? "" : "s"} left, everything unlocked.`
-        : st.freeLeft > 0 ? `Free: 1 new ${unit.one} a day. Today's is still yours.`
+        : st.freeLeft > 0 ? `Free: ${APP.pricing.freePerDay} new ${unit.one} a day. Today's is still yours.`
         : `Free: today's ${unit.one} is used. A new one at midnight.`;
       $(".plan .text").textContent = text;
-      $(".pro").hidden = st.kind === "pro";
+      // A Stripe trial turns into the plan by itself: nothing to buy.
+      $(".pro").hidden = st.kind === "pro" || !!st.subscribed;
+      if (st.kind === "free" && st.trialOffer > 0 && APP.browser !== "safari") $(".pro").textContent = "Try Pro free";
     }
 
     return {

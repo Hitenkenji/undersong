@@ -16,7 +16,11 @@
     $("step1").textContent = talk
       ? "Open a talk or lecture on YouTube or any video site. The card opens by itself, or click the Capiche button."
       : "Play a song on YouTube, Spotify, SoundCloud or any music site. The card opens by itself, or click the UnderSong button.";
-    $("trial-note").textContent = `Your ${p.trialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${APP.unit.one} a day stays free.`;
+    $("trial-note").textContent = p.installTrialDays
+      ? `Your ${p.installTrialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${APP.unit.one} a day stays free.`
+      : APP.browser === "safari"
+        ? `${p.freePerDay} new ${APP.unit.one} a day is free. Pro, unlimited, comes with the ${APP.name} app.`
+        : `${p.freePerDay} new ${APP.unit.one} a day is free. Pro is unlimited, and starts with a ${p.trialDays}-day free trial.`;
   }
 
   // ---------- Settings ----------
@@ -48,8 +52,20 @@
   paint();
 
   // ---------- Plan ----------
-  async function paintPlan() {
-    const st = await send({ type: "plan.status" });
+  // Pro is sold with Stripe's checkout (backend/src/pro.ts), except in Safari, where the
+  // App Store sells it in the app.
+  const sells = APP.browser !== "safari";
+  let chosen = "yearly"; // as in the app: yearly first, the best value
+  let watching = null;
+  const state = (text) => { $("plan-state").textContent = text || ""; };
+
+  for (const card of document.querySelectorAll("[data-plan]")) {
+    card.addEventListener("click", () => { chosen = card.dataset.plan; paintPlan(); });
+  }
+
+  async function paintPlan(st) {
+    st = st || (await send({ type: "plan.status" }));
+    if (!st) return;
     const words = planWords(st);
     $("plan-kind").textContent = words.kind;
     $("plan-text").textContent = words.text;
@@ -58,12 +74,82 @@
     $("yearly-sub").textContent = `a year: about ${p.yearlyPerMonth} a month`;
     const saving = Math.round((1 - parseFloat(p.yearly.slice(1)) / (12 * parseFloat(p.monthly.slice(1)))) * 100);
     $("save").textContent = `Save ${saving}%`;
-    $("plan-rules").textContent = `Pro is unlimited on every site. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free). New here? The first ${p.trialDays} days are free.`;
-    $("plans").hidden = st?.kind === "pro";
-    $("pro").hidden = st?.kind === "pro";
-    $("pro").textContent = st?.kind === "trial" ? "Keep Pro after the trial" : "Go Pro";
+    for (const card of document.querySelectorAll("[data-plan]")) {
+      const on = card.dataset.plan === chosen;
+      card.classList.toggle("on", on);
+      card.setAttribute("aria-checked", String(on));
+    }
+    const has = st.kind === "pro" || st.subscribed;
+    const offer = st.trialOffer || 0;
+    const price = chosen === "monthly" ? `${p.monthly} a month` : `${p.yearly} a year`;
+    $("buy").hidden = has;
+    $("plans").hidden = !sells;
+    $("pro").hidden = !sells;
+    $("plan-rules").textContent = sells
+      ? `Pro is unlimited on every site. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free).`
+      : `In Safari, Pro comes with the ${APP.name} app on your iPhone, iPad or Mac: subscribe in the app and it unlocks here too. Free: ${p.freePerDay} new ${APP.unit.one} a day.`;
+    $("pro").textContent = offer ? `Start ${offer}-day free trial` : `Subscribe: ${price}`;
+    $("fine-print").textContent = !sells ? "" : offer
+      ? `${offer} days free, then ${price}. Renews automatically: cancel any time in these settings, and you won't be charged if you cancel before the trial ends. Payment is handled by Stripe.`
+      : `${price}, renews automatically. Cancel any time in these settings. Payment is handled by Stripe.`;
+    $("manage").hidden = !(st.subscribed && st.key);
+    $("pro-key").textContent = st.key || "";
+    $("key-hint").textContent = `To unlock ${APP.name} Pro in your other browsers, enter it there (up to 10).`;
+    $("portal-row").hidden = !sells;
+    $("code-entry").hidden = has;
+    if (has && watching) { clearInterval(watching); watching = null; state(st.kind === "trial" ? "Your free trial has started. Enjoy!" : "Pro is unlocked. Thank you!"); }
   }
-  $("pro").addEventListener("click", () => send({ type: "openPro" }));
+
+  // After the checkout opens, look for the subscription every few seconds (up to 30 minutes).
+  function watch() {
+    clearInterval(watching);
+    const until = Date.now() + 30 * 60_000;
+    watching = setInterval(async () => {
+      if (Date.now() > until) { clearInterval(watching); watching = null; return; }
+      paintPlan(await send({ type: "pro.refresh" }));
+    }, 4000);
+  }
+
+  $("pro").addEventListener("click", async () => {
+    $("pro").disabled = true;
+    state("Opening Stripe's checkout…");
+    const reply = await send({ type: "pro.checkout", plan: chosen });
+    $("pro").disabled = false;
+    if (!reply || reply.error) { state(reply?.error || "Couldn't open the checkout."); return; }
+    if (reply.already) { state("This browser has Pro already."); paintPlan(); return; }
+    state("Finish in the checkout tab. This page unlocks Pro by itself once you've paid.");
+    watch();
+  });
+
+  $("portal").addEventListener("click", async () => {
+    $("portal").disabled = true;
+    const reply = await send({ type: "pro.portal" });
+    $("portal").disabled = false;
+    state(reply?.error || "");
+  });
+
+  $("copy-key").addEventListener("click", async () => {
+    await navigator.clipboard.writeText($("pro-key").textContent).catch(() => {});
+    $("copy-key").textContent = "Copied";
+    setTimeout(() => { $("copy-key").textContent = "Copy"; }, 1500);
+  });
+
+  $("code-use").addEventListener("click", async () => {
+    const code = $("code").value.trim();
+    if (!code) return;
+    $("code-use").disabled = true;
+    state("Checking the code…");
+    const reply = await send({ type: "pro.link", key: code });
+    $("code-use").disabled = false;
+    if (!reply || reply.error) { state(reply?.error || "Couldn't check the code."); return; }
+    state(reply.kind === "free" ? "That code's subscription has ended." : "Pro is unlocked in this browser.");
+    paintPlan(reply);
+  });
+
+  // Back from Stripe's pages (checkout, or changes to the subscription): look again.
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible") paintPlan(await send({ type: "pro.refresh" }));
+  });
   paintPlan();
 
   // ---------- Server ----------

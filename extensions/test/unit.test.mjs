@@ -91,20 +91,77 @@ test("resampling 48 kHz to 16 kHz", () => {
   assert.equal(r.push(new Float32Array(4800).fill(0.5)).length, 1600);
 });
 
-test("plan: 3-day trial, then one new song a day", async () => {
+test("plan: one new song a day for free", async () => {
   const day = 24 * 3600 * 1000;
   const t0 = new Date(2026, 11, 8, 10).getTime();
   await Plan.ensureTrial(t0);
-  assert.equal((await Plan.status(t0)).kind, "trial");
-  const later = t0 + 4 * day;
-  const st = await Plan.status(later);
-  assert.equal(st.kind, "free");
+  const st = await Plan.status(t0);
+  assert.equal(st.kind, "free", "no trial without a subscription, as in the app");
   assert.equal(st.freeLeft, 1);
-  assert.equal((await Plan.decide("song-a", later)).allowed, true);
-  await Plan.count("song-a", later);
-  assert.equal((await Plan.decide("song-a", later)).replay, true, "the same song again is free");
-  assert.equal((await Plan.decide("song-b", later)).allowed, false, "a second new song isn't");
-  assert.equal((await Plan.decide("song-b", later + day)).allowed, true, "the next day it is");
-  await Plan.setPro({ plan: "yearly", until: later + 365 * day });
-  assert.equal((await Plan.decide("song-b", later)).allowed, true);
+  assert.equal(st.trialOffer, 3, "a first subscription starts with 3 free days");
+  assert.equal((await Plan.decide("song-a", t0)).allowed, true);
+  await Plan.count("song-a", t0);
+  assert.equal((await Plan.decide("song-a", t0)).replay, true, "the same song again is free");
+  assert.equal((await Plan.decide("song-b", t0)).allowed, false, "a second new song isn't");
+  assert.equal((await Plan.decide("song-b", t0 + day)).allowed, true, "the next day it is");
+  await Plan.setPro({ status: "active", plan: "yearly", until: t0 + 365 * day });
+  assert.equal((await Plan.decide("song-b", t0)).allowed, true);
+});
+
+test("plan: Pro from Stripe, as the server reports it", async () => {
+  for (const k of Object.keys(store)) delete store[k];
+  const day = 24 * 3600 * 1000;
+  const now = Date.now();
+  let reply = { pro: false, status: "none", trial: 3 };
+  const asked = [];
+  Plan.useServer(async (q) => { asked.push(q); return reply; });
+
+  assert.equal((await Plan.status(now)).kind, "free");
+  assert.equal(asked.length, 0, "no subscription and no checkout: no need to ask");
+
+  // Back from checkout with the trial.
+  await Plan.checkoutStarted(now);
+  reply = { pro: true, status: "trialing", plan: "yearly", until: now + 3 * day, trialEnd: now + 3 * day, cancelAtPeriodEnd: false, key: "ABCD-EFGH-JKMN", trial: 0 };
+  await Plan.refresh();
+  assert.match(asked[0].install, /^[0-9a-f-]{36}$/, "asks about this install");
+  let st = await Plan.status(now);
+  assert.equal(st.kind, "trial");
+  assert.equal(st.subscribed, true);
+  assert.equal(st.trialDaysLeft, 3);
+  assert.equal(st.key, "ABCD-EFGH-JKMN");
+  assert.equal(st.trialOffer, 0);
+  assert.equal(store.plan.checkoutAt, undefined, "done looking");
+  assert.equal((await Plan.decide("x", now)).allowed, true);
+
+  // The trial becomes the paid year.
+  reply = { ...reply, status: "active", until: now + 368 * day, trialEnd: null };
+  await Plan.refresh();
+  st = await Plan.status(now + 4 * day);
+  assert.equal(st.kind, "pro");
+  assert.equal(st.renewsAt, now + 368 * day);
+
+  // Offline: what it knew stays.
+  reply = { error: "Couldn't reach the server.", offline: true };
+  await Plan.refresh();
+  assert.equal((await Plan.status(now + 4 * day)).kind, "pro");
+
+  // Cancelled: Pro until the year ends, then (asking the server once it's over) free.
+  reply = { pro: true, status: "active", plan: "yearly", until: now + 368 * day, cancelAtPeriodEnd: true, key: "ABCD-EFGH-JKMN", trial: 0 };
+  await Plan.refresh();
+  st = await Plan.status(now + 4 * day);
+  assert.equal(st.endsAt, now + 368 * day);
+  assert.equal(st.renewsAt, null);
+  reply = { ...reply, pro: false, status: "canceled" };
+  const before = asked.length;
+  st = await Plan.status(now + 369 * day);
+  assert.equal(asked.length, before + 1, "the paid period ran out, so it asked");
+  assert.equal(st.kind, "free");
+  await Plan.status(now + 370 * day);
+  assert.equal(asked.length, before + 1, "and doesn't keep asking about a cancelled plan");
+
+  // Past due past the grace days: free, even without an answer.
+  await Plan.setPro({ status: "past_due", plan: "monthly", until: now - 4 * day });
+  reply = { error: "offline" };
+  assert.equal((await Plan.status(now)).kind, "free");
+  Plan.useServer(null);
 });
