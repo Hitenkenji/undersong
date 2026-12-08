@@ -79,6 +79,8 @@ struct CapicheWatchView: View {
             return
         }
         print("[Undersong] watch: playing \(id), \(Int(video.duration)) s")
+        SimulatedPlay.scriptedWatchPlaying = true
+        defer { SimulatedPlay.scriptedWatchPlaying = false }
         await play(video)
         let end = SimulatedPlay.watchSeconds ?? (video.duration > 0 ? video.duration : .infinity)
         var lastTime = -1.0

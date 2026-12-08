@@ -75,6 +75,8 @@ struct WatchView: View {
             return
         }
         print("[Undersong] watch: playing \(id), \(Int(video.duration)) s")
+        SimulatedPlay.scriptedWatchPlaying = true
+        defer { SimulatedPlay.scriptedWatchPlaying = false }
         await play(video)
         var seeks = SimulatedPlay.watchSeeks
         let end = SimulatedPlay.watchSeconds ?? (video.duration > 0 ? video.duration : .infinity)

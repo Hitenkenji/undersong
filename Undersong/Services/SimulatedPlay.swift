@@ -53,6 +53,9 @@ enum SimulatedPlay {
     static var watchLeaveAt: Double? { environment["UNDERSONG_WATCH_LEAVE"].flatMap(Double.init) }
     /// The scripted video plays muted unless UNDERSONG_WATCH_SOUND=1.
     static var watchMuted: Bool { environment["UNDERSONG_WATCH_SOUND"] != "1" }
+    /// The scripted video is playing now: not a video picked by hand afterwards in the same
+    /// app (launched for a test on a phone, then used as usual).
+    nonisolated(unsafe) static var scriptedWatchPlaying = false
     static var switchTarget: (language: SongLanguage, at: Double)? {
         guard let parts = environment["UNDERSONG_SWITCH_TARGET"]?.split(separator: "@"), parts.count == 2,
               let language = SongLanguage(rawValue: String(parts[0])), let at = Double(parts[1]) else { return nil }
