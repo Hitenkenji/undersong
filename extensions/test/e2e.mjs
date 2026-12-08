@@ -74,13 +74,17 @@ async function waitFor(fn, ms = 15000) {
 
   // Moving it.
   const card = await page.evaluateHandle(() => document.getElementById("capiche-overlay-host").shadowRoot.querySelector(".card"));
+  // Paused, so no new line changes the card's height (it's anchored by its bottom until moved),
+  // and dropped well away from the edges (near one, it settles against it).
+  await page.evaluate(() => document.getElementById("v").pause());
+  await page.waitForTimeout(400);
   const before = await card.boundingBox();
   await page.mouse.move(before.x + 60, before.y + 16);
   await page.mouse.down();
-  await page.mouse.move(before.x - 200, before.y - 250, { steps: 8 });
+  await page.mouse.move(300 + 60, 120 + 16, { steps: 8 });
   await page.mouse.up();
   const after = await card.boundingBox();
-  check(Math.abs(after.x - (before.x - 260)) < 4 && Math.abs(after.y - (before.y - 266)) < 4, `drags anywhere (moved ${Math.round(after.x - before.x)}, ${Math.round(after.y - before.y)})`);
+  check(Math.abs(after.x - 300) < 4 && Math.abs(after.y - 120) < 4, `drags anywhere (from ${Math.round(before.x)}, ${Math.round(before.y)} to ${Math.round(after.x)}, ${Math.round(after.y)})`);
   const saved = await worker.evaluate(() => chrome.storage.local.get("overlay"));
   check(saved.overlay && Math.abs(saved.overlay.x - after.x) < 2, "remembers where it was put");
 

@@ -41,8 +41,8 @@
     }
     const talk = APP.mode === "talk";
     const languageOptions = LANGUAGES.map((l) => `<option value="${l.code}">${l.native === l.name ? l.name : `${l.name} · ${l.native}`}</option>`).join("");
-    const wrap = document.createElement("div");
-    wrap.innerHTML = `
+    // Parsed apart from the page (all of it is the extension's own markup), then brought in.
+    const markup = `
       <div class="card" role="dialog" aria-label="${APP.name}">
         <header class="bar">
           <span class="logo">${ICONS[APP.id]}</span>
@@ -80,7 +80,8 @@
         </section>
         <div class="grip" title="Resize"></div>
       </div>`;
-    root.appendChild(wrap.firstElementChild);
+    const parsed = new DOMParser().parseFromString(markup, "text/html");
+    root.appendChild(document.importNode(parsed.body.firstElementChild, true));
     const $ = (s) => root.querySelector(s);
     const card = $(".card");
 
