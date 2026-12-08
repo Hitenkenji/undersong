@@ -4257,19 +4257,20 @@ final class LyricsSession {
             captionTimes.append(SessionClock.now)
         }
         captionTimes.removeAll { $0 < SessionClock.now - 25 }
-        recentCaptions += readable.map { ($0, SessionClock.now) }
-        recentCaptions.removeAll { $0.at < SessionClock.now - 25 }
+        songCaptions += readable
+        if songCaptions.count > 120 { songCaptions.removeFirst(songCaptions.count - 120) }
         // The video's own captions are the words exactly as sung, in time. When the lyrics
         // found don't fit this video (a remix, or never placed or confirmed), show the
         // captions instead, translated.
         if phase == .following, captionTimes.count >= 3, !readable.isEmpty,
            isRemixVideo || lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20) {
-            if captionsAreATranslation {
-                if !loggedTranslatedCaptions {
-                    loggedTranslatedCaptions = true
-                    print("[Undersong] the video's captions are English, the song isn't: a translation, not the words sung, so the lyrics stay")
-                }
-            } else {
+            // Once seen to be a translation, they stay one for this song (a stretch of the
+            // chorus left in Spanish didn't make them the words: Despacito switched at 3:49).
+            if let key = song?.stableKey, translatedCaptionsSong != key, captionsAreATranslation {
+                translatedCaptionsSong = key
+                print("[Undersong] the video's captions are English, the song isn't: a translation, not the words sung, so the lyrics stay")
+            }
+            if song == nil || translatedCaptionsSong != song?.stableKey {
                 print("[Undersong] the video's captions are flowing and the lyrics don't fit: showing the captions")
                 captionsChosenFor = lastScreenTitle
                 beginTranscribing()
@@ -4288,17 +4289,17 @@ final class LyricsSession {
         }
     }
 
-    /// The caption lines of the last 25 s.
-    private var recentCaptions: [(text: String, at: TimeInterval)] = []
-    private var loggedTranslatedCaptions = false
+    /// The video's caption lines since this song began (the last 120).
+    private var songCaptions: [String] = []
+    /// The song whose video's captions were found to be a translation (see below).
+    private var translatedCaptionsSong: String?
 
     /// The video's captions are English and the lyrics aren't (YouTube's English track on a
     /// Spanish song): a translation, so they say nothing about whether the lyrics fit.
     private var captionsAreATranslation: Bool {
         guard let lyrics, !lyrics.lines.isEmpty else { return false }
         let sung = lyrics.lines.prefix(40).map(\.text).joined(separator: " ")
-        let captions = recentCaptions.map(\.text).joined(separator: " ")
-        return !ScreenTextInterpreter.looksEnglish(sung) && ScreenTextInterpreter.looksEnglish(captions)
+        return !ScreenTextInterpreter.looksEnglish(sung) && ScreenTextInterpreter.looksEnglish(songCaptions.joined(separator: " "))
     }
 
     // MARK: Text that isn't the video's captions
@@ -6117,9 +6118,11 @@ final class LyricsSession {
 
     /// The language words heard are in, for translating them: the one they're said to be
     /// in, unless that's the language translated into and they aren't written in its script
-    /// (an Urdu talk taken for English for a while): then the listener's own.
+    /// (an Urdu talk taken for English for a while): then the listener's own, or English for
+    /// lines plainly in English (an Urdu talk's English captions, translated into Urdu).
     private func languageForTranslating(_ text: String, said: SongLanguage?, target: SongLanguage) -> SongLanguage? {
         guard let said, said == target, Script.detect(in: text) != target.script else { return said }
+        if target != .english, ScreenTextInterpreter.looksEnglish(text) { return .english }
         return settings.listeningLanguages.first { $0 != target }
     }
 
@@ -7032,8 +7035,8 @@ final class LyricsSession {
         videoTitle = nil
         captionsChosenFor = nil
         captionTimes = []
-        recentCaptions = []
-        loggedTranslatedCaptions = false
+        songCaptions = []
+        translatedCaptionsSong = nil
         loggedRemixClock = false
         lastPlayerTimeReading = nil
         videoClockUnreliable = nil

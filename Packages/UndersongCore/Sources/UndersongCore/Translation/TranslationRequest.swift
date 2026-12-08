@@ -66,10 +66,29 @@ public enum TranslationPrompt {
         (for Urdu/Hindi: "dil", "mohabbat", "zindagi"; for Farsi: "eshgh", "del"; for Arabic: "habibi").
         \(request.includePoetic ? "- \"poetic\": a looser version that keeps the feeling and could be sung.\n" : "")\
         \(request.includeNotes ? "- \"note\": only when needed, one short sentence explaining an idiom, poetic reference (ghazal imagery, Sufi terms) or wordplay a literal translation would miss.\n" : "")\
-        Write every "meaning" in \(request.target.displayName), whatever language the lines or these instructions are in.
+        Write every "meaning" in \(request.target.displayName), whatever language the lines or these instructions are in.\(scriptRule(request.target))
         Keep the same number of lines, in order. Never add lines that are not in the input.
         Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}
         """
+    }
+
+    /// " Write it in Urdu script…": the meaning in the target's own letters (an open model
+    /// answered Urdu in Roman Urdu, as its transliteration examples are written).
+    static func scriptRule(_ target: SongLanguage) -> String {
+        let script: String
+        switch target {
+        case .urdu: script = "Urdu script (the Arabic letters Urdu is written in), never Roman Urdu"
+        case .hindi: script = "Devanagari, never Roman Hindi"
+        case .punjabi: script = "Gurmukhi"
+        case .arabic: script = "Arabic script"
+        case .persian: script = "Persian script"
+        case .russian: script = "Cyrillic"
+        case .korean: script = "Hangul"
+        case .chinese: script = "Chinese characters"
+        case .japanese: script = "Japanese script"
+        default: return ""
+        }
+        return " Write it in \(script): only \"transliteration\" is in Latin letters."
     }
 
     public static func user(for request: TranslationRequest) -> String {

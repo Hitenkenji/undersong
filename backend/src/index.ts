@@ -143,15 +143,32 @@ function systemPrompt(req: TranslateRequest): string {
         'set "meaning" to an empty string rather than guessing.'
       : "",
     req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
-    inTarget(to),
+    inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
 }
 
+/** The script each language's meaning is written in, where it isn't Latin letters. Asked a
+ *  talk's English captions in Urdu, the open model answered most lines in Roman Urdu
+ *  ("Humein dil mein Allah Ta'ala ka khauf…"), the way its transliteration examples are written. */
+const TARGET_SCRIPT: Partial<Record<Language, string>> = {
+  ur: "Urdu script (the Arabic letters Urdu is written in), never Roman Urdu",
+  hi: "Devanagari, never Roman Hindi",
+  pa: "Gurmukhi",
+  ar: "Arabic script",
+  fa: "Persian script",
+  ru: "Cyrillic",
+  ko: "Hangul",
+  zh: "Chinese characters",
+  ja: "Japanese script",
+};
+
 /** The listener can switch language mid-song: an open model, its guide's examples in English,
  *  answered Spanish requests in English. */
-function inTarget(to: string): string {
-  return `Write every "meaning" in ${to}, whatever language the lines, the examples or these instructions are in.`;
+function inTarget(target: Language): string {
+  const script = TARGET_SCRIPT[target];
+  return `Write every "meaning" in ${LANGUAGE_NAMES[target]}, whatever language the lines, the examples or these instructions are in.` +
+    (script ? ` Write it in ${script}: only "transliteration" is in Latin letters.` : "");
 }
 
 /** Live captions of speech: a talk, a lecture, a sermon, a video. Talks on Islam are a
@@ -182,7 +199,7 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
     req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
-    inTarget(to),
+    inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
 }
