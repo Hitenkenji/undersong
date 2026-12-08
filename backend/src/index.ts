@@ -386,7 +386,9 @@ async function hashKey(model: string, req: TranslateRequest): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   // t2: answers into other languages than English kept before every prompt said to write
   // in the target language (some Spanish ones came back in English) aren't served again.
-  return (req.target === "en" ? "t1:" : "t2:") + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  // t3: nor ones into a language with its own script, kept before the prompt named it
+  // (Urdu came back in Roman Urdu).
+  return (req.target === "en" ? "t1:" : TARGET_SCRIPT[req.target] ? "t3:" : "t2:") + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function numbered(req: TranslateRequest, indices: number[]): string {

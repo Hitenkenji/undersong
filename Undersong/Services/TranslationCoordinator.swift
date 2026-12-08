@@ -125,6 +125,9 @@ final class TranslationCoordinator {
                     skipped[.freeAI] = "Answered in English, not \(request.target.displayName)"
                 } else if !reply.lines.isEmpty {
                     lastEngine = reply.engine == "anthropic" ? .claude : .freeAI
+                    #if DEBUG
+                    print("[Undersong] online translation answered by \(reply.engine ?? "an unnamed engine")")
+                    #endif
                     return await checked(reply.lines, for: request)
                 } else {
                     skipped[.freeAI] = "Gave no lines"

@@ -6116,6 +6116,19 @@ final class LyricsSession {
         }
     }
 
+    /// `meaning` without an earlier line's meaning it starts with (nearest first), or nil when
+    /// it doesn't start with one, or would be left with almost nothing.
+    static func withoutEarlierMeaning(_ meaning: String, before: [String]) -> String? {
+        let text = meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        for earlier in before {
+            let prior = earlier.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            guard prior.count >= 12, text.hasPrefix(prior) else { continue }
+            let rest = text.dropFirst(prior.count).drop { $0.isWhitespace || $0.isPunctuation }
+            return rest.count >= 6 ? String(rest) : nil
+        }
+        return nil
+    }
+
     /// The language words heard are in, for translating them: the one they're said to be
     /// in, unless that's the language translated into and they aren't written in its script
     /// (an Urdu talk taken for English for a while): then the listener's own, or English for
@@ -6562,13 +6575,21 @@ final class LyricsSession {
                 // reply is a context line's translation again ("Actually, what I find is…" for
                 // "…actually, you're not often at dinner parties"): kept out.
                 // (A short reply can rightly repeat: "Yes." and "Yeah." are both "Sí.")
-                if source == .audio, t.meaning.split(separator: " ").count >= 3,
+                let spoken = source == .audio || source == .captions
+                if spoken, t.meaning.split(separator: " ").count >= 3,
                    let other = current.lines.first(where: { $0.id != current.lines[i].id && $0.translation == t.meaning && $0.text != current.lines[i].text }) {
                     print("[Undersong] translation for line \(i) is line \(other.id)'s again: not shown\(plain ? "" : ", asked again on its own")")
                     if !plain { askedAgain.append(i) }
                     continue
                 }
-                current.lines[i].translation = t.meaning
+                var meaning = t.meaning
+                // Or the line before's meaning again, then this one's (the open model translated
+                // its context too): only this line's own part is kept.
+                if spoken, let trimmed = Self.withoutEarlierMeaning(meaning, before: (max(0, i - 3)..<i).reversed().compactMap { current.lines[$0].translation }) {
+                    print("[Undersong] translation for line \(i) began with an earlier line's: only its own part kept")
+                    meaning = trimmed
+                }
+                current.lines[i].translation = meaning
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
