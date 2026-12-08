@@ -6052,7 +6052,8 @@ final class LyricsSession {
         let started = SessionClock.now
         if let since = previewTranslatingSince, started - since < 3 { return }
         let target = settings.targetLanguage
-        guard let source = lyrics?.language ?? songLanguage, source != target else { return }
+        guard let source = languageForTranslating(preview, said: lyrics?.language ?? songLanguage, target: target),
+              source != target else { return }
         // Only the words a line gained: with the line before them, so they read as its sentence.
         let context = livePreviewExtends ? lyrics?.lines.last?.text : nil
         previewTranslatingSince = started
@@ -6072,6 +6073,14 @@ final class LyricsSession {
         }
     }
 
+    /// The language words heard are in, for translating them: the one they're said to be
+    /// in, unless that's the language translated into and they aren't written in its script
+    /// (an Urdu talk taken for English for a while): then the listener's own.
+    private func languageForTranslating(_ text: String, said: SongLanguage?, target: SongLanguage) -> SongLanguage? {
+        guard let said, said == target, Script.detect(in: text) != target.script else { return said }
+        return settings.listeningLanguages.first { $0 != target }
+    }
+
     /// The live words' phone translation, when it was made for `text` (the words written out).
     private func instantMeaning(for text: String) -> String? {
         guard let seen = previewMeaning, TextNormalizer.normalize(seen.text) == TextNormalizer.normalize(text) else { return nil }
@@ -6085,8 +6094,9 @@ final class LyricsSession {
         guard settings.showTranslation, quranFollow == nil, var lyrics,
               let i = lyrics.lines.firstIndex(where: { $0.id == id }) else { return }
         let target = settings.targetLanguage
-        guard let source = lyrics.language ?? songLanguage, source != target else { return }
         let text = lyrics.lines[i].text
+        guard let source = languageForTranslating(text, said: lyrics.language ?? songLanguage, target: target),
+              source != target else { return }
         if let meaning = instantMeaning(for: added) {
             lyrics.lines[i].translation = [before?.translation, meaning].compactMap { $0 }.joined(separator: " ")
             self.lyrics = lyrics
@@ -6245,6 +6255,14 @@ final class LyricsSession {
         // Urdu and Hindi sound alike: the one the listener reads.
         let listens = settings.listeningLanguages
         heard = SongLanguage.written(heard, for: listens)
+        // What the clip came back as tells too: one "in English" written in Devanagari or
+        // Urdu letters wasn't English (Scribe, asked for English, wrote an Urdu talk in them
+        // for two minutes, all of it left untranslated), nor one "in Urdu" in English letters.
+        if text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }),
+           (heard.script == .latin) != (Script.detect(in: text) == .latin) {
+            print("[Undersong] captions: a clip said to be \(heard.rawValue) came back in \(Script.detect(in: text).rawValue) letters: not counted")
+            return
+        }
         // Once settled, only a sure answer counts (a probe of a quiet stretch comes back
         // as "en 49%" or "hu 50%").
         if let probability, probability < (languageSettled ? 0.7 : 0.5) { return }
@@ -6262,8 +6280,10 @@ final class LyricsSession {
         let twice = heardLanguages.count == 2 && heardLanguages.allSatisfy { $0 == heard }
         if !languageSettled {
             // The first clear answer settles it: the set language heard, or another one
-            // heard surely (or twice).
-            guard heard == current || (probability ?? 0) >= 0.75 || twice else { return }
+            // heard twice in a row. One sure clip of English as a talk began ("You good to
+            // go?") had an Urdu talk taken for English, and left untranslated, for its first
+            // minute and a half.
+            guard heard == current || twice else { return }
             languageSettled = true
             print("[Undersong] captions: spoken in \(heard.rawValue)\(heard == current ? ", as set" : ", not \(current?.rawValue ?? "?")")")
             if heard == current {
@@ -6274,7 +6294,10 @@ final class LyricsSession {
             guard heard != current else { return }
             // Arabic just after a recitation's opening words: a recitation, not a guess.
             let opened = heard == .arabic && openingHeardAt.map { SessionClock.now - $0 < 60 } == true
-            if !opened, !twice {
+            // The language the listener set first, heard fairly surely: back to it at once
+            // (an Urdu clip "84%" was passed over, and Urdu taken for English 75 s more).
+            let ownLanguage = heard == listens.first && (probability ?? 1) >= 0.6
+            if !opened, !twice, !ownLanguage {
                 // One sure clip of another language (someone answering in English): each clip
                 // is heard in its own language again until one settles it.
                 if (probability ?? 0) >= 0.85 {
@@ -6291,6 +6314,15 @@ final class LyricsSession {
         if phase == .transcribing { lyrics?.language = heard }
         if transcriber.language != heard, micPause == nil { transcriber.start(language: heard) }
         updateSinging(at: SessionClock.now)
+        // Lines written while the language was taken for the one translated into, left
+        // without a translation: translated now.
+        if phase == .transcribing, heard != settings.targetLanguage, let lines = lyrics?.lines {
+            let untranslated = lines.indices.filter { lines[$0].translation == nil && !lines[$0].text.isEmpty }
+            if !untranslated.isEmpty {
+                print("[Undersong] captions: translating the \(untranslated.count) lines left untranslated")
+                Task { await translate(lines: Array(untranslated.suffix(40))) }
+            }
+        }
     }
 
     /// The text ends a sentence (a full stop in any of the scripts heard, or a question).
@@ -6399,7 +6431,13 @@ final class LyricsSession {
         var indices = requested.filter { lyrics.lines.indices.contains($0) }
         guard !indices.isEmpty else { return }
         let target = settings.targetLanguage
-        if lyrics.language == target { return }
+        // Said to be in the language translated into: only lines written in another script
+        // (an Urdu talk taken for English for a while) still need it.
+        if lyrics.language == target {
+            guard lyrics.source == .audio else { return }
+            indices = indices.filter { Script.detect(in: lyrics.lines[$0].text) != target.script }
+            guard !indices.isEmpty else { return }
+        }
         let key = song.stableKey
         let source = lyrics.source
         // The same words read the same everywhere: a heard line the song already has (sung
@@ -6427,7 +6465,7 @@ final class LyricsSession {
         isTranslating = true
         defer { isTranslating = false }
         let originalTexts = indices.map { lyrics.lines[$0].text }
-        var sourceLanguage = lyrics.language
+        var sourceLanguage = languageForTranslating(originalTexts.joined(separator: " "), said: lyrics.language, target: target)
         var texts = originalTexts
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
