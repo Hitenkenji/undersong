@@ -1,0 +1,19 @@
+# Xcode
+*.xcodeproj/
+!*.xcodeproj/project.xcworkspace/
+xcuserdata/
+DerivedData/
+*.xcworkspace/xcuserdata/
+.build/
+.swiftpm/
+Packages/UndersongCore/.build/
+# Node
+node_modules/
+.wrangler/
+# macOS
+.DS_Store
+# Browser extensions
+extensions/dist/
+extensions/dist-test/
+extensions/safari/
+extensions/config.local.json

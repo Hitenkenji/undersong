@@ -1,0 +1,104 @@
+# UnderSong and Capiche for Chrome, Firefox and Safari
+
+One WebExtension codebase (`src/`) builds both apps for all three browsers:
+
+| | UnderSong | Capiche |
+|---|---|---|
+| What it does | Song lyrics, translated, with karaoke spelling | Live translated captions for talks, lectures and videos |
+| Words from | 1. lyrics (LRCLIB) timed to the video and checked against the singing, 2. the video's captions, 3. its sound | 1. the video's captions, 2. captions as they appear, 3. its sound |
+| Chrome, Edge, Brave, Opera | `dist/undersong-chrome` | `dist/capiche-chrome` |
+| Firefox (140+) | `dist/undersong-firefox` | `dist/capiche-firefox` |
+| Safari (Mac, and iPhone/iPad with `--ios`) | `dist/undersong-safari` → `safari/UnderSong` | `dist/capiche-safari` → `safari/Capiche` |
+
+Everything that differs between the two apps is in `apps.mjs` (names, mode, sites, prices,
+shortcut). The code reads it as `APP` at runtime.
+
+## Build
+
+```bash
+UNDERSONG_API_BASE=https://undersong-api.<you>.workers.dev UNDERSONG_API_TOKEN=<APP_TOKEN> \
+  node extensions/build.mjs --zip
+```
+
+Or put `{ "apiBase": "...", "apiToken": "..." }` in `extensions/config.local.json` (git ignores
+it). Without an address built in, listeners can set one in the extension's settings page under
+Server. `--app capiche`, `--browser firefox` and `UNDERSONG_TESTER=1` (Pro unlocked, like the
+iPhone app's tester builds) narrow or change a build.
+
+## Try it
+
+- **Chrome**: `chrome://extensions` › Developer mode › Load unpacked › `extensions/dist/undersong-chrome`.
+- **Firefox**: `about:debugging#/runtime/this-firefox` › Load Temporary Add-on › the build's `manifest.json`.
+- **Safari (Mac)**: `bash extensions/scripts/package-safari.sh`, open `extensions/safari/UnderSong/UnderSong.xcodeproj`,
+  pick your team, Run. Then Safari › Settings › Advanced › Show features for web developers, and
+  Develop › Allow Unsigned Extensions, and turn it on in Safari › Settings › Extensions.
+
+Then play a song (UnderSong) or a talk (Capiche) on YouTube. The card opens by itself on the
+sites in `apps.mjs`; on any other page, click the toolbar button and Show the overlay.
+
+## The overlay
+
+- Drag it by any part of it; pull its bottom-right corner to resize. It remembers where it was.
+- Its settings button: see-through (0 to 100%), text size, which lines to show (original,
+  karaoke/Latin letters, translation), translation language, Glass/Night/Daylight looks.
+- The lock lets clicks through to the video underneath while it stays on screen.
+- Minimise turns it into a small pill with the current line. It follows the video into full screen.
+- `Alt+Shift+U` (UnderSong) or `Alt+Shift+C` (Capiche) shows or hides it.
+
+## How it hears a video with no captions
+
+Short clips (8 s for songs, 6 s for talk, as on the iPhone) go to the API's `/v1/transcribe` as
+16 kHz WAV, and what comes back is translated with `/v1/translate`. Nothing is kept.
+
+- **Chrome**: the video's own sound is copied with `captureStream()`, which leaves the page
+  alone. For players that don't allow that (sound from another site, DRM), the popup's
+  **Listen to this tab** hears the whole tab through `chrome.tabCapture` in an offscreen page,
+  and plays it on so nothing goes quiet.
+- **Firefox and Safari** have no tab capture. The `<video>` is routed through Web Audio and on to
+  the speakers, only for sound the page itself serves or streams (YouTube does), since other
+  sound can't be heard that way. If a site gives silence anyway, the extension stops, remembers
+  the site, and suggests captions instead.
+
+For songs, the lyrics are checked against clips of the singing until they line up, then every
+third clip (every clip for remixes, mashups and other edits). A strong match, or two that agree,
+moves the lyrics to where the singer really is, so cut verses, repeated choruses and short edits
+stay in time. Slowed and sped-up versions are stretched by the title and the two lengths, and
+the crowd's timing map for a YouTube video (`/v1/videomap`) is used when there is one. If three
+clips in a row don't match the lyrics, it switches to the video's captions or its sound.
+
+## Plans
+
+The same as the iPhone app: a 3-day free trial of everything from install, then 1 new song
+(UnderSong) or video (Capiche) a day for free, counted after 30 s on screen, replays that day
+free. Pro is $4.99 a month or $34.99 a year, unlimited (fair use 50 new a day). In Safari
+inside the iPhone app, the app's own subscription counts (native messaging).
+
+### Selling Pro (to do before the store listings)
+
+Browser stores don't sell subscriptions, so desktop Pro needs a web checkout (Stripe, Paddle or
+ExtensionPay) at `proUrl` in `apps.mjs`. The extension already has the hook: `Plan.setPro()` in
+`src/lib/plan.js` records `{ plan, until }`. What's missing is a way to confirm a purchase, for
+example a `/v1/license` endpoint on the API that the checkout's webhook fills and the extension
+asks with the buyer's email or code. Until then every listener gets the trial and the free tier.
+
+## Tests
+
+```bash
+node --test extensions/test/unit.test.mjs   # titles, matching, sentences, LRC, clips, plans
+node extensions/test/e2e.mjs                # both Chrome builds in Chromium against a mock API
+```
+
+The end-to-end test plays `test/mock-server.mjs`'s pages: a talk with captions, one with only
+sound, and a song with lyrics. It checks the overlay opens, translates, follows the sound,
+drags, remembers its place, changes transparency, and asks for Pro past the free tier.
+`--shots <dir>` saves screenshots.
+
+## Store checklist
+
+- Chrome Web Store: upload `undersong-chrome-<version>.zip`. Explain `tabCapture` and `offscreen`
+  (hearing a tab the listener chose, to caption it) and the content scripts' sites.
+- Firefox Add-ons: `undersong-firefox-<version>.zip`. The manifest declares
+  `data_collection_permissions: websiteContent` (captions and sound clips go to the API).
+- Safari: archive the Xcode project from `package-safari.sh` and submit to the Mac App Store.
+- All: a privacy policy at `privacyUrl` saying clips and caption text are sent to be translated
+  and are not stored, and that lyrics come from LRCLIB straight to the browser.
