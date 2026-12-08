@@ -113,6 +113,15 @@ final class AudioListener {
 
     func start() throws {
         guard !isRunning else { return }
+        #if DEBUG
+        // A scripted test of the app's own player, muted: the mic would hear only the room
+        // (whoever is near the Mac), never the video, so it stays off.
+        if Self.roomOnly {
+            print("[Undersong] watch test, muted: the mic stays off (it would hear only the room)")
+            isRunning = true
+            return
+        }
+        #endif
         try activateSession()
 
         let input = engine.inputNode
@@ -205,9 +214,17 @@ final class AudioListener {
     }
     #endif
 
+    #if DEBUG
+    private static var roomOnly: Bool { SimulatedPlay.watchID != nil && SimulatedPlay.watchMuted && !SimulatedPlay.feedsMic }
+    #endif
+
     func stop() {
         guard isRunning else { return }
         #if DEBUG
+        if Self.roomOnly {
+            isRunning = false
+            return
+        }
         if SimulatedPlay.feedsMic {
             SimulatedPlay.micFeed = nil
             isRunning = false
