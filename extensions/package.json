@@ -1,0 +1,15 @@
+{
+  "name": "undersong-browser-extensions",
+  "private": true,
+  "version": "1.0.0",
+  "description": "UnderSong and Capiche for Chrome, Firefox and Safari, from one codebase.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "zip": "node build.mjs --zip",
+    "test": "node --test test/unit.test.mjs",
+    "e2e": "node test/e2e.mjs",
+    "lint:firefox": "node build.mjs --browser firefox && npx --yes web-ext@8 lint --source-dir dist/undersong-firefox && npx --yes web-ext@8 lint --source-dir dist/capiche-firefox",
+    "safari": "bash scripts/package-safari.sh"
+  }
+}

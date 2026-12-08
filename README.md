@@ -4,7 +4,8 @@ Floating, synced song translations with karaoke transliteration. Play a song in 
 Spanish, Arabic, Farsi or another language, and Undersong shows each line in the original
 script, its meaning, and how to sing it in Latin letters, floating over the app you're using.
 
-iPhone first (this repo today), then Android and a Chrome extension.
+iPhone and iPad apps (UnderSong, and Capiche for talks and lectures), and browser extensions for
+both on Chrome, Firefox and Safari. Android next.
 
 ## What's here
 
@@ -12,7 +13,8 @@ iPhone first (this repo today), then Android and a Chrome extension.
 |---|---|
 | `Undersong/` | The iPhone app (SwiftUI, iOS 18+) |
 | `UndersongWidgets/` | Live Activity (Lock Screen + Dynamic Island) and a home-screen widget |
-| `UndersongSafari/` | Safari Web Extension: a draggable overlay with adjustable transparency |
+| `UndersongSafari/` | The iPhone app's Safari Web Extension: a draggable overlay with adjustable transparency |
+| `extensions/` | UnderSong and Capiche for Chrome, Firefox and Safari, from one codebase ([extensions/README.md](extensions/README.md)) |
 | `Packages/UndersongCore/` | Shared Swift logic: lyric sync and edit detection, LRC parsing, transliteration, free-tier rules. Builds and tests on Linux too |
 | `backend/` | Tiny translation API (Cloudflare Worker + Claude). Stores no lyrics |
 | `docs/` | Setup guide and Phase 0 test plan |
@@ -58,6 +60,7 @@ Set your team under Signing & Capabilities, pick your iPhone, and run.
 ```bash
 swift test --package-path Packages/UndersongCore   # 29 tests: sync, edits, transliteration, free tier
 npm install --prefix backend && npm run typecheck --prefix backend
+node --test extensions/test/unit.test.mjs && node extensions/test/e2e.mjs   # browser extensions
 ```
 
 ## iPhone limits worth knowing

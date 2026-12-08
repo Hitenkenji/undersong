@@ -1,0 +1,164 @@
+/* The floating card, inside its own shadow root so no page's styles reach it. */
+:host {
+  all: initial;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483646;
+  --ink: #f8f2eb;
+  --soft: rgba(248, 242, 235, 0.68);
+  --faint: rgba(248, 242, 235, 0.42);
+  --saffron: #ffa83d;
+  --rose: #f25c85;
+  --accent: linear-gradient(90deg, var(--saffron), var(--rose));
+  --bg-a: 18, 15, 41;
+  --bg-b: 61, 41, 102;
+  --line: rgba(255, 255, 255, 0.10);
+  --chip: rgba(255, 255, 255, 0.08);
+  --alpha: 0.82;
+  --scale: 1;
+}
+
+* { box-sizing: border-box; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+
+.card {
+  position: absolute;
+  right: 24px;
+  bottom: 96px;
+  width: 400px;
+  min-width: 240px;
+  max-width: calc(100vw - 16px);
+  pointer-events: auto;
+  font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(255, 168, 61, calc(var(--alpha) * 0.16)), transparent 55%),
+    radial-gradient(120% 90% at 100% 100%, rgba(242, 92, 133, calc(var(--alpha) * 0.18)), transparent 55%),
+    linear-gradient(160deg, rgba(var(--bg-a), var(--alpha)), rgba(var(--bg-b), var(--alpha)));
+  -webkit-backdrop-filter: blur(calc(var(--alpha) * 22px)) saturate(1.4);
+  backdrop-filter: blur(calc(var(--alpha) * 22px)) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, calc(0.04 + var(--alpha) * 0.1));
+  border-radius: 22px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, calc(var(--alpha) * 0.42));
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+  transition: box-shadow 0.2s, opacity 0.25s;
+  animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.card.dragging { cursor: grabbing; box-shadow: 0 26px 70px rgba(0, 0, 0, 0.5); }
+@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
+
+/* Text stays readable however see-through the card is. (Text filled with a gradient gets a
+   drop shadow instead: a text shadow would be drawn over its fill.) */
+.card .line, .card .next, .card .status { text-shadow: 0 1px 3px rgba(0, 0, 0, calc(0.75 - var(--alpha) * 0.6)); }
+.card .sweep, .card .translit.plain { text-shadow: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, calc(0.7 - var(--alpha) * 0.6))); }
+
+.card.daylight {
+  --ink: #2a2133;
+  --soft: rgba(42, 33, 51, 0.7);
+  --faint: rgba(42, 33, 51, 0.45);
+  --bg-a: 253, 246, 233;
+  --bg-b: 250, 232, 236;
+  --line: rgba(42, 33, 51, 0.10);
+  --chip: rgba(42, 33, 51, 0.07);
+}
+.card.daylight .line, .card.daylight .next, .card.daylight .status { text-shadow: none; filter: none; }
+.card.night { --bg-a: 10, 10, 14; --bg-b: 24, 22, 32; }
+
+/* ---------- Title bar ---------- */
+.bar { display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px 14px; }
+.logo { width: 22px; height: 22px; flex: none; }
+.titles { flex: 1; min-width: 0; line-height: 1.2; }
+.name { font-size: 11px; font-weight: 800; letter-spacing: 0.02em; background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sub { font-size: 12px; font-weight: 600; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub:empty { display: none; }
+.badge { flex: none; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--chip); color: var(--soft); white-space: nowrap; }
+.badge:empty { display: none; }
+.badge.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--rose); vertical-align: 1px; animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+.icon { all: unset; flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; color: var(--soft); opacity: 0.55; transition: opacity 0.15s, background 0.15s; }
+.icon svg { width: 15px; height: 15px; }
+.card:hover .icon, .icon:focus-visible { opacity: 0.9; }
+.icon:hover { opacity: 1; background: var(--chip); }
+.icon.on { opacity: 1; color: var(--saffron); }
+@media (hover: none) { .icon { opacity: 0.9; } }
+
+/* ---------- Lines ---------- */
+.body { padding: 6px 20px 14px; text-align: center; font-size: calc(15px * var(--scale)); }
+.line { margin: 3px 0; overflow-wrap: anywhere; }
+.line:empty, .next:empty, .note:empty { display: none; }
+.original { font-size: 1.5em; font-weight: 700; line-height: 1.45; letter-spacing: -0.01em; }
+.translit { font-size: 1.07em; font-weight: 650; }
+.translation { font-size: 1.07em; color: var(--ink); opacity: 0.92; }
+.note { font-size: 0.8em; color: var(--soft); font-style: italic; margin-top: 4px; }
+.next { font-size: 0.85em; color: var(--faint); margin-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Karaoke: the line fills with colour as it's sung (--p goes 0 → 100%). */
+.sweep {
+  --p: 100%;
+  background: linear-gradient(90deg, var(--saffron) 0, var(--rose) var(--p), var(--ink) var(--p), var(--ink) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.translit.sweep { background: linear-gradient(90deg, var(--saffron) 0, var(--rose) var(--p), var(--soft) var(--p), var(--soft) 100%); -webkit-background-clip: text; background-clip: text; }
+[dir="rtl"].sweep { background-image: linear-gradient(270deg, var(--saffron) 0, var(--rose) var(--p), var(--ink) var(--p), var(--ink) 100%); }
+.plain { color: var(--ink); }
+.translit.plain { background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+.urdu { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Mehr Nastaliq Web", "Geeza Pro", serif; line-height: 1.85; font-weight: 500; }
+.arabic { font-family: "Geeza Pro", "Noto Naskh Arabic", "Amiri", "Segoe UI", serif; line-height: 1.8; }
+.devanagari { font-family: "Kohinoor Devanagari", "Noto Sans Devanagari", "Nirmala UI", sans-serif; line-height: 1.7; }
+.gurmukhi { font-family: "Gurmukhi MN", "Noto Sans Gurmukhi", "Nirmala UI", sans-serif; line-height: 1.7; }
+
+.change { animation: fadein 0.28s ease-out; }
+@keyframes fadein { from { opacity: 0; transform: translateY(5px); } }
+
+/* ---------- Status ---------- */
+.status { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; color: var(--soft); }
+.status:has(.text:empty):has(.action[hidden]) { display: none; }
+.status .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--faint); border-top-color: var(--saffron); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pill { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 99px; background: var(--accent); color: #1a1230; font-weight: 750; font-size: 12.5px; box-shadow: 0 6px 18px rgba(242, 92, 133, 0.35); }
+.pill:hover { filter: brightness(1.06); }
+.pill.quiet { background: var(--chip); color: var(--ink); box-shadow: none; }
+
+/* ---------- Settings panel ---------- */
+.panel { margin: 0 12px 12px; padding: 12px; border-radius: 16px; background: var(--chip); display: grid; gap: 11px; font-size: 12.5px; cursor: default; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row > span:first-child { width: 92px; flex: none; color: var(--soft); font-weight: 600; }
+.row input[type="range"] { flex: 1; accent-color: var(--rose); }
+.row select { flex: 1; min-width: 0; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.18); color: var(--ink); }
+.card.daylight .row select { background: rgba(255, 255, 255, 0.6); }
+.row select option { color: #222; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+.chip { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 99px; background: var(--chip); color: var(--soft); font-weight: 650; font-size: 11.5px; }
+.chip.on { background: var(--accent); color: #1a1230; }
+.plan { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--soft); }
+.plan .text { flex: 1; }
+
+/* ---------- Minimised ---------- */
+.card.min { width: auto !important; min-width: 0; max-width: 340px; border-radius: 99px; }
+.card.min .bar { padding: 6px 8px 6px 10px; }
+.card.min .titles, .card.min .badge, .card.min .body, .card.min .panel, .card.min .grip,
+.card.min .icon:not(.min-btn):not(.close) { display: none; }
+.card.min .mini { display: block; }
+.mini { display: none; max-width: 230px; font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Click-through: the lines let clicks through to the video; the bar still moves the card. */
+.card.locked { cursor: default; }
+.card.locked .body { pointer-events: none; }
+
+/* Resize from the corner. */
+.grip { position: absolute; right: 4px; bottom: 4px; width: 16px; height: 16px; cursor: nwse-resize; opacity: 0; transition: opacity 0.15s; }
+.grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px; border-right: 2px solid var(--faint); border-bottom: 2px solid var(--faint); border-radius: 0 0 3px 0; }
+.card:hover .grip { opacity: 1; }
+
+@media (max-width: 600px) {
+  .card:not(.moved) { left: 10px !important; right: 10px; width: auto !important; bottom: 76px; }
+}
+@media (prefers-reduced-motion: reduce) { .card, .change { animation: none; } }

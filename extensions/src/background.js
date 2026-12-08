@@ -1,0 +1,210 @@
+// Background for UnderSong's and Capiche's browser extensions (Chrome service worker, Firefox and
+// Safari event page). It talks to the UnderSong API and LRCLIB for the overlay (pages can't, as
+// another origin), keeps the free-tier count, and in Chrome hears a tab's sound through an
+// offscreen page when the listener asks it to.
+if (typeof importScripts === "function" && !globalThis.APP) {
+  importScripts("config.js", "lib/ext.js", "lib/languages.js", "lib/plan.js");
+}
+
+// ---------- API ----------
+
+async function server() {
+  const { server } = await ext.storage.local.get("server");
+  return {
+    base: String(server?.base || APP.apiBase || "").trim().replace(/\/+$/, ""),
+    token: String(server?.token || APP.apiToken || "").trim(),
+  };
+}
+
+async function api(path, { method = "GET", query = {}, json, body, contentType, timeout = 25000 } = {}) {
+  const { base, token } = await server();
+  if (!base) return { error: "The translation server isn't set. Add it in the extension's settings.", code: "no-server" };
+  const url = new URL(base + path);
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  const headers = {};
+  if (token) headers["X-Undersong-Token"] = token;
+  if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
+  else if (contentType) headers["Content-Type"] = contentType;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const r = await fetch(url, { method, headers, body, signal: controller.signal });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return { error: data.error || `The server said ${r.status}.`, status: r.status };
+    return data;
+  } catch (e) {
+    return { error: e?.name === "AbortError" ? "The server took too long." : "Couldn't reach the server.", offline: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Translations already made this session (the API caches them for everyone too).
+const translated = new Map();
+async function translate(request) {
+  const key = JSON.stringify(request);
+  if (translated.has(key)) return translated.get(key);
+  const reply = await api("/v1/translate", { method: "POST", json: request });
+  if (!reply.error) {
+    translated.set(key, reply);
+    if (translated.size > 400) translated.delete(translated.keys().next().value);
+  }
+  return reply;
+}
+
+function fromBase64(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+const transcribe = ({ b64, query }) =>
+  api("/v1/transcribe", { method: "POST", query, body: fromBase64(b64), contentType: "audio/wav", timeout: 20000 });
+
+// ---------- Lyrics (LRCLIB, fetched by the listener's browser; our server never sees them) ----------
+
+const LRCLIB_HEADERS = { "Lrclib-Client": `${APP.name} browser extension ${APP.version} (https://undersong.app)` };
+
+async function lyrics({ title, artist, duration, rate }) {
+  const q = new URLSearchParams({ track_name: title, artist_name: artist || "" });
+  // The original's length: a slowed or sped-up video is longer or shorter than the song.
+  const songLength = duration ? duration * (rate || 1) : null;
+  if (songLength && artist) {
+    const exact = new URLSearchParams(q);
+    exact.set("duration", String(Math.round(songLength)));
+    const r = await fetch(`${APP.lyricsBase}/api/get?${exact}`, { headers: LRCLIB_HEADERS }).catch(() => null);
+    if (r?.ok) {
+      const record = await r.json();
+      if (record?.syncedLyrics || record?.plainLyrics) return record;
+    }
+  }
+  const tries = [q, new URLSearchParams({ q: `${artist || ""} ${title}`.trim() })];
+  for (const params of tries) {
+    const r = await fetch(`${APP.lyricsBase}/api/search?${params}`, { headers: LRCLIB_HEADERS }).catch(() => null);
+    if (!r?.ok) continue;
+    const results = (await r.json()).filter((x) => !x.instrumental && (x.syncedLyrics || x.plainLyrics));
+    if (!results.length) continue;
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const score = (x) =>
+      (x.syncedLyrics ? 3 : 0) +
+      (norm(x.trackName) === norm(title) ? 3 : norm(x.trackName).includes(norm(title)) ? 1 : 0) +
+      (artist && norm(x.artistName).includes(norm(artist).slice(0, 6)) ? 2 : 0) -
+      (songLength && x.duration ? Math.min(4, Math.abs(x.duration - songLength) / 6) : 0);
+    return results.sort((a, b) => score(b) - score(a))[0];
+  }
+  return null;
+}
+
+// ---------- The overlay on a tab ----------
+
+async function sendToTab(tabId, message) {
+  try { return await ext.tabs.sendMessage(tabId, message); } catch { return null; }
+}
+
+/** Shows the overlay on a tab, adding it first on a site it doesn't start on by itself. */
+async function show(tabId, type = "show") {
+  let reply = await sendToTab(tabId, { type });
+  if (reply) return reply;
+  try {
+    await ext.scripting.executeScript({ target: { tabId }, files: APP.contentScripts });
+  } catch (e) {
+    return { error: "This page can't show the overlay (browser pages and the extension stores are off limits)." };
+  }
+  reply = await sendToTab(tabId, { type: "show" });
+  return reply || { error: "The overlay didn't start on this page." };
+}
+
+// ---------- The tab's own sound (Chrome: tabCapture in an offscreen page) ----------
+
+let capturedTab = null;
+
+async function ensureOffscreen() {
+  const contexts = ext.runtime.getContexts ? await ext.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] }) : [];
+  if (contexts.length) return;
+  await ext.offscreen.createDocument({
+    url: "offscreen/offscreen.html",
+    reasons: ["USER_MEDIA"],
+    justification: `Hear the tab's sound so ${APP.name} can write out and translate what's ${APP.mode === "song" ? "sung" : "said"}.`,
+  });
+}
+
+async function startTabAudio(tabId) {
+  if (!ext.tabCapture || !ext.offscreen) return { error: "unsupported" };
+  if (capturedTab === tabId) return { ok: true, already: true };
+  if (capturedTab !== null) await stopTabAudio();
+  try {
+    const streamId = await ext.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    await ensureOffscreen();
+    const reply = await ext.runtime.sendMessage({ target: "offscreen", type: "start", streamId, tabId, mode: APP.mode });
+    if (reply?.error) return reply;
+    capturedTab = tabId;
+    await ext.storage.session?.set({ capturedTab });
+    await sendToTab(tabId, { type: "tabAudio", on: true });
+    return { ok: true };
+  } catch (e) {
+    return { error: String(e?.message || e) };
+  }
+}
+
+async function stopTabAudio() {
+  const tabId = capturedTab;
+  capturedTab = null;
+  await ext.storage.session?.set({ capturedTab: null });
+  try { await ext.runtime.sendMessage({ target: "offscreen", type: "stop" }); } catch {}
+  try { await ext.offscreen?.closeDocument(); } catch {}
+  if (tabId !== null) await sendToTab(tabId, { type: "tabAudio", on: false });
+  return { ok: true };
+}
+
+ext.tabs.onRemoved.addListener((tabId) => { if (tabId === capturedTab) stopTabAudio(); });
+
+// ---------- Messages ----------
+
+const handlers = {
+  translate: (m) => translate(m.request),
+  transcribe: (m) => transcribe(m),
+  videomap: (m) => api("/v1/videomap", { query: { id: m.id }, timeout: 8000 }),
+  lyrics: (m) => lyrics(m.song).catch(() => null),
+  "plan.status": () => Plan.status(),
+  "plan.decide": (m) => Plan.decide(m.key),
+  "plan.count": (m) => Plan.count(m.key),
+  "server.check": async () => {
+    const { base } = await server();
+    if (!base) return { ok: false, error: "No server set." };
+    try { return { ok: (await fetch(base + "/health")).ok }; } catch { return { ok: false, error: "Couldn't reach it." }; }
+  },
+  show: (m) => show(m.tabId, "show"),
+  toggle: (m) => show(m.tabId, "toggle"),
+  "tabAudio.start": (m) => startTabAudio(m.tabId),
+  "tabAudio.stop": () => stopTabAudio(),
+  "tabAudio.state": async (m, sender) => {
+    if (capturedTab === null && ext.storage.session) capturedTab = (await ext.storage.session.get("capturedTab")).capturedTab ?? null;
+    const tabId = m.tabId ?? sender.tab?.id;
+    return { supported: !!(ext.tabCapture && ext.offscreen), on: capturedTab !== null && capturedTab === tabId };
+  },
+  // Sound heard by the offscreen page, for the tab it came from.
+  "offscreen.clip": (m) => sendToTab(m.tabId, { ...m, type: "clip" }),
+  "offscreen.ended": () => stopTabAudio(),
+  openOptions: () => ext.runtime.openOptionsPage(),
+  openPro: () => ext.tabs.create({ url: APP.proUrl }),
+};
+
+ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.target === "offscreen") return false;
+  const handler = handlers[msg?.type];
+  if (!handler) return false;
+  Promise.resolve(handler(msg, sender)).then(sendResponse, (e) => sendResponse({ error: String(e?.message || e) }));
+  return true;
+});
+
+ext.commands?.onCommand.addListener(async (command) => {
+  if (command !== "toggle-overlay") return;
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id !== undefined) show(tab.id, "toggle");
+});
+
+ext.runtime.onInstalled.addListener(async ({ reason }) => {
+  await Plan.ensureTrial();
+  if (reason === "install") ext.tabs.create({ url: ext.runtime.getURL("options/options.html#welcome") });
+});
