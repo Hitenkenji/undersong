@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UndersongCore
 
 /// The app's one YouTube player, kept on screen whichever tab is showing, so leaving the
@@ -48,6 +49,41 @@ struct PlayerSlot: View {
     }
 }
 
+/// The Watch tab: the video, then what's said in it, one above the other; side by side on a
+/// wide screen held sideways (an iPad in landscape), where a video the full width would
+/// fill the screen and leave the words no room.
+struct WatchLayout<Video: View, Words: View>: View {
+    private let video: Video
+    private let words: Words
+
+    init(@ViewBuilder video: () -> Video, @ViewBuilder words: () -> Words) {
+        self.video = video()
+        self.words = words()
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if proxy.size.width >= 900, proxy.size.width > proxy.size.height * 1.1 {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        video
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: proxy.size.width * 0.55)
+                    VStack(spacing: 0) { words }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    video
+                    words
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+            }
+        }
+    }
+}
+
 extension View {
     /// The tabs' root: hosts the player over every tab (see `PlayerDock`).
     func hostsPlayer(_ dock: PlayerDock, open: @escaping () -> Void, close: @escaping () -> Void) -> some View {
@@ -84,6 +120,10 @@ private struct PlayerDockHost: ViewModifier {
     let dock: PlayerDock
     let open: () -> Void
     let close: () -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// An iPad at full width keeps its tabs at the top: the small player goes at the bottom.
+    private var tabsOnTop: Bool { UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular }
 
     func body(content: Content) -> some View {
         content.overlay {
@@ -135,6 +175,10 @@ private struct PlayerDockHost: ViewModifier {
         let origin = proxy.frame(in: .global).origin
         if let slot = dock.slot { return slot.offsetBy(dx: -origin.x, dy: -origin.y) }
         let width = min(proxy.size.width - 24, PlayerDock.miniHeight * 16 / 9)
+        if tabsOnTop {
+            let bottom = proxy.size.height - max(proxy.safeAreaInsets.bottom, 20)
+            return CGRect(x: (proxy.size.width - width) / 2, y: bottom - 10 - PlayerDock.miniHeight, width: width, height: PlayerDock.miniHeight)
+        }
         // Above the tab bar, wherever it starts; if that isn't known yet, where it usually is.
         let usual = proxy.size.height - max(proxy.safeAreaInsets.bottom, 34) - 62
         let measured = dock.barTop.map { $0 - origin.y }

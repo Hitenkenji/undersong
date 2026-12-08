@@ -92,6 +92,7 @@ struct TranscriptView: View {
                     }
                 }
                 .padding(20)
+                .readableWidth()
             }
         }
         .navigationTitle(saved.title)

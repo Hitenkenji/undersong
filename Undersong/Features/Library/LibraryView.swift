@@ -106,6 +106,7 @@ struct SongDetailView: View {
                 }
             }
             .padding(24)
+            .readableWidth()
         }
         .background(GlowBackground())
         .navigationTitle(song.title)

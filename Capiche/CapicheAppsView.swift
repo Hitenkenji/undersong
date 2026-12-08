@@ -79,6 +79,7 @@ struct CapicheAppsView: View {
                         preview
                     }
                     .padding(20)
+                    .readableWidth()
                 }
             }
             .navigationTitle("Apps")

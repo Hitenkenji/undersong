@@ -45,6 +45,7 @@ struct OnboardingView: View {
         }
         // The same margins as the screens after it.
         .padding(.horizontal, 28)
+        .readableWidth(560)
     }
 }
 
@@ -96,6 +97,7 @@ private struct LanguagesStep: View {
             Spacer().frame(height: 60)
         }
         .padding(.horizontal, 28)
+        .readableWidth(560)
     }
 }
 
@@ -163,6 +165,7 @@ private struct DemoStep: View {
             Spacer().frame(height: 60)
         }
         .padding(.horizontal, 28)
+        .readableWidth(560)
         .onReceive(timer) { _ in withAnimation(.spring(duration: 0.6)) { index = (index + 1) % demo.count } }
     }
 }
@@ -187,6 +190,7 @@ private struct CaptionsStep: View {
             Spacer().frame(height: 60)
         }
         .padding(.horizontal, 28)
+        .readableWidth(560)
     }
 }
 
@@ -220,6 +224,7 @@ private struct MicrophoneStep: View {
             Spacer().frame(height: 60)
         }
         .padding(.horizontal, 28)
+        .readableWidth(560)
     }
 
     private func point(_ icon: String, _ text: String) -> some View {

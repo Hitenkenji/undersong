@@ -40,6 +40,7 @@ struct ListenView: View {
                         }
                     }
                     .padding(20)
+                    .readableWidth()
                 }
             }
             .navigationTitle("UnderSong")

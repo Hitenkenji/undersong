@@ -61,6 +61,7 @@ struct CapicheHome: View {
                         }
                     }
                     .padding(20)
+                    .readableWidth()
                 }
             }
             .navigationTitle("Capiche")

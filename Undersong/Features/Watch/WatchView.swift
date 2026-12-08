@@ -203,13 +203,14 @@ struct WatchView: View {
     // MARK: Watching
 
     private func watching(_ video: EmbeddedVideo) -> some View {
-        VStack(spacing: 0) {
+        WatchLayout {
             // The player shows here (see PlayerDock), with the app's own play button under it.
             PlayerSlot()
             PlayerControlsRow(player: player, video: video)
             if let problem = player.problem {
                 Text(problem).font(.footnote).foregroundStyle(Theme.softInk).padding()
             }
+        } words: {
             if session.timingTaps != nil {
                 // Done plays the timed part back, a few seconds before its first line.
                 TimingView(player: player) { start in

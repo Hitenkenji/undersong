@@ -81,6 +81,7 @@ struct KaraokeFullView: View {
                         Color.clear.frame(height: 300)
                     }
                     .padding(.horizontal, 24)
+                    .readableWidth(760)
                 }
                 .scrollIndicators(.hidden)
                 .onScrollPhaseChange { _, phase in

@@ -270,7 +270,7 @@ struct CapicheWatchView: View {
     // MARK: Watching
 
     private func watching(_ video: EmbeddedVideo) -> some View {
-        VStack(spacing: 0) {
+        WatchLayout {
             // The player shows here (see PlayerDock), with the app's own play button under it.
             PlayerSlot()
             PlayerControlsRow(player: player, video: video)
@@ -292,6 +292,7 @@ struct CapicheWatchView: View {
                 .buttonStyle(SecondaryButtonStyle())
                 .padding(.top, 10)
             }
+        } words: {
             if session.lyrics?.lines.isEmpty == false {
                 KaraokeFullView(embedded: true)
             } else {
