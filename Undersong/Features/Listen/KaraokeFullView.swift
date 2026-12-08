@@ -200,6 +200,12 @@ struct KaraokeFullView: View {
                 Text(tr).font(.system(size: (current ? 18 : 14) * settings.textScale, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(current ? 0.9 : 0.4))
             }
+            // An ayah a talk quoted: where it is in the Quran.
+            if let note = line.note, note.hasPrefix("Quran ") {
+                Label(note, systemImage: "book")
+                    .font(.system(size: 12 * settings.textScale, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.softInk.opacity(current ? 0.8 : 0.5))
+            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)

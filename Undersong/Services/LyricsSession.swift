@@ -1614,6 +1614,12 @@ final class LyricsSession {
         // with it, so it isn't Al-Fatiha until Al-Fatiha goes on. (Placed at 1:1, Al-Mulk's
         // first ayah, heard next, took 4 s more to place as a change of surah.)
         if m.surah == 1, m.ayah <= 1, quranFollow?.surah != 1 { return }
+        // A talk quoting the Quran: just the ayahs quoted, in the transcript. Many ayahs one
+        // after another with nothing said between are a recitation: its surah, followed.
+        if quranFollow == nil, inTalk, quoteRun.surah != m.surah || quoteRun.count < Self.quoteRunIsRecitation {
+            showQuote(m, at: now)
+            return
+        }
         // The surah just left, heard again from the next ayah or two: what came between was
         // said between ayahs (a translation read after each, or a talk on them). The
         // captions of it stay in the transcript, after the ayahs heard before.
@@ -1731,6 +1737,104 @@ final class LyricsSession {
         lyrics = current
     }
 
+    // MARK: The Quran quoted in a talk
+
+    /// Ayahs quoted lately in a talk, so the words still being heard don't add them again.
+    private var quotedAyahs: [(surah: Int, ayah: Int, at: TimeInterval)] = []
+    /// Ayahs of one surah quoted one after another, nothing said between them.
+    private var quoteRun: (surah: Int, count: Int) = (0, 0)
+    /// That many ayahs straight on, nothing said between, are a recitation, not a quote.
+    static let quoteRunIsRecitation = 6
+
+    /// A talk is going on (what's said written out, not a recitation video): the Quran
+    /// quoted in it shows as just the ayahs quoted, not the whole surah.
+    private var inTalk: Bool {
+        guard isCaptions, phase == .transcribing, spokenLanguage != .arabic, surahsInTitle.isEmpty else { return false }
+        let spoken = (lyrics?.lines ?? []).filter { $0.note?.hasPrefix("Quran ") != true }.count
+        return spoken >= 3 || religiousTalk && spoken >= 1
+    }
+
+    static func quoteNote(surah: Int, ayah: Int) -> String { "Quran \(surah):\(ayah)" }
+
+    static func isQuote(_ line: LyricLine, surah: Int, ayah: Int) -> Bool {
+        let key = quoteNote(surah: surah, ayah: ayah)
+        return line.note == key || line.note?.hasPrefix(key + " ") == true
+    }
+
+    /// Words heard (a line written out) that are mostly the Quran's.
+    private func mostlyQuran(_ text: String) -> Bool {
+        guard let index = quranIndex else { return false }
+        let words = text.split(whereSeparator: \.isWhitespace).map { HeardWord(text: String($0), time: 0) }
+        return words.count >= 4 && index.quranicShare(words) >= 0.65
+    }
+
+    /// A talk quotes the Quran: the ayahs quoted join the transcript, in the mushaf's script
+    /// with the trusted translation, in place of the quote as it was heard. The surah's
+    /// next ayahs, quoted on, join it too.
+    private func showQuote(_ m: QuranIndex.Match, at now: TimeInterval) {
+        guard var captions = lyrics, let plain = quranIndex?.lyrics(surah: m.surah) else { return }
+        quotedAyahs.removeAll { now - $0.at > 120 }
+        let heardAt = m.heardAt ?? cloudWords.last?.time ?? now
+        let ayahs = (min(m.firstAyah, m.ayah)...m.ayah).filter { a in
+            plain.lines.indices.contains(a - 1) && !quotedAyahs.contains { $0.surah == m.surah && $0.ayah == a }
+        }
+        // Where the quote is: its next ayahs, quoted on, are looked for from here.
+        let left = quranLeft?.surah == m.surah ? quranLeft : nil
+        quranLeft = (m.surah, max(m.ayah, left?.ayah ?? 0), max(heardAt, left?.heardAt ?? heardAt), now)
+        guard !ayahs.isEmpty else { return }
+        // The quote as it was heard, just written out: the ayahs take its place.
+        var dropped = 0
+        while dropped < 4, let last = captions.lines.last, last.note?.hasPrefix("Quran ") != true, mostlyQuran(last.text) {
+            captions.lines.removeLast()
+            dropped += 1
+        }
+        var ids: [Int] = []
+        for a in ayahs {
+            let line = LyricLine(id: captions.lines.count, start: nil, text: plain.lines[a - 1].text,
+                                 note: Self.quoteNote(surah: m.surah, ayah: a), source: .audio)
+            captions.lines.append(line)
+            ids.append(line.id)
+            quotedAyahs.append((m.surah, a, now))
+        }
+        lyrics = captions
+        lastCaptionLine = nil
+        lastFlushedCaption = nil
+        if let last = captions.lines.last { position = .init(lineIndex: last.id, lineProgress: 1, wordIndex: last.words.count - 1) }
+        quoteRun = quoteRun.surah == m.surah ? (m.surah, quoteRun.count + ayahs.count) : (m.surah, ayahs.count)
+        print("[Undersong] quran: the talk quotes \(m.surah):\(ayahs.map(String.init).joined(separator: ",")) (\(m.matchedWords) words, \(Int(m.confidence * 100))%): "
+              + "the ayahs shown, not the whole surah" + (dropped > 0 ? ", in place of \(dropped) lines heard" : "")
+              + (SimulatedPlay.isOn ? String(format: " at %.1f s", SimulatedPlay.elapsed) : ""))
+        keepCaptions()
+        Task { await fillQuote(surah: m.surah, ayahs: ayahs, ids: ids) }
+    }
+
+    /// The quoted ayahs in the chosen font, with the surah's name, their trusted translation
+    /// and their transliteration (the translator's, when there's none in the language chosen).
+    private func fillQuote(surah: Int, ayahs: [Int], ids: [Int]) async {
+        let font = settings.quranFont
+        let target = settings.targetLanguage
+        async let info = quranLibrary.surah(surah)
+        async let texts = quranLibrary.ayahs(surah: surah, font: font)
+        async let meaning = quranLibrary.translation(surah: surah, into: target)
+        async let latin = quranLibrary.transliteration(surah: surah)
+        let (name, text, translation, transliteration) = await (info, texts, meaning, latin)
+        guard settings.targetLanguage == target, var current = lyrics else { return }
+        var untranslated: [Int] = []
+        for (a, id) in zip(ayahs, ids) {
+            guard let i = current.lines.firstIndex(where: { $0.id == id }), Self.isQuote(current.lines[i], surah: surah, ayah: a) else { continue }
+            func at(_ list: [String]?) -> String? { list.flatMap { $0.indices.contains(a - 1) ? $0[a - 1] : nil } }
+            let meant = at(translation)
+            let line = LyricLine(id: id, start: nil, text: at(text) ?? current.lines[i].text, translation: meant,
+                                 transliteration: at(transliteration),
+                                 note: Self.quoteNote(surah: surah, ayah: a) + (name.map { " · \($0.name)" } ?? ""), source: .audio)
+            current.lines[i] = line
+            if meant != nil { refinedLineTexts[id] = line.text } else { untranslated.append(id) }
+        }
+        lyrics = current
+        keepCaptions()
+        if !untranslated.isEmpty, target != .arabic { await translate(lines: untranslated) }
+    }
+
     /// The Quran font was changed in settings: show the surah in it.
     func quranFontChanged() {
         guard let follow = quranFollow else { return }
@@ -1747,7 +1851,9 @@ final class LyricsSession {
             if let previous = recited.last, ayah - previous > 1, ayah - previous <= 4 { recited += (previous + 1)..<ayah }
             recited.append(ayah)
         }
-        for ayah in recited where surahLines.indices.contains(ayah - 1) {
+        let surah = quranFollow?.surah ?? 0
+        for ayah in recited where surahLines.indices.contains(ayah - 1)
+            && !captions.lines.contains(where: { Self.isQuote($0, surah: surah, ayah: ayah) }) {
             let line = surahLines[ayah - 1]
             captions.lines.append(LyricLine(id: captions.lines.count, start: nil, text: line.text, translation: line.translation,
                                             transliteration: line.transliteration, source: .audio))
@@ -5804,6 +5910,11 @@ final class LyricsSession {
     /// (not heard, nor read off the screen), so no clarity check.
     private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false) {
         guard var lyrics, !heardBeforeArabic(heard) else { return }
+        // The rest of a quote of the Quran just shown as its ayahs: not again as heard.
+        if isCaptions, let quoted = quotedAyahs.last, SessionClock.now - quoted.at < 20, mostlyQuran(heard) {
+            print("[Undersong] quran: the rest of the quote heard, already shown as its ayahs")
+            return
+        }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
@@ -5850,6 +5961,8 @@ final class LyricsSession {
         let key = TextNormalizer.normalize(text)
         if lyrics.lines.suffix(2).contains(where: { TextNormalizer.similarity(TextNormalizer.normalize($0.text), key) >= 0.85 }) { return }
         score.heardShown += 1
+        // Something said between ayahs quoted: a quote, not a recitation.
+        if !mostlyQuran(text) { quoteRun = (0, 0) }
         let now = SessionClock.now
         if isCaptions, !religiousTalk, IslamicVocabulary.isReligious(text) {
             religiousTalk = true
@@ -6875,6 +6988,8 @@ final class LyricsSession {
         previewMeaning = nil
         previewTranslatingSince = nil
         refinedLineTexts = [:]
+        quotedAyahs = []
+        quoteRun = (0, 0)
         quranFollow = nil
         quranHeard = []
         captionsBeforeQuran = nil

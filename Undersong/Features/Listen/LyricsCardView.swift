@@ -57,9 +57,10 @@ struct LyricsCardView: View {
                         } else if session.isTranslating {
                             ProgressView().tint(Theme.saffron)
                         }
-                        // The idiom or poetic image behind the line, when there is one.
+                        // The idiom or poetic image behind the line, when there is one (or, for
+                        // an ayah a talk quoted, where it is in the Quran).
                         if let note = line.note {
-                            Label(note, systemImage: "lightbulb")
+                            Label(note, systemImage: note.hasPrefix("Quran ") ? "book" : "lightbulb")
                                 .font(.system(size: 14 * settings.textScale, design: .rounded))
                                 .foregroundStyle(Theme.softInk)
                                 .labelStyle(NoteLabelStyle())
