@@ -1,0 +1,43 @@
+// Shared by the popup and the settings page: the app's own words, and the listener's settings.
+for (const el of document.querySelectorAll("[data-app]")) el.textContent = APP[el.dataset.app];
+document.title = APP.name;
+
+async function loadSettings() {
+  const { settings } = await ext.storage.local.get("settings");
+  return { ...DEFAULT_SETTINGS, ...settings };
+}
+async function saveSettings(patch) {
+  const next = { ...(await loadSettings()), ...patch };
+  await ext.storage.local.set({ settings: next });
+  return next;
+}
+function fillLanguages(select, extra = []) {
+  for (const l of LANGUAGES) {
+    const o = document.createElement("option");
+    o.value = l.code;
+    o.textContent = l.native === l.name ? l.name : `${l.name} · ${l.native}`;
+    select.appendChild(o);
+  }
+  for (const [value, label] of extra) {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    select.prepend(o);
+  }
+}
+function planWords(st) {
+  const p = APP.pricing;
+  if (!st) return { kind: "", text: "", button: "" };
+  if (st.kind === "pro") return { kind: "Pro", text: `Unlimited ${APP.unit.many}. Thank you!`, button: "" };
+  if (st.kind === "trial") return {
+    kind: "Free trial",
+    text: `${st.trialDaysLeft} day${st.trialDaysLeft === 1 ? "" : "s"} left with everything unlocked.`,
+    button: `Keep Pro after it: from ${p.yearlyPerMonth}/month`,
+  };
+  return {
+    kind: "Free",
+    text: st.freeLeft > 0 ? `1 new ${APP.unit.one} a day. Today's is still yours.` : `Today's free ${APP.unit.one} is used. Another at midnight.`,
+    button: `Go Pro: unlimited for ${p.yearlyPerMonth}/month`,
+  };
+}
+const send = (msg) => Promise.resolve(ext.runtime.sendMessage(msg)).catch(() => null);

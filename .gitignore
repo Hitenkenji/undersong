@@ -12,3 +12,8 @@ node_modules/
 .wrangler/
 # macOS
 .DS_Store
+# Browser extensions
+extensions/dist/
+extensions/dist-test/
+extensions/safari/
+extensions/config.local.json

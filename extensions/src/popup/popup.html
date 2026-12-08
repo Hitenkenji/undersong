@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header class="brand">
+    <img src="../icons/icon-96.png" alt="">
+    <div><h1 class="grad" data-app="name"></h1><p data-app="tagline"></p></div>
+    <button class="icon-btn" id="settings" title="Settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+    </button>
+  </header>
+
+  <section class="card now">
+    <div class="muted"><span class="dot" id="dot"></span><span id="where">Not showing on this tab</span></div>
+    <div class="title" id="title" hidden></div>
+    <button class="btn" id="toggle">Show the overlay</button>
+    <button class="btn quiet" id="listen" hidden>Listen to this tab</button>
+    <p class="tiny" id="hint"></p>
+  </section>
+
+  <section class="stack">
+    <label class="field"><span>Translate into</span><select id="target"></select></label>
+    <label class="field" id="spoken-row" hidden><span>Spoken in</span><select id="spoken"><option value="auto">Detect it</option></select></label>
+    <label class="field"><span id="karaoke-label">Karaoke spelling</span><span class="switch"><input type="checkbox" id="karaoke"><i></i></span></label>
+  </section>
+
+  <section class="card plan">
+    <div><span class="pill" id="plan-kind"></span> <span class="muted" id="plan-text"></span></div>
+    <button class="btn" id="pro"></button>
+  </section>
+
+  <footer><span id="shortcut"></span><a href="#" id="privacy">Privacy</a></footer>
+
+  <script src="../config.js"></script>
+  <script src="../lib/ext.js"></script>
+  <script src="../lib/languages.js"></script>
+  <script src="pages.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

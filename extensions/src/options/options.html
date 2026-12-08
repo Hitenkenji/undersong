@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="../popup/ui.css">
+</head>
+<body class="options">
+  <main class="page">
+    <section class="card hero" id="welcome" hidden>
+      <img src="../icons/icon-128.png" alt="" width="72" height="72" style="margin:0 auto;border-radius:18px">
+      <h1>Welcome to <span class="grad" data-app="name"></span></h1>
+      <p class="muted" id="welcome-text"></p>
+      <div class="steps">
+        <div><b>1. Play</b><span id="step1"></span></div>
+        <div><b>2. Read along</b>The card shows each line, how to say it in Latin letters, and what it means.</div>
+        <div><b>3. Make it yours</b>Drag it anywhere, resize it from its corner, and set how see-through it is.</div>
+      </div>
+      <p class="tiny" id="trial-note"></p>
+    </section>
+
+    <header class="brand" id="brand">
+      <img src="../icons/icon-96.png" alt="">
+      <div><h1><span class="grad" data-app="name"></span> settings</h1><p data-app="tagline"></p></div>
+      <span class="saved" id="saved" style="margin-left:auto">Saved</span>
+    </header>
+
+    <h2>Translation</h2>
+    <section class="card">
+      <label class="field"><span>Translate into</span><select id="target"></select></label>
+      <label class="field" id="spoken-row" hidden><span>Spoken in<span class="hint">A hint for hearing the sound. "Detect it" works for most videos.</span></span><select id="spoken"><option value="auto">Detect it</option></select></label>
+    </section>
+
+    <h2>The overlay</h2>
+    <section class="card">
+      <div class="field"><span>Show</span><div class="chips" id="layers">
+        <button class="chip" data-layer="original" id="layer-original"></button>
+        <button class="chip" data-layer="karaoke" id="layer-karaoke"></button>
+        <button class="chip" data-layer="translation">Translation</button>
+      </div></div>
+      <div class="field"><span>Look</span><div class="chips" id="themes">
+        <button class="chip" data-theme="glass">Glass</button><button class="chip" data-theme="night">Night</button><button class="chip" data-theme="daylight">Daylight</button>
+      </div></div>
+      <label class="field"><span>Text size</span><input type="range" id="scale" min="80" max="160" step="5"></label>
+      <label class="field"><span>Open by itself<span class="hint" id="auto-hint"></span></span><span class="switch"><input type="checkbox" id="autoStart"><i></i></span></label>
+      <p class="tiny">See-through, position and size are set on the card itself: drag it, pull its corner, and use its settings button.</p>
+    </section>
+
+    <h2>Where the words come from</h2>
+    <section class="card">
+      <label class="field" id="lyrics-row" hidden><span>Look up lyrics<span class="hint">Community lyrics from LRCLIB, fetched by your browser and checked against the singing.</span></span><span class="switch"><input type="checkbox" id="communityLyrics"><i></i></span></label>
+      <label class="field"><span>Hear the sound when there are no captions<span class="hint">Short clips go to our server to be written out, then they're discarded. Nothing is kept.</span></span><span class="switch"><input type="checkbox" id="listen"><i></i></span></label>
+    </section>
+
+    <h2>Your plan</h2>
+    <section class="card">
+      <div><span class="pill" id="plan-kind"></span> <span class="muted" id="plan-text"></span></div>
+      <div class="plans" id="plans">
+        <div class="plan-card"><b>Monthly</b><span class="price" id="monthly"></span><span class="tiny">a month, cancel any time</span></div>
+        <div class="plan-card best"><span class="tag" id="save"></span><b>Yearly</b><span class="price" id="yearly"></span><span class="tiny" id="yearly-sub"></span></div>
+      </div>
+      <p class="tiny" id="plan-rules"></p>
+      <button class="btn" id="pro"></button>
+    </section>
+
+    <h2>Server</h2>
+    <section class="card">
+      <p class="tiny">Translation and hearing run on the UnderSong API (backend/ in the repo). Leave these empty to use the one this build came with.</p>
+      <label class="field"><span>Address</span><input type="url" id="server-base" placeholder="https://undersong-api.example.workers.dev" style="flex:1"></label>
+      <label class="field"><span>App token</span><input type="password" id="server-token" placeholder="Same as the API's APP_TOKEN" style="flex:1"></label>
+      <div class="field"><span class="tiny" id="server-state"></span><button class="btn small quiet" id="server-save">Save and check</button></div>
+    </section>
+
+    <p class="tiny" style="text-align:center"><a href="#" id="privacy">Privacy</a> · Shortcut: <span id="shortcut"></span></p>
+  </main>
+  <script src="../config.js"></script>
+  <script src="../lib/ext.js"></script>
+  <script src="../lib/languages.js"></script>
+  <script src="../popup/pages.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
