@@ -40,6 +40,47 @@ final class TranslationCoordinator {
     private(set) var skipped: [TranslationEngine: String] = [:]
 
     /// The lines came back in English when another language was asked for.
+    /// Lines the online model answered in English letters (Urdu as "Unke liye…"), or as a
+    /// paragraph that translated the context lines too, asked for again on their own. Urdu,
+    /// Hindi or Punjabi still in English letters is then written in its own letters where
+    /// the words are known spellings (see `TranslationCheck`).
+    private func checked(_ lines: [TranslatedLine], for request: TranslationRequest) async -> [TranslatedLine] {
+        let hadContext = request.context?.isEmpty == false
+        func problem(_ line: TranslatedLine) -> TranslationCheck.Problem? {
+            guard request.lines.indices.contains(line.index) else { return nil }
+            return TranslationCheck.problem(meaning: line.meaning, source: request.lines[line.index], target: request.target, hadContext: hadContext)
+        }
+        var out = lines
+        let wrong = out.indices.filter { problem(out[$0]) != nil }
+        guard !wrong.isEmpty else { return out }
+        let kinds = Set(wrong.compactMap { problem(out[$0])?.rawValue }).sorted().joined(separator: ", ")
+        print("[Undersong] \(wrong.count)/\(out.count) online translations came back \(kinds): asking for them again on their own")
+        var again = request
+        again.context = nil
+        again.lines = wrong.map { request.lines[out[$0].index] }
+        if let reply = try? await cloud.translate(again) {
+            for redo in reply.lines where again.lines.indices.contains(redo.index) {
+                let at = wrong[redo.index]
+                let original = out[at].index
+                var fixed = redo
+                fixed.index = original
+                if problem(fixed) == nil { out[at] = fixed }
+            }
+        }
+        var lettered = 0, left = 0
+        for at in out.indices where problem(out[at]) == .romanised {
+            if let native = TranslationCheck.inTargetLetters(out[at].meaning, target: request.target) {
+                out[at].meaning = native
+                lettered += 1
+            } else {
+                left += 1
+            }
+        }
+        let still = out.indices.filter { problem(out[$0]) != nil }.count
+        print("[Undersong] after asking again: \(still) of \(wrong.count) still off\(lettered > 0 ? ", \(lettered) written in \(request.target.rawValue) letters" : "")\(left > 0 ? ", \(left) left in English letters" : "")")
+        return out
+    }
+
     static func answeredInEnglish(_ lines: [TranslatedLine], target: SongLanguage) -> Bool {
         guard target != .english else { return false }
         let text = lines.map(\.meaning).joined(separator: " ")
@@ -84,7 +125,7 @@ final class TranslationCoordinator {
                     skipped[.freeAI] = "Answered in English, not \(request.target.displayName)"
                 } else if !reply.lines.isEmpty {
                     lastEngine = reply.engine == "anthropic" ? .claude : .freeAI
-                    return reply.lines
+                    return await checked(reply.lines, for: request)
                 } else {
                     skipped[.freeAI] = "Gave no lines"
                 }

@@ -4257,14 +4257,23 @@ final class LyricsSession {
             captionTimes.append(SessionClock.now)
         }
         captionTimes.removeAll { $0 < SessionClock.now - 25 }
+        recentCaptions += readable.map { ($0, SessionClock.now) }
+        recentCaptions.removeAll { $0.at < SessionClock.now - 25 }
         // The video's own captions are the words exactly as sung, in time. When the lyrics
         // found don't fit this video (a remix, or never placed or confirmed), show the
         // captions instead, translated.
         if phase == .following, captionTimes.count >= 3, !readable.isEmpty,
            isRemixVideo || lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20) {
-            print("[Undersong] the video's captions are flowing and the lyrics don't fit: showing the captions")
-            captionsChosenFor = lastScreenTitle
-            beginTranscribing()
+            if captionsAreATranslation {
+                if !loggedTranslatedCaptions {
+                    loggedTranslatedCaptions = true
+                    print("[Undersong] the video's captions are English, the song isn't: a translation, not the words sung, so the lyrics stay")
+                }
+            } else {
+                print("[Undersong] the video's captions are flowing and the lyrics don't fit: showing the captions")
+                captionsChosenFor = lastScreenTitle
+                beginTranscribing()
+            }
         }
         for line in readable {
             if lyrics?.language?.isHindustani == true || lyrics?.script != .latin, ScreenTextInterpreter.looksEnglish(line), phase == .following {
@@ -4277,6 +4286,19 @@ final class LyricsSession {
                 screenWords += TextNormalizer.tokens(line).map { HeardWord(text: $0, time: clock) }
             }
         }
+    }
+
+    /// The caption lines of the last 25 s.
+    private var recentCaptions: [(text: String, at: TimeInterval)] = []
+    private var loggedTranslatedCaptions = false
+
+    /// The video's captions are English and the lyrics aren't (YouTube's English track on a
+    /// Spanish song): a translation, so they say nothing about whether the lyrics fit.
+    private var captionsAreATranslation: Bool {
+        guard let lyrics, !lyrics.lines.isEmpty else { return false }
+        let sung = lyrics.lines.prefix(40).map(\.text).joined(separator: " ")
+        let captions = recentCaptions.map(\.text).joined(separator: " ")
+        return !ScreenTextInterpreter.looksEnglish(sung) && ScreenTextInterpreter.looksEnglish(captions)
     }
 
     // MARK: Text that isn't the video's captions
@@ -7010,6 +7032,8 @@ final class LyricsSession {
         videoTitle = nil
         captionsChosenFor = nil
         captionTimes = []
+        recentCaptions = []
+        loggedTranslatedCaptions = false
         loggedRemixClock = false
         lastPlayerTimeReading = nil
         videoClockUnreliable = nil
