@@ -59,8 +59,15 @@ function fromBase64(b64) {
   return out;
 }
 
-const transcribe = ({ b64, query }) =>
-  api("/v1/transcribe", { method: "POST", query, body: fromBase64(b64), contentType: "audio/wav", timeout: 20000 });
+/** Sound to words. Clips whose words are shown (no captions or lyrics) count against the
+ *  listening allowance (see plan.js); the ones that only check lyrics' timing don't. */
+async function transcribe({ b64, query, seconds, counts }) {
+  if (counts) {
+    const gate = await Plan.listen(Math.max(0, Number(seconds) || 0));
+    if (!gate.allowed) return { error: "Listening allowance used.", code: "listen-limit", listen: gate };
+  }
+  return api("/v1/transcribe", { method: "POST", query, body: fromBase64(b64), contentType: "audio/wav", timeout: 20000 });
+}
 
 // ---------- Lyrics (LRCLIB, fetched by the listener's browser; our server never sees them) ----------
 
@@ -238,6 +245,17 @@ const handlers = {
   "pro.link": (m) => proLink(m),
   "pro.portal": () => proPortal(),
   "pro.refresh": async () => { await Plan.refresh(); return Plan.status(); },
+  // This country's prices (regional ones in India, Pakistan and others), checked twice a day.
+  "pro.prices": async () => {
+    const plan = await Plan.ensureTrial();
+    if (sellsPro && !(plan.prices?.at > Date.now() - 12 * 3600_000)) {
+      const r = await api("/v1/pro/prices", { query: { app: APP.id }, timeout: 8000 });
+      if (!r.error && typeof r.currency === "string" && r.monthly > 0 && r.yearly > 0) {
+        await Plan.setPrices({ currency: r.currency, monthly: r.monthly, yearly: r.yearly, region: r.region || null, at: Date.now() });
+      }
+    }
+    return Plan.status();
+  },
 };
 
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {

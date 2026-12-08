@@ -384,7 +384,7 @@
     if (endT === null) return;
     const startT = endT - clip.seconds * rate;
     if (s.source === "lyrics") { if (!wantsCheck(s)) return; }
-    else if (s.source !== "audio") return;
+    else if (s.source !== "audio" || s.listenCapped) return;
     if (s.inflight >= 2) return;
 
     const query = {};
@@ -407,9 +407,11 @@
     if (before) query.before = before.slice(0, 200);
 
     s.inflight++;
-    const reply = await send({ type: "transcribe", b64: clip.b64 || AudioClips.base64(clip.wav), query });
+    // Only clips whose words are shown use the listening allowance (not lyrics' timing checks).
+    const reply = await send({ type: "transcribe", b64: clip.b64 || AudioClips.base64(clip.wav), query, seconds: clip.seconds, counts: s.source === "audio" });
     s.inflight--;
     if (!s.alive) return;
+    if (reply?.code === "listen-limit") return listenCapped(s, reply.listen);
     if (!reply || reply.error) {
       s.audioErrors++;
       if (s.source === "audio" && s.audioErrors >= 2) ui.setStatus(reply?.error || "Couldn't reach the server.");
@@ -424,6 +426,26 @@
     }
     if (!text) return;
     addLiveLine(s, { time: startT, text }, true);
+  }
+
+  /** The listening allowance is used: stop hearing the sound, say why, and what still works. */
+  function listenCapped(s, gate) {
+    if (s.listenCapped) return;
+    s.listenCapped = true;
+    if (tabAudio) send({ type: "tabAudio.stop" });
+    else s.listener?.stop();
+    send({ type: "plan.status" }).then((st) => { if (st) { planStatus = st; ui.setPlan(st); } });
+    const when = new Date(gate?.resetsAt || Date.now()).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const what = talk ? "Videos with captions (CC) still work" : "Songs with lyrics and videos with captions still work";
+    if (gate?.kind === "free") {
+      const minutes = Math.round((gate.limit || 0) / 60);
+      const offer = APP.browser !== "safari";
+      ui.setStatus(`That's today's ${minutes} free minutes of listening to the sound. ${what}, and it starts again tomorrow.${offer ? ` Pro listens up to ${APP.pricing.proListenHoursPerMonth} hours a month.` : ""}`,
+        { action: { label: offer ? "Go Pro" : "Settings", kind: offer ? "pro" : "options" } });
+    } else {
+      const hours = Math.round((gate?.limit || 0) / 3600);
+      ui.setStatus(`That's this month's ${hours} hours of listening to the sound (fair use). ${what}, and listening starts again on ${when}.`);
+    }
   }
 
   // ---------- Translation ----------

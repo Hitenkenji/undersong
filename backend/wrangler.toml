@@ -41,3 +41,5 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 #   npx wrangler secret put STRIPE_SECRET_KEY       (sk_test_... first; sk_live_... to go live)
 #   npx wrangler secret put STRIPE_WEBHOOK_SECRET   (whsec_..., printed by scripts/stripe-setup.mjs)
 # Optional: PRO_TRIAL_DAYS = "3" under [vars] (the free trial on a first subscription; 0 for none).
+# Regional prices are in src/prices.json (see docs/PRICING.md). To try a country's in test mode:
+#   npx wrangler dev --var PRO_TEST_COUNTRY:PK

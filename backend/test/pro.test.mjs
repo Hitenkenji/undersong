@@ -13,11 +13,35 @@ import { createFakeStripe, memoryKV, parseForm } from "./fake-stripe.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pro = await import("../src/pro.ts");
-const { formEncode, handlePro, isPro, keyFor, newKey, normalizeKey, proRoute, verifyStripeSignature } = pro;
+const { currencyOptions, formEncode, handlePro, isPro, keyFor, newKey, normalizeKey, proRoute, regionFor, verifyStripeSignature } = pro;
+const PRICES = (await import("../src/prices.json", { with: { type: "json" } })).default;
+const { APPS } = await import("../../extensions/apps.mjs");
 
 const ORIGIN = "https://api.example.test";
 const INSTALL = "1b6f1c9e-8d0e-4b8e-9d1a-0c6a2b9e7f11";
 const OTHER = "6a1d7c2e-0f4b-4c3a-8e2d-5b9f0a1c3d22";
+const LAHORE = "0c3e5a7b-9d1f-4e2a-8b6c-4d2e0f8a1b33";
+
+test("regional prices: the table, and the apps' own price labels", () => {
+  assert.equal(regionFor("IN").currency, "inr");
+  assert.equal(regionFor("pk").currency, "pkr");
+  assert.equal(regionFor("US"), null);
+  assert.equal(regionFor(null), null);
+  const currencies = PRICES.regions.map((r) => r.currency);
+  assert.equal(new Set(currencies).size, currencies.length, "a currency belongs to one region");
+  const countries = PRICES.regions.flatMap((r) => r.countries);
+  assert.equal(new Set(countries).size, countries.length, "a country is in one region");
+  for (const r of PRICES.regions) {
+    assert.ok(r.yearly < r.monthly * 12, `${r.name}: yearly is cheaper than 12 months`);
+    assert.ok(Number.isInteger(r.monthly) && Number.isInteger(r.yearly) && r.monthly > 0, `${r.name}: whole minor units`);
+  }
+  assert.deepEqual(currencyOptions("monthly").inr, { unit_amount: 14900 });
+  // The extensions show these before they hear from the server.
+  for (const app of Object.values(APPS)) {
+    assert.equal(app.pricing.monthly, `$${(PRICES.base.monthly / 100).toFixed(2)}`);
+    assert.equal(app.pricing.yearly, `$${(PRICES.base.yearly / 100).toFixed(2)}`);
+  }
+});
 
 test("Stripe's form encoding, and reading it back", () => {
   const params = { mode: "subscription", line_items: [{ price: "price_1", quantity: 1 }], expand: ["subscription"], subscription_data: { trial_period_days: 3, metadata: { app: "undersong" } }, skip: undefined };
@@ -107,6 +131,11 @@ test("setup script, then checkout with the trial, webhook, Pro code and portal",
   const prices = [...s.prices.values()];
   assert.deepEqual(prices.map((p) => `${p.lookup_key}:${p.unit_amount}/${p.recurring.interval}`).sort(),
     ["capiche_pro_monthly:499/month", "capiche_pro_yearly:3499/year", "undersong_pro_monthly:499/month", "undersong_pro_yearly:3499/year"]);
+  const yearly = prices.find((p) => p.lookup_key === "undersong_pro_yearly");
+  assert.equal(yearly.currency, "usd");
+  assert.equal(yearly.currency_options.pkr.unit_amount, 299900, "regional prices go on the Stripe price");
+  assert.equal(yearly.currency_options.inr.unit_amount, 99900);
+  assert.equal(Object.keys(yearly.currency_options).length, PRICES.regions.length + 1);
   assert.equal(s.portalConfigs.size, 2);
   const [endpoint] = s.endpoints.values();
   assert.equal(endpoint.url, `${ORIGIN}/v1/stripe/webhook`);
@@ -136,6 +165,21 @@ test("setup script, then checkout with the trial, webhook, Pro code and portal",
   const statusOf = async (q) => (await call("GET", `/v1/pro/status?${new URLSearchParams(q)}`)).json();
 
   assert.deepEqual(await statusOf({ app: "undersong", install: INSTALL }), { pro: false, status: "none", trial: 3 });
+
+  // Prices: the US price, or a region's own.
+  const pricesFor = async (country) => {
+    env.PRO_TEST_COUNTRY = country;
+    const r = await (await call("GET", "/v1/pro/prices?app=capiche")).json();
+    delete env.PRO_TEST_COUNTRY;
+    return r;
+  };
+  assert.deepEqual(await pricesFor(undefined), { country: null, region: null, currency: "usd", monthly: 499, yearly: 3499, trialDays: 3 });
+  assert.deepEqual(await pricesFor("IN"), { country: "IN", region: "India", currency: "inr", monthly: 14900, yearly: 99900, trialDays: 3 });
+  assert.equal((await pricesFor("PK")).yearly, 299900);
+  assert.equal((await pricesFor("GB")).currency, "usd");
+  env.STRIPE_SECRET_KEY = "sk_live_fake";
+  assert.equal((await pricesFor("IN")).currency, "usd", "the test country is for test mode only");
+  env.STRIPE_SECRET_KEY = "sk_test_fake";
 
   // Checkout: yearly, with the 3-day trial.
   let res = await call("POST", "/v1/pro/checkout", { app: "undersong", plan: "yearly", install: INSTALL });
@@ -230,6 +274,25 @@ test("setup script, then checkout with the trial, webhook, Pro code and portal",
   const before = kv.map.size;
   await stripe.update("sub_elsewhere", { status: "active" });
   assert.equal(kv.map.size, before, "nothing stored for it");
+
+  // Pakistan: checkout in rupees, at the regional price; resubscribing later keeps rupees.
+  env.PRO_TEST_COUNTRY = "PK";
+  res = await call("POST", "/v1/pro/checkout", { app: "undersong", plan: "yearly", install: LAHORE });
+  assert.equal(res.status, 200);
+  const pk = [...s.sessions.values()].at(-1);
+  assert.equal(pk.currency, "pkr");
+  assert.equal(pk.amount_total, 299900);
+  await stripe.pay(pk.id);
+  const pkSub = [...s.subscriptions.values()].at(-1);
+  assert.equal(JSON.parse(kv.map.get(`pro1:sub:${pkSub.id}`)).currency, "pkr");
+  await stripe.update(pkSub.id, { status: "canceled" }, "customer.subscription.deleted");
+  env.PRO_TEST_COUNTRY = "AE";
+  await call("POST", "/v1/pro/checkout", { app: "undersong", plan: "monthly", install: LAHORE });
+  const back2 = [...s.sessions.values()].at(-1);
+  assert.equal(back2.customer, pkSub.customer);
+  assert.equal(back2.currency, "pkr", "a Stripe customer keeps one currency");
+  delete env.PRO_TEST_COUNTRY;
+  assert.equal(second.currency, "usd", "no region: the US price");
 
   // The cancelled page.
   res = await call("GET", "/v1/pro/cancelled?app=capiche");

@@ -77,6 +77,12 @@ first subscription, as in the app). Do it in Stripe's **test mode** first: nothi
    Your plan › Start 3-day free trial, and pay with the test card `4242 4242 4242 4242` (any
    future date, any CVC). The settings page turns to "Free trial" within a few seconds.
 
+Regional prices (India, Pakistan and the rest, in `backend/src/prices.json`) go on the same
+Stripe prices, and each browser is shown its country's. To try one in test mode, run the Worker
+with `npx wrangler dev --var PRO_TEST_COUNTRY:IN` (it only works with a test key). For every
+other country you can turn on Adaptive Pricing in Stripe (Settings › Payments). The prices
+to set in App Store Connect and Google Play are in `docs/PRICING.md`.
+
 Going live: switch off Test mode in Stripe, finish the account's activation (business details,
 bank account), then repeat steps 2, 4 and 5 with the live key (`sk_live_...`; the setup script
 needs `--live` for it). Test-mode subscriptions don't carry over.

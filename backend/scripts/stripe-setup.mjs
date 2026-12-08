@@ -7,8 +7,9 @@
  *
  * It makes, for UnderSong and for Capiche:
  *   - a product ("UnderSong Pro", "Capiche Pro")
- *   - a monthly and a yearly price, at the prices in extensions/apps.mjs, with the lookup keys
- *     the Worker looks for (undersong_pro_monthly, undersong_pro_yearly, capiche_pro_...)
+ *   - a monthly and a yearly price, at the prices in backend/src/prices.json (US dollars, and
+ *     the regional prices in India, Pakistan and the rest, in their currencies), with the lookup
+ *     keys the Worker looks for (undersong_pro_monthly, undersong_pro_yearly, capiche_pro_...)
  *   - a customer portal setup, so people can cancel, switch monthly/yearly, change card and
  *     see invoices (only between that app's own two prices)
  * and one webhook endpoint, <worker>/v1/stripe/webhook, whose signing secret it prints once:
@@ -19,6 +20,7 @@
  *   --new-webhook   delete the existing webhook endpoint and make a new one (a new secret)
  */
 import { APPS } from "../../extensions/apps.mjs";
+import PRICES from "../src/prices.json" with { type: "json" };
 
 const VERSION = "2025-03-31.basil"; // keep in step with STRIPE_VERSION in backend/src/pro.ts
 const EVENTS = [
@@ -77,11 +79,16 @@ async function stripe(method, path, params = {}, { allow404 = false } = {}) {
   return data;
 }
 
-const cents = (price) => {
-  const n = Math.round(parseFloat(String(price).replace(/[^0-9.]/g, "")) * 100);
-  if (!Number.isFinite(n) || n <= 0) fail(`Can't read the price "${price}" in extensions/apps.mjs.`);
-  return n;
-};
+/** The regional prices, as a Stripe price's currency_options. */
+const optionsFor = (plan) => Object.fromEntries(PRICES.regions.map((r) => [r.currency, { unit_amount: r[plan] }]));
+/** Whether a price Stripe has already matches the table (amount, currency, interval, regions). */
+function matches(found, plan, interval) {
+  if (!found?.active || found.currency !== PRICES.base.currency || found.unit_amount !== PRICES.base[plan] || found.recurring?.interval !== interval) return false;
+  const want = optionsFor(plan);
+  const have = Object.fromEntries(Object.entries(found.currency_options || {}).filter(([c]) => c !== found.currency));
+  return Object.keys(want).length === Object.keys(have).length && Object.entries(want).every(([c, o]) => have[c]?.unit_amount === o.unit_amount);
+}
+const shown = (amount, currency) => `${(amount / 100).toFixed(2)} ${currency.toUpperCase()}`;
 
 const mode = /_test_/.test(key) ? "test mode" : "LIVE mode";
 console.log(`Setting up Stripe (${mode}) for ${worker}\n`);
@@ -105,10 +112,11 @@ for (const app of Object.values(APPS)) {
   const priceIds = [];
   for (const [plan, interval] of [["monthly", "month"], ["yearly", "year"]]) {
     const lookup = `${app.id}_pro_${plan}`;
-    const amount = cents(app.pricing[plan]);
-    const found = (await stripe("GET", "/v1/prices", { lookup_keys: [lookup], limit: 1 })).data?.[0];
-    if (found && found.active && found.unit_amount === amount && found.currency === "usd" && found.recurring?.interval === interval) {
-      console.log(`= price     ${lookup}  $${(amount / 100).toFixed(2)}/${interval} (${found.id})`);
+    const amount = PRICES.base[plan];
+    const regions = `, ${PRICES.regions.length} regional prices`;
+    const found = (await stripe("GET", "/v1/prices", { lookup_keys: [lookup], limit: 1, expand: ["data.currency_options"] })).data?.[0];
+    if (matches(found, plan, interval)) {
+      console.log(`= price     ${lookup}  ${shown(amount, PRICES.base.currency)}/${interval}${regions} (${found.id})`);
       priceIds.push(found.id);
       continue;
     }
@@ -116,8 +124,9 @@ for (const app of Object.values(APPS)) {
     // already subscribed stay on the old price until they change plan.
     const price = await stripe("POST", "/v1/prices", {
       product: product.id,
-      currency: "usd",
+      currency: PRICES.base.currency,
       unit_amount: amount,
+      currency_options: optionsFor(plan),
       recurring: { interval },
       lookup_key: lookup,
       transfer_lookup_key: true,
@@ -125,7 +134,7 @@ for (const app of Object.values(APPS)) {
       metadata: { app: app.id, plan },
     });
     if (found?.active) await stripe("POST", `/v1/prices/${found.id}`, { active: false });
-    console.log(`+ price     ${lookup}  $${(amount / 100).toFixed(2)}/${interval} (${price.id})${found ? `, replacing ${found.id}` : ""}`);
+    console.log(`+ price     ${lookup}  ${shown(amount, PRICES.base.currency)}/${interval}${regions} (${price.id})${found ? `, replacing ${found.id}` : ""}`);
     priceIds.push(price.id);
   }
 

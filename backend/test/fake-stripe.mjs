@@ -60,6 +60,7 @@ export function createFakeStripe({ base, deliver, now = () => Math.floor(Date.no
     const sub = {
       id: id("sub").replace("_test", ""), object: "subscription", customer,
       status: trialDays ? "trialing" : "active", price: priceId,
+      currency: session.currency,
       current_period_end: trialEnd ?? start + (interval === "year" ? 365 : 30) * DAY,
       trial_end: trialEnd, cancel_at_period_end: false, cancel_at: null,
       metadata: { ...(session.subscription_data?.metadata || {}) },
@@ -100,9 +101,12 @@ export function createFakeStripe({ base, deliver, now = () => Math.floor(Date.no
     }
     if (path === "/v1/prices" && method === "POST") {
       if (truthy(form.transfer_lookup_key)) for (const p of s.prices.values()) if (p.lookup_key === form.lookup_key) p.lookup_key = null;
+      const options = Object.fromEntries(Object.entries(form.currency_options || {}).map(([c, o]) => [c, { unit_amount: Number(o.unit_amount) }]));
       const p = {
         id: id("price"), object: "price", active: true, product: form.product, currency: form.currency,
         unit_amount: Number(form.unit_amount), recurring: { interval: form.recurring.interval }, lookup_key: form.lookup_key, metadata: form.metadata || {},
+        // As Stripe returns it (when expanded): the price's own currency is one of the options.
+        currency_options: { ...options, [form.currency]: { unit_amount: Number(form.unit_amount) } },
       };
       s.prices.set(p.id, p);
       return ok(p);
@@ -114,8 +118,11 @@ export function createFakeStripe({ base, deliver, now = () => Math.floor(Date.no
       return ok(p);
     }
     if (path === "/v1/checkout/sessions" && method === "POST") {
-      if (!s.prices.has(form.line_items?.[0]?.price)) return { status: 400, json: { error: { message: "No such price" } } };
-      const session = { id: id("cs"), object: "checkout.session", status: "open", mode: form.mode, ...form };
+      const price = s.prices.get(form.line_items?.[0]?.price);
+      if (!price) return { status: 400, json: { error: { message: "No such price" } } };
+      if (form.currency && !price.currency_options[form.currency]) return { status: 400, json: { error: { message: `The price has no ${form.currency} option` } } };
+      const currency = form.currency || price.currency;
+      const session = { id: id("cs"), object: "checkout.session", status: "open", mode: form.mode, ...form, currency, amount_total: price.currency_options[currency].unit_amount };
       session.url = `${base}/pay/${session.id}`;
       s.sessions.set(session.id, session);
       return ok(session);
@@ -174,7 +181,7 @@ export function createFakeStripe({ base, deliver, now = () => Math.floor(Date.no
       if (!session) return null;
       const p = s.prices.get(session.line_items[0].price);
       const trial = session.subscription_data?.trial_period_days;
-      return `<!doctype html><title>Fake Stripe Checkout</title><h1>Pay $${(p.unit_amount / 100).toFixed(2)}/${p.recurring.interval}</h1>
+      return `<!doctype html><title>Fake Stripe Checkout</title><h1>Pay ${session.currency.toUpperCase()} ${(session.amount_total / 100).toFixed(2)}/${p.recurring.interval}</h1>
 <p id="trial">${trial ? `${trial} days free` : "No trial"}</p><form method="post"><button id="pay">Subscribe</button></form><a id="back" href="${session.cancel_url}">Back</a>`;
     }
     if ((m = path.match(/^\/portal\/([^/]+)$/))) return `<!doctype html><title>Fake Stripe portal</title><h1>Portal for ${m[1]}</h1>`;

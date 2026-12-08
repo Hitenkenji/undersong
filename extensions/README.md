@@ -68,12 +68,24 @@ clips in a row don't match the lyrics, it switches to the video's captions or it
 
 ## Plans
 
-The same as the iPhone app: 1 new song (UnderSong) or video (Capiche) a day for free, counted
-after 30 s on screen, replays that day free. Pro is $4.99 a month or $34.99 a year, unlimited
-(fair use 50 new a day), and a first subscription starts with a 3-day free trial. In Safari
-inside the iPhone, iPad or Mac app, the app's own App Store subscription counts (native
-messaging). `installTrialDays` in `apps.mjs` can add a no-card trial from install (0 now, so
-there's one trial, as in the app).
+These are the same as the iPhone app's (all of it is in `docs/PRICING.md`):
+
+- **Free:** 1 new song (UnderSong) or video (Capiche) a day. It counts after 30 s on screen, and
+  replays that day are free.
+- **Pro:** $4.99 a month or $34.99 a year, and unlimited (fair use is 50 new a day). A first
+  subscription starts with a 3-day free trial.
+- **Regional prices:** India, Pakistan, Bangladesh, Nepal, Sri Lanka, Egypt, Morocco, Türkiye,
+  Indonesia and Malaysia pay a local price in their own currency (`backend/src/prices.json`).
+  The settings page shows each browser its country's price.
+- **Listening to the sound** (a video with no captions, or a song with no lyrics) has its own
+  allowance. Pro gets up to 20 hours a month. Capiche's free tier gets 10 minutes a day on top
+  of its video. Captions, lyrics, and the clips that check lyrics' timing never count. These
+  amounts are `proListenHoursPerMonth` and `freeListenMinutesPerDay` in `apps.mjs`.
+- **Safari:** inside the iPhone, iPad or Mac app, the app's own subscription counts (through
+  native messaging).
+- **Trial from install:** `installTrialDays` in `apps.mjs` can add a no-card trial that starts
+  when the extension is installed. It's 0 now, so, as in the app, the only trial is the one
+  that comes with a subscription.
 
 ### Selling Pro with Stripe
 

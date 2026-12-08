@@ -110,6 +110,22 @@ async function waitFor(fn, ms = 15000) {
   check((await overlay(page, "capiche", ".badge")) === "From the sound", "says it comes from the sound");
   if (shots) await page.screenshot({ path: join(shots, "capiche-sound.png") });
 
+  // Capiche's free tier: 10 minutes a day of listening to the sound.
+  await worker.evaluate(async () => {
+    const { plan } = await chrome.storage.local.get("plan");
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    const now = new Date();
+    plan.listen = { day: d.getTime(), today: 600, month: `${now.getFullYear()}-${now.getMonth() + 1}`, monthTotal: 600 };
+    await chrome.storage.local.set({ plan });
+  });
+  const sent = log.transcribe.length;
+  await page.goto("http://localhost:8787/nocaptions.html");
+  const capped = await waitFor(async () => /today's 10 free minutes of listening/.test((await overlay(page, "capiche", ".status .text")) || ""));
+  check(!!capped, "past 10 minutes of listening today, it stops and says captions still work");
+  check(/Videos with captions \(CC\) still work/.test((await overlay(page, "capiche", ".status .text")) || ""), "and that captions still work");
+  await page.waitForTimeout(1500);
+  check(log.transcribe.length <= sent + 1, `and sends no more sound (${log.transcribe.length - sent} after the limit)`);
+
   // Free tier: today's video used.
   await worker.evaluate(() => chrome.storage.local.set({ plan: { installedAt: 1, trialEndsAt: 2, uses: [{ key: "other", at: Date.now() }] } }));
   await page.goto("http://localhost:8787/talk.html");
@@ -223,9 +239,15 @@ async function waitFor(fn, ms = 15000) {
   const second = await launch("undersong");
   const other = await second.ctx.newPage();
   other.on("pageerror", (e) => errors.push(`second browser: ${e}`));
+  server.options.country = "IN"; // this one is in India
   await other.goto(`chrome-extension://${second.id}/options/options.html#plan`);
   await other.waitForFunction(() => document.getElementById("plan-kind").textContent.length > 0);
   check((await other.textContent("#plan-kind")) === "Free", "a second browser starts free");
+  const local = await waitFor(async () => (await other.textContent("#monthly")) === "₹149" && (await other.textContent("#yearly")) === "₹999");
+  check(!!local, `in India it shows India's prices (${await other.textContent("#monthly")}, ${await other.textContent("#yearly")})`);
+  check(/about ₹83 a month/.test(await other.textContent("#yearly-sub")) && /then ₹999 a year/.test(await other.textContent("#fine-print")), "in rupees everywhere on the page");
+  if (shots) { await other.setViewportSize({ width: 900, height: 1500 }); await other.screenshot({ path: join(shots, "undersong-plans-india.png"), fullPage: true }); }
+  server.options.country = null;
   await other.click("#code-entry summary");
   await other.fill("#code", code.toLowerCase());
   await other.click("#code-use");

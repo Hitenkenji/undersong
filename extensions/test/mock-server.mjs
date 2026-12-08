@@ -53,7 +53,9 @@ export async function start(port = 8787) {
     base: `${origin}/stripe`,
     deliver: (payload, signature) => fetch(`${origin}/v1/stripe/webhook`, { method: "POST", body: payload, headers: { "stripe-signature": signature } }),
   });
-  const proEnv = () => ({ STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_WEBHOOK_SECRET: stripe.state.webhookSecret, STRIPE_API_BASE: `${origin}/stripe`, TRANSLATIONS: kv });
+  // `country`: where the browser seems to be, for regional prices (set by the test).
+  const options = { country: null };
+  const proEnv = () => ({ STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_WEBHOOK_SECRET: stripe.state.webhookSecret, STRIPE_API_BASE: `${origin}/stripe`, TRANSLATIONS: kv, PRO_TEST_COUNTRY: options.country || undefined });
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
@@ -112,6 +114,7 @@ export async function start(port = 8787) {
     env: { ...process.env, STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_API_BASE: `${origin}/stripe` },
   });
   server.stripe = stripe;
+  server.options = options;
   server.kv = kv;
   return server;
 }

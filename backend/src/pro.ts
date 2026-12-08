@@ -2,6 +2,7 @@
  * Pro for the browser extensions, sold with Stripe (the iPhone and iPad apps sell it through
  * the App Store instead). Same plans as the apps: monthly or yearly, with a 3-day free trial.
  *
+ * GET  /v1/pro/prices     ?app                          -> this browser's prices (regional ones in some countries)
  * POST /v1/pro/checkout   { app, plan, install }        -> { url }     a Stripe Checkout page
  * GET  /v1/pro/status     ?app&install | ?app&key       -> { pro, status, plan, until, ... }
  * POST /v1/pro/link       { app, install, key }         -> status     a Pro code from another browser
@@ -15,10 +16,15 @@
  * other browsers. Records live in the TRANSLATIONS KV namespace under "pro1:". No card details,
  * names or addresses are kept here: Stripe holds those.
  *
+ * Prices: prices.json. India, Pakistan and the other regions there pay a local price in their own
+ * currency (a Stripe price's currency_options); the rest pay the US price, which Stripe's Adaptive
+ * Pricing can show in their currency.
+ *
  * Secrets: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET. Prices are found by their lookup keys
  * (undersong_pro_monthly, undersong_pro_yearly, capiche_pro_monthly, capiche_pro_yearly), which
  * backend/scripts/stripe-setup.mjs creates.
  */
+import PRICES from "./prices.json" with { type: "json" };
 
 export interface ProEnv {
   STRIPE_SECRET_KEY?: string;
@@ -27,6 +33,8 @@ export interface ProEnv {
   PRO_TRIAL_DAYS?: string;
   /** Only for tests: a stand-in for https://api.stripe.com. */
   STRIPE_API_BASE?: string;
+  /** Test mode only: act as if every browser were in this country ("IN"), to try its prices. */
+  PRO_TEST_COUNTRY?: string;
   TRANSLATIONS?: KVNamespace;
 }
 
@@ -50,6 +58,8 @@ interface SubRecord {
   trialEnd: number | null;
   cancelAtPeriodEnd: boolean;
   key: string;
+  /** The subscription's currency ("usd", "inr"): a Stripe customer pays in one currency. */
+  currency?: string;
   updated: number;
 }
 
@@ -62,7 +72,7 @@ export function proRoute(url: URL, method: string): { open: boolean } | null {
   if (p === "/v1/stripe/webhook" && method === "POST") return { open: true };
   if ((p === "/v1/pro/done" || p === "/v1/pro/cancelled") && method === "GET") return { open: true };
   if ((p === "/v1/pro/checkout" || p === "/v1/pro/link" || p === "/v1/pro/portal") && method === "POST") return { open: false };
-  if (p === "/v1/pro/status" && method === "GET") return { open: false };
+  if ((p === "/v1/pro/status" || p === "/v1/pro/prices") && method === "GET") return { open: false };
   return null;
 }
 
@@ -75,11 +85,12 @@ export async function handlePro(request: Request, url: URL, env: ProEnv): Promis
       case "/v1/pro/done": return await done(url, env);
       case "/v1/pro/cancelled": return page(appOf(url.searchParams.get("app")), "No charge was made", "You left the checkout before paying. Nothing was charged, and you can come back to it any time from the extension's settings.", null);
       case "/v1/pro/status": return await status(url, env);
+      case "/v1/pro/prices": return localPrices(request, url, env);
     }
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return json({ error: "Body must be JSON." }, 400);
     switch (url.pathname) {
-      case "/v1/pro/checkout": return await checkout(body, url, env);
+      case "/v1/pro/checkout": return await checkout(body, url, env, countryOf(request, env));
       case "/v1/pro/link": return await link(body, env);
       case "/v1/pro/portal": return await portal(body, url, env);
     }
@@ -134,15 +145,15 @@ async function stripe(env: ProEnv, method: "GET" | "POST", path: string, params:
   return data;
 }
 
-const prices = new Map<string, { id: string; at: number }>();
+const priceIds = new Map<string, { id: string; at: number }>();
 async function priceFor(env: ProEnv, app: string, plan: Plan): Promise<string> {
   const lookup = `${app}_pro_${plan}`;
-  const hit = prices.get(lookup);
+  const hit = priceIds.get(lookup);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.id;
   const found = await stripe(env, "GET", "/v1/prices", { lookup_keys: [lookup], active: true, limit: 1 });
   const id = found?.data?.[0]?.id;
   if (!id) throw new Error(`No Stripe price with the lookup key ${lookup}. Run backend/scripts/stripe-setup.mjs.`);
-  prices.set(lookup, { id, at: Date.now() });
+  priceIds.set(lookup, { id, at: Date.now() });
   return id;
 }
 
@@ -155,6 +166,38 @@ async function portalConfigFor(env: ProEnv, app: string): Promise<string | null>
   const id = (list?.data as any[] | undefined)?.find((c) => c?.metadata?.app === app)?.id ?? null;
   portalConfigs.set(app, { id, at: Date.now() });
   return id;
+}
+
+// ---------- Prices ----------
+
+interface Region { name: string; countries: string[]; currency: string; monthly: number; yearly: number }
+const BASE = PRICES.base;
+const REGIONS = PRICES.regions as Region[];
+
+/** The region a country pays a local price in, or null for the base (US) price. */
+export function regionFor(country: string | null | undefined): Region | null {
+  const c = String(country || "").toUpperCase();
+  return REGIONS.find((r) => r.countries.includes(c)) ?? null;
+}
+
+/** Where the browser is, as Cloudflare sees it (or the test country, in test mode). */
+function countryOf(request: Request, env: ProEnv): string | null {
+  if (env.PRO_TEST_COUNTRY && env.STRIPE_SECRET_KEY?.trim().startsWith("sk_test_")) return env.PRO_TEST_COUNTRY.toUpperCase();
+  const c = (request as Request & { cf?: { country?: string } }).cf?.country;
+  return typeof c === "string" && /^[A-Z]{2}$/.test(c) ? c : null;
+}
+
+/** Stripe's currency_options for a price: every regional currency's amount. */
+export function currencyOptions(plan: Plan): Record<string, { unit_amount: number }> {
+  return Object.fromEntries(REGIONS.map((r) => [r.currency, { unit_amount: r[plan] }]));
+}
+
+function localPrices(request: Request, url: URL, env: ProEnv): Response {
+  if (!validApp(url.searchParams.get("app"))) return json({ error: "Unknown app." }, 400);
+  const country = countryOf(request, env);
+  const region = regionFor(country);
+  const p = region ?? { ...BASE, name: null };
+  return json({ country, region: region?.name ?? null, currency: p.currency, monthly: p.monthly, yearly: p.yearly, trialDays: Number(env.PRO_TRIAL_DAYS ?? 3) });
 }
 
 // ---------- Records ----------
@@ -207,6 +250,7 @@ async function saveSubscription(env: ProEnv, sub: any, appHint?: string): Promis
     trialEnd: typeof sub.trial_end === "number" ? sub.trial_end * 1000 : null,
     cancelAtPeriodEnd: !!sub.cancel_at_period_end || typeof sub.cancel_at === "number",
     key: prev?.key || (await keyFor(sub.id, env.STRIPE_SECRET_KEY || "")),
+    currency: typeof sub.currency === "string" ? sub.currency : prev?.currency,
     updated: Date.now(),
   };
   await env.TRANSLATIONS!.put(`pro1:sub:${sub.id}`, JSON.stringify(record));
@@ -252,7 +296,7 @@ async function subFor(env: ProEnv, app: string, install: unknown, key: unknown):
 
 // ---------- Routes ----------
 
-async function checkout(body: Params, url: URL, env: ProEnv): Promise<Response> {
+async function checkout(body: Params, url: URL, env: ProEnv, country: string | null): Promise<Response> {
   const app = body.app, plan = body.plan as Plan, install = body.install;
   if (!validApp(app)) return json({ error: "Unknown app." }, 400);
   if (!PLANS.includes(plan)) return json({ error: "plan must be monthly or yearly." }, 400);
@@ -267,8 +311,11 @@ async function checkout(body: Params, url: URL, env: ProEnv): Promise<Response> 
   const origin = url.origin;
   const session = await stripe(env, "POST", "/v1/checkout/sessions", {
     mode: "subscription",
-    // Someone coming back after cancelling keeps their Stripe customer (and card, and invoices).
+    // Someone coming back after cancelling keeps their Stripe customer (and card, and invoices),
+    // and so their currency. Otherwise a regional price is charged in the currency it was shown
+    // in; elsewhere Stripe picks (Adaptive Pricing, when it's on, shows the local currency).
     ...(record?.customer ? { customer: record.customer } : {}),
+    ...(record?.currency ? { currency: record.currency } : regionFor(country) ? { currency: regionFor(country)!.currency } : {}),
     line_items: [{ price: await priceFor(env, app, plan), quantity: 1 }],
     success_url: `${origin}/v1/pro/done?app=${app}&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${origin}/v1/pro/cancelled?app=${app}`,

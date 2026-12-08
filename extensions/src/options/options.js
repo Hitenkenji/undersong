@@ -63,17 +63,23 @@
     card.addEventListener("click", () => { chosen = card.dataset.plan; paintPlan(); });
   }
 
+  /** Listening to the sound (when there are no captions or lyrics) has its own allowance. */
+  function listenRule(kind) {
+    if (kind === "pro") return p.proListenHoursPerMonth ? `, with up to ${p.proListenHoursPerMonth} hours a month of listening to videos with no captions${talk ? "" : " or lyrics"} (fair use)` : "";
+    return p.freeListenMinutesPerDay ? `, and ${p.freeListenMinutesPerDay} minutes a day of listening to videos with no captions` : "";
+  }
+
   async function paintPlan(st) {
     st = st || (await send({ type: "plan.status" }));
     if (!st) return;
     const words = planWords(st);
     $("plan-kind").textContent = words.kind;
     $("plan-text").textContent = words.text;
-    $("monthly").textContent = p.monthly;
-    $("yearly").textContent = p.yearly;
-    $("yearly-sub").textContent = `a year: about ${p.yearlyPerMonth} a month`;
-    const saving = Math.round((1 - parseFloat(p.yearly.slice(1)) / (12 * parseFloat(p.monthly.slice(1)))) * 100);
-    $("save").textContent = `Save ${saving}%`;
+    const l = priceLabels(st.prices);
+    $("monthly").textContent = l.monthly;
+    $("yearly").textContent = l.yearly;
+    $("yearly-sub").textContent = `a year: about ${l.perMonth} a month`;
+    $("save").textContent = `Save ${l.saving}%`;
     for (const card of document.querySelectorAll("[data-plan]")) {
       const on = card.dataset.plan === chosen;
       card.classList.toggle("on", on);
@@ -81,12 +87,12 @@
     }
     const has = st.kind === "pro" || st.subscribed;
     const offer = st.trialOffer || 0;
-    const price = chosen === "monthly" ? `${p.monthly} a month` : `${p.yearly} a year`;
+    const price = chosen === "monthly" ? `${l.monthly} a month` : `${l.yearly} a year`;
     $("buy").hidden = has;
     $("plans").hidden = !sells;
     $("pro").hidden = !sells;
     $("plan-rules").textContent = sells
-      ? `Pro is unlimited on every site. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free).`
+      ? `Pro is unlimited on every site${listenRule("pro")}. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free)${listenRule("free")}.`
       : `In Safari, Pro comes with the ${APP.name} app on your iPhone, iPad or Mac: subscribe in the app and it unlocks here too. Free: ${p.freePerDay} new ${APP.unit.one} a day.`;
     $("pro").textContent = offer ? `Start ${offer}-day free trial` : `Subscribe: ${price}`;
     $("fine-print").textContent = !sells ? "" : offer
@@ -150,6 +156,8 @@
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState === "visible") paintPlan(await send({ type: "pro.refresh" }));
   });
+  // This country's prices (India, Pakistan and others have their own), then the plan.
+  send({ type: "pro.prices" }).then((st) => { if (st && !st.error) paintPlan(st); });
   paintPlan();
 
   // ---------- Server ----------

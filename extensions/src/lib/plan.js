@@ -8,6 +8,10 @@
 //   cap of 50 new a day.
 // * In Safari inside the iPhone, iPad or Mac app, the app's own (App Store) subscription counts.
 // * A Pro code from another browser unlocks this one too.
+// * Listening to the sound (a video with no captions, a song with no lyrics) costs the most to
+//   run, so it has its own allowance: Pro and the trial get proListenHoursPerMonth (fair use);
+//   Capiche's free tier gets freeListenMinutesPerDay on top of its video a day. Captions and
+//   lyrics never count, nor do the short clips that check lyrics' timing.
 (() => {
   const KEY = "plan";
   const DAY = 24 * 60 * 60 * 1000;
@@ -18,6 +22,27 @@
   const RECHECK = 6 * 60 * 60 * 1000;
 
   const startOfDay = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const monthOf = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}`; };
+  const startOfNextMonth = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(); };
+
+  /** Seconds of sound heard today and this month, and what's left of the allowance for `kind`. */
+  function listening(plan, kind, now) {
+    const l = plan.listen || {};
+    const today = l.day === startOfDay(now) ? l.today || 0 : 0;
+    const month = l.month === monthOf(now) ? l.monthTotal || 0 : 0;
+    const paid = kind !== "free";
+    const limit = paid ? (APP.pricing.proListenHoursPerMonth || 0) * 3600 : (APP.pricing.freeListenMinutesPerDay || 0) * 60;
+    const used = paid ? month : today;
+    return {
+      per: paid ? "month" : "day",
+      limit: limit || null,
+      used: Math.round(used),
+      left: limit ? Math.max(0, Math.round(limit - used)) : null,
+      resetsAt: paid ? startOfNextMonth(now) : startOfDay(now) + DAY,
+      today,
+      month,
+    };
+  }
 
   async function load() {
     const { [KEY]: plan } = await ext.storage.local.get(KEY);
@@ -143,6 +168,9 @@
       trialDaysLeft: Math.max(0, Math.ceil((trialEndsAt - now) / DAY)),
       // Days of free trial a checkout would start with (the server knows if one was used).
       trialOffer: plan.offer ?? APP.pricing.trialDays,
+      // Pro's prices in this country, from the server (null: the US prices this build has).
+      prices: plan.prices || null,
+      listen: (({ today, month, ...shown }) => shown)(listening(plan, kind, now)),
       usedToday: today.length,
       freeLeft: kind === "free" ? Math.max(0, APP.pricing.freePerDay - today.length) : null,
       resetsAt,
@@ -178,6 +206,26 @@
     return status();
   }
 
+  /** May `seconds` more of the sound be heard? Counts them if so. { allowed, kind, per, limit, left, resetsAt }. */
+  async function listen(seconds, now = Date.now()) {
+    const { kind } = await status(now);
+    const plan = await load();
+    const was = listening(plan, kind, now);
+    const { today, month, ...shown } = was;
+    if (was.limit && was.used >= was.limit) return { allowed: false, kind, ...shown };
+    plan.listen = { day: startOfDay(now), today: today + seconds, month: monthOf(now), monthTotal: month + seconds };
+    await save(plan);
+    const { today: _t, month: _m, ...after } = listening(plan, kind, now);
+    return { allowed: true, kind, ...after };
+  }
+
+  /** Pro's prices in this country, as /v1/pro/prices gave them. */
+  async function setPrices(prices) {
+    const plan = await ensureTrial();
+    plan.prices = prices;
+    await save(plan);
+  }
+
   /** A checkout page was opened: look for the subscription until it shows up. */
   async function checkoutStarted(now = Date.now()) {
     const plan = await ensureTrial(now);
@@ -187,5 +235,5 @@
 
   async function install() { return (await ensureTrial()).install; }
 
-  globalThis.Plan = { ensureTrial, status, decide, count, setPro, refresh, useServer, checkoutStarted, install, COUNT_AFTER: 30 };
+  globalThis.Plan = { ensureTrial, status, decide, count, listen, setPro, setPrices, refresh, useServer, checkoutStarted, install, COUNT_AFTER: 30 };
 })();

@@ -165,3 +165,42 @@ test("plan: Pro from Stripe, as the server reports it", async () => {
   assert.equal((await Plan.status(now)).kind, "free");
   Plan.useServer(null);
 });
+
+test("plan: listening to the sound has its own allowance", async () => {
+  for (const k of Object.keys(store)) delete store[k];
+  Object.assign(APP.pricing, { freeListenMinutesPerDay: 10, proListenHoursPerMonth: 20 });
+  const day = 24 * 3600 * 1000;
+  const t0 = new Date(2026, 11, 8, 10).getTime();
+
+  // Free (Capiche): 10 minutes a day.
+  let gate = await Plan.listen(6, t0);
+  assert.equal(gate.allowed, true);
+  assert.equal(gate.per, "day");
+  assert.equal(gate.left, 594);
+  for (let i = 0; i < 99; i++) await Plan.listen(6, t0 + i * 6000);
+  gate = await Plan.listen(6, t0 + 700_000);
+  assert.equal(gate.allowed, false, "past 10 minutes");
+  assert.equal(gate.resetsAt, new Date(2026, 11, 9).getTime(), "until midnight");
+  assert.equal((await Plan.status(t0 + 700_000)).listen.left, 0);
+  assert.equal((await Plan.listen(6, t0 + day)).allowed, true, "the next day it's back");
+
+  // Pro: 20 hours a month, whatever the day.
+  await Plan.setPro({ status: "active", plan: "yearly", until: t0 + 365 * day });
+  gate = await Plan.listen(6, t0 + day);
+  assert.equal(gate.per, "month");
+  assert.equal(gate.limit, 20 * 3600);
+  store.plan.listen.monthTotal = 20 * 3600 - 3;
+  assert.equal((await Plan.listen(6, t0 + day)).allowed, true, "the last seconds");
+  gate = await Plan.listen(6, t0 + day);
+  assert.equal(gate.allowed, false, "past 20 hours");
+  assert.equal(gate.resetsAt, new Date(2027, 0, 1).getTime(), "until the 1st");
+  assert.equal((await Plan.listen(6, new Date(2027, 0, 1, 9).getTime())).allowed, true, "a new month");
+
+  // UnderSong's free tier has no minutes of its own (its one song a day is the limit).
+  Object.assign(APP.pricing, { freeListenMinutesPerDay: 0 });
+  await Plan.setPro(null);
+  store.plan.listen = { day: new Date(2026, 11, 8).getTime(), today: 5000, month: "2026-12", monthTotal: 5000 };
+  assert.equal((await Plan.listen(6, t0)).allowed, true);
+  delete APP.pricing.freeListenMinutesPerDay;
+  delete APP.pricing.proListenHoursPerMonth;
+});
