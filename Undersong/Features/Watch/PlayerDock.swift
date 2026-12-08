@@ -91,6 +91,9 @@ struct WatchLayout<Video: View, Words: View>: View {
                 .layoutPriority(wide ? 0 : 1)
                 VStack(spacing: 0) { words }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    // Beside the video the words start at the top of the screen: scrolled, they'd
+                    // run up under the tabs and the buttons there.
+                    .clipShape(wide ? AnyShape(Rectangle()) : AnyShape(Rectangle().inset(by: -2000)))
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
