@@ -62,6 +62,10 @@ final class YouTubePlayer {
         // for it, but the player starts the video only after loading it, and by then WebKit
         // no longer counts the tap: with its default rule the video stayed paused.
         config.mediaTypesRequiringUserActionForPlayback = []
+        // An iPad's web views ask for desktop pages by default, and YouTube's desktop player
+        // sat buffering there (on the iPad Simulator it never started): ask for the phone's
+        // player, the one whose captions are read below, on every device.
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
         let relay = MessageRelay { [weak self] body in self?.handle(body) }
         config.userContentController.add(relay, name: "yt")
         if Self.showsCaptions {
