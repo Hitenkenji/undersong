@@ -43,6 +43,9 @@ final class LyricsSession {
     /// Lyrics keep running on their timing (and Apple Music) and listening resumes by itself.
     private(set) var micPause: MicPause?
     enum MicPause: Equatable { case onCall, busy }
+    /// The mic was refused while watching a video in the app's own player: only the
+    /// video's own captions are written out (they need no mic).
+    private(set) var micRefused = false
     /// True while screen reading hands over the phone's own sound (used instead of the mic).
     private(set) var hearsPhoneSound = false
     /// The pause to show: none while the phone's own sound keeps Undersong listening.
@@ -102,6 +105,7 @@ final class LyricsSession {
         case .community:
             let name = lyricsSource?.name.lowercased() ?? ""
             if name.contains("lyrics.ovh") { return "Lyrics from lyrics.ovh" }
+            if name.contains("description") { return "Lyrics from the video's description" }
             // LRCLIB is where community lyrics come from, saved copies included.
             return "Lyrics from LRCLIB"
         }
@@ -492,7 +496,8 @@ final class LyricsSession {
         }
         if micPause == .busy, !hearsPhoneSound { return "Waiting for the microphone…" }
         // The app's own player: the video's title and clock (and captions), no mic.
-        let source = embeddedVideo != nil ? "Watching" : hearsPhoneSound ? "Hearing your iPhone's sound" : "Listening with the mic"
+        if micRefused, lyrics?.lines.isEmpty != false { return "The microphone is off: waiting for the video's captions" }
+        let source = embeddedVideo != nil || micRefused ? "Watching" : hearsPhoneSound ? "Hearing your \(Device.name)'s sound" : "Listening with the mic"
         switch phase {
         case .listening:
             // An early check rests on one match, which is often wrong: don't name it yet.
@@ -745,8 +750,9 @@ final class LyricsSession {
     private(set) var isCaptions = false
 
     /// `title`: what's playing, when it's known before anything is heard (a recitation
-    /// Shazam named, a video picked in the app).
-    func start(captions: Bool = false, title: String? = nil) async {
+    /// Shazam named, a video picked in the app). `fromPlayer`: a video in the app's own
+    /// player, whose captions are written out even without the mic.
+    func start(captions: Bool = false, title: String? = nil, fromPlayer: Bool = false) async {
         guard !isActive else { return }
         reset()
         // Captions are named after what's playing now, not a video seen before (a title
@@ -760,14 +766,25 @@ final class LyricsSession {
         screenReadingStopped = SharedStore.defaults.bool(forKey: SharedStore.Key.screenReading) && !isScreenReading
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }
         print("[Undersong] sound plays through: \(outputs.joined(separator: ", "))")
-        let micAllowed = SimulatedPlay.isOn || embeddedVideo != nil ? true : await AudioListener.requestPermission()
-        guard micAllowed else {
-            phase = .failed("\(AppBrand.name) needs the microphone to hear \(isCaptions ? "what's said" : "the music"). You can turn it on in Settings › \(AppBrand.name).")
-            return
+        var keepsMicOff = false
+        #if DEBUG
+        // A muted test of the app's own player never uses the mic (see AudioListener): don't ask.
+        keepsMicOff = AudioListener.roomOnly
+        #endif
+        let micAllowed = SimulatedPlay.isOn || embeddedVideo != nil || keepsMicOff ? true : await AudioListener.requestPermission()
+        micRefused = false
+        if !micAllowed {
+            guard fromPlayer else {
+                phase = .failed("\(AppBrand.name) needs the microphone to hear \(isCaptions ? "what's said" : "the music"). You can turn it on in Settings › \(AppBrand.name).")
+                return
+            }
+            // The video's own captions come from the player, not the mic: write those out.
+            micRefused = true
+            print("[Undersong] the mic is off: only the video's own captions are written out")
         }
         // A simulated play on the Mac can't answer iOS's question: hear the words online only.
-        if SimulatedPlay.isOn || embeddedVideo != nil {
-            print("[Undersong] \(embeddedVideo != nil ? "the app's own player" : "simulated play"): speech recognition on the phone skipped")
+        if SimulatedPlay.isOn || embeddedVideo != nil || micRefused || keepsMicOff {
+            print("[Undersong] \(embeddedVideo != nil || micRefused || keepsMicOff ? "the app's own player" : "simulated play"): speech recognition on the phone skipped")
         } else if !(await LiveTranscriber.requestPermission()) {
             // Without it the sung words can't be heard: mashups and lyrics-free songs suffer.
             print("[Undersong] speech recognition permission denied")
@@ -1893,8 +1910,9 @@ final class LyricsSession {
     }
 
     private func startMic() throws {
-        // The app's own player gives the video's exact time: nothing to hear.
-        if embeddedVideo != nil {
+        // The app's own player gives the video's exact time: nothing to hear. Without the
+        // mic, a video's own captions are all there is.
+        if embeddedVideo != nil || micRefused {
             micPause = nil
             return
         }
@@ -3786,7 +3804,9 @@ final class LyricsSession {
             }
         }
         // No lyrics site has it: lyrical uploads often have the whole song in the description.
+        // A talk (a bayan, a lecture) has no lyrics: its description is credits and search tags.
         if hit.map({ $0.1.lyrics.lines.filter { !$0.text.isEmpty }.count < 4 }) ?? true,
+           !MediaTitleParser.isTalk(raw), !MediaTitleParser.isTalk(videoTitle?.title ?? ""),
            let fromDescription = await descriptionLyrics(for: raw) {
             let identity = parsed.candidates.first ?? SongIdentity(title: raw, artist: "")
             var lyrics = fromDescription

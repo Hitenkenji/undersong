@@ -106,6 +106,6 @@ enum CapicheLauncher {
             print("[Undersong] apps: \(url.scheme ?? "") didn't open: trying \(fallback.host ?? "the web")")
             opened = await UIApplication.shared.open(fallback)
         }
-        return opened ? nil : "Couldn't open that on this iPhone."
+        return opened ? nil : "Couldn't open that on this \(Device.name)."
     }
 }

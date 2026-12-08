@@ -114,7 +114,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Lyrics sources")
                     } footer: {
-                        Text("When on, your iPhone looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
+                        Text("When on, your \(Device.name) looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
                     }
 
                     Section {
@@ -136,13 +136,13 @@ struct SettingsView: View {
                     } header: {
                         Text("Captions")
                     } footer: {
-                        Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, UnderSong reads them and translates them. iPhone can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to UnderSong's server to be read by Google's text reader. Pictures aren't kept.")
+                        Text("A video's own captions are the most accurate lyrics: the exact words as sung, in time. With screen reading on, UnderSong reads them and translates them. \(Device.name) can't read some scripts, such as Hindi's, so when it can't, a picture of just the caption strip goes to UnderSong's server to be read by Google's text reader. Pictures aren't kept.")
                     }
 
                     Section {
                         Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
                     } footer: {
-                        Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: no clips leave your iPhone.")
+                        Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: no clips leave your \(Device.name).")
                     }
 
                     Section("UnderSong Pro") {
@@ -180,6 +180,7 @@ struct SettingsView: View {
                 .listRowBackground(Rectangle().fill(.ultraThinMaterial))
             }
             .scrollContentBackground(.hidden)
+            .readableWidth()
             .background(GlowBackground())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

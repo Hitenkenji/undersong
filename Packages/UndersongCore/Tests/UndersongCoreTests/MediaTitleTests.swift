@@ -141,4 +141,15 @@ final class MediaTitleTests: XCTestCase {
         XCTAssertEqual(parsed.candidates.first?.title, "Hai Mera Dil")
         XCTAssertEqual(MediaTitleParser.versionLabel("Hai Mera Dil 2.0 (FarooqGotAudio Remix) | Josh | Hip Hop/Trap Mix"), "FarooqGotAudio Remix")
     }
+
+    func testTalksAreNotSongs() {
+        XCTAssertTrue(MediaTitleParser.isTalk("Mufti Example Sahab | New Bayan 2026 | Emotional"))
+        XCTAssertTrue(MediaTitleParser.isTalk("Full Islamic Lecture on Patience"))
+        XCTAssertTrue(MediaTitleParser.isTalk("Jumma Khutbah - Example Masjid"))
+        XCTAssertTrue(MediaTitleParser.isTalk("The Example Podcast #42"))
+        XCTAssertTrue(MediaTitleParser.isTalk("صبر پر بیان"))
+        XCTAssertFalse(MediaTitleParser.isTalk("Bayaan - Nahi Milta (Official Video)"))
+        XCTAssertFalse(MediaTitleParser.isTalk("Speechless (Full Song)"))
+        XCTAssertFalse(MediaTitleParser.isTalk("Tum Hi Ho - Aashiqui 2 | Arijit Singh"))
+    }
 }

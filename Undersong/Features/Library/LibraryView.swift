@@ -31,6 +31,7 @@ struct LibraryView: View {
                         }
                     }
                     .scrollContentBackground(.hidden)
+                    .readableWidth()
                     .searchable(text: $search)
                 }
             }

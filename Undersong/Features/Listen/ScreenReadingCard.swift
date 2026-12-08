@@ -32,7 +32,7 @@ struct ScreenReadingCard: View {
         if session.isScreenReading { return "Reading the screen" }
         if session.screenReadingStopped { return "Screen reading stopped" }
         #if CAPICHE
-        return "Watching on this iPhone?"
+        return "Watching on this \(Device.name)?"
         #else
         return prompt ? "Can't tell which song?" : "Using the YouTube app?"
         #endif
@@ -42,9 +42,9 @@ struct ScreenReadingCard: View {
         let app = AppBrand.name
         if session.isScreenReading {
             #if CAPICHE
-            return "\(app) hears your iPhone's own sound and reads the video's captions. Stop it from the red indicator."
+            return "\(app) hears your \(Device.name)'s own sound and reads the video's captions. Stop it from the red indicator."
             #else
-            return "\(app) hears your iPhone's sound and reads the title and captions. Stop it from the red indicator."
+            return "\(app) hears your \(Device.name)'s sound and reads the title and captions. Stop it from the red indicator."
             #endif
         }
         if session.screenReadingStopped {
@@ -53,7 +53,7 @@ struct ScreenReadingCard: View {
         #if CAPICHE
         return "Tap here, then Start Broadcast. \(app) hears the video's own sound, even with headphones in, and reads its captions when they're on."
         #else
-        return "Tap here, then Start Broadcast. \(app) hears your iPhone's own sound (even during calls or with headphones) and reads the title on screen."
+        return "Tap here, then Start Broadcast. \(app) hears your \(Device.name)'s own sound (even during calls or with headphones) and reads the title on screen."
         #endif
     }
 }
@@ -120,7 +120,7 @@ struct CaptionsHowToView: View {
             group("On for every video", icon: "checkmark.circle", steps: [
                 "In the YouTube app, tap You (your picture), then the gear for Settings.",
                 "Tap Captions and turn captions on.",
-                "Or for most video apps: iPhone Settings › Accessibility › Subtitles & Captioning › Closed Captions + SDH.",
+                "Or for most video apps: \(Device.name) Settings › Accessibility › Subtitles & Captioning › Closed Captions + SDH.",
             ])
             Label("Pick the song's own language (Hindi, Urdu, Punjabi…) when you can. UnderSong does the translating.",
                   systemImage: "character.bubble")

@@ -73,7 +73,7 @@ struct ListenView: View {
             }
             VStack(spacing: 8) {
                 Text("Understand every word you sing").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
-                Text("Play a song out loud, then tap to listen. Watching on this iPhone, even with headphones? Listen can read the screen and hear the video's own sound.")
+                Text("Play a song out loud, then tap to listen. Watching on this \(Device.name), even with headphones? Listen can read the screen and hear the video's own sound.")
                     .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
             }
             if !subscriptions.entitlement.isPro {

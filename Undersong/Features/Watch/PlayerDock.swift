@@ -16,6 +16,9 @@ final class PlayerDock {
     var video: EmbeddedVideo?
     /// Where the Watch tab keeps room for the player (in the window), while it's showing.
     var slot: CGRect?
+    /// The `PlayerSlot` that set `slot`: one going away clears only its own (when a new one
+    /// appears first, as on turning an iPad, the video stays in the new one).
+    var slotOwner: UUID?
     /// Where the tab bar starts (in the window), for the small player above it.
     var barTop: CGFloat?
 
@@ -32,6 +35,7 @@ final class PlayerDock {
 /// The space on the Watch tab where the video shows (16:9, the full width).
 struct PlayerSlot: View {
     @Environment(PlayerDock.self) private var dock
+    @State private var id = UUID()
 
     var body: some View {
         Color.black
@@ -41,11 +45,20 @@ struct PlayerSlot: View {
                 GeometryReader { proxy in
                     let frame = proxy.frame(in: .global)
                     Color.clear
-                        .onAppear { dock.slot = frame }
-                        .onChange(of: frame) { _, new in dock.slot = new }
+                        .onAppear { claim(frame) }
+                        .onChange(of: frame) { _, new in claim(new) }
                 }
             }
-            .onDisappear { dock.slot = nil }
+            .onDisappear {
+                guard dock.slotOwner == id else { return }
+                dock.slotOwner = nil
+                dock.slot = nil
+            }
+    }
+
+    private func claim(_ frame: CGRect) {
+        dock.slotOwner = id
+        dock.slot = frame
     }
 }
 
@@ -63,23 +76,23 @@ struct WatchLayout<Video: View, Words: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if proxy.size.width >= 900, proxy.size.width > proxy.size.height * 1.1 {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        video
-                        Spacer(minLength: 0)
-                    }
-                    .frame(width: proxy.size.width * 0.55)
-                    VStack(spacing: 0) { words }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
-            } else {
+            let wide = proxy.size.width >= 900 && proxy.size.width > proxy.size.height * 1.1
+            // One layout that changes direction, not two: the video's view stays the same one
+            // when an iPad turns, so the player moves with it instead of dropping to the small one.
+            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
                 VStack(spacing: 0) {
                     video
-                    words
+                    if wide { Spacer(minLength: 0) }
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                .frame(width: wide ? proxy.size.width * 0.55 : proxy.size.width)
+                .frame(maxHeight: wide ? .infinity : nil, alignment: .top)
+                // Above the words: the video gets its full size first, the words what's left.
+                .layoutPriority(wide ? 0 : 1)
+                VStack(spacing: 0) { words }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
     }
 }

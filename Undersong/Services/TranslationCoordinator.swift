@@ -110,7 +110,7 @@ final class TranslationCoordinator {
             }
             return lines
         }
-        skipped[.appleIntelligence] = "Not available on this iPhone"
+        skipped[.appleIntelligence] = "Not available on this \(Device.name)"
         skipped[.youtubeCaptions] = "Used when screen reading sees English captions"
         let lines = try await translateWithAppleTranslation(request)
         lastEngine = .appleTranslate

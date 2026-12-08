@@ -152,6 +152,7 @@ struct WatchView: View {
             }
         }
         .padding(.top, 8)
+        .readableWidth()
     }
 
     private func row(_ video: EmbeddedVideo) -> some View {

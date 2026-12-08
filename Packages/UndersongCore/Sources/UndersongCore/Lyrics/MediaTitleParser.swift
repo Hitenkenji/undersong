@@ -202,6 +202,19 @@ public enum MediaTitleParser {
                     options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// A talk, not a song: a lecture, sermon, bayan, speech, podcast or interview. Its
+    /// description holds credits and search tags, never lyrics.
+    public static func isTalk(_ title: String) -> Bool {
+        if title.range(of: #"\b(lectures?|sermons?|speech(es)?|khutbah?|khutbat|dars|tafs(ee|i)r|podcast|interview|taqreer|taqrir|majlis|seminar|webinar|q\s*&\s*a|debate)\b"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        // Bayaan is also a band: a bayan is a talk when a scholar's title, or "new" or "full", says so.
+        if title.range(of: #"\bbaya{1,2}n\b"#, options: [.regularExpression, .caseInsensitive]) != nil,
+           title.range(of: #"\b(mufti|maulana|molana|moulana|mawlana|sheikh|shaykh|shaikh|hazrat|allama|peer|pir|imam|qari|dr|new|full|latest|islamic)\b"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        // Urdu and Hindi: bayan, taqreer, khutba, khitab, dars; bayan, pravachan, bhashan.
+        return title.range(of: "بیان|تقریر|خطبہ|خطاب|درس|बयान|प्रवचन|भाषण", options: .regularExpression) != nil
+    }
+
     public static func isRearranged(_ label: String) -> Bool {
         label.range(of: #"\b(remix|re-?mix|mix|edit|bootleg|rework|flip|trap|refix|club|dj|mashup|medley)\b"#,
                     options: [.regularExpression, .caseInsensitive]) != nil

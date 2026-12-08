@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// The app's name in messages people see: the shared code builds both UnderSong (songs)
 /// and Capiche (captions and translation for anything said).
@@ -11,4 +12,10 @@ enum AppBrand {
     static let name = "UnderSong"
     static let broadcastExtension = "com.undersong.app.broadcast"
     #endif
+}
+
+/// "iPhone" or "iPad", for messages that name the device ("hears your iPad's own sound").
+@MainActor
+enum Device {
+    static var name: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 }

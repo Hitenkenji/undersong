@@ -44,6 +44,7 @@ struct CapicheTranscriptsView: View {
                         }
                     }
                     .scrollContentBackground(.hidden)
+                    .readableWidth()
                     .searchable(text: $search, prompt: "Search transcripts")
                 }
             }

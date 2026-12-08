@@ -215,7 +215,7 @@ final class AudioListener {
     #endif
 
     #if DEBUG
-    private static var roomOnly: Bool { SimulatedPlay.scriptedWatchPlaying && SimulatedPlay.watchMuted && !SimulatedPlay.feedsMic }
+    static var roomOnly: Bool { SimulatedPlay.scriptedWatchPlaying && SimulatedPlay.watchMuted && !SimulatedPlay.feedsMic }
     #endif
 
     func stop() {

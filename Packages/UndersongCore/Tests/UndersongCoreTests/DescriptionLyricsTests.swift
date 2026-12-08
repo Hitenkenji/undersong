@@ -46,4 +46,31 @@ final class DescriptionLyricsTests: XCTestCase {
         XCTAssertTrue(kept.text.contains("Singer: Some Singer"))
         XCTAssertFalse(kept.text.contains("Chanda ki raat"))
     }
+
+    // A talk's description: a share line, then search tags one per line (made-up names).
+    func testSearchTagsAreNotLyrics() {
+        let talk = """
+        Please share this video with your friends and family so they can benefit too
+        Jazakallah khair for watching till the end of this bayan
+
+        Your Queries:
+        mufti example sahab new bayan
+        mufti example sahab latest bayan
+        mufti example sahab bayan 2026
+        mufti example sahab emotional bayan
+        mufti example sahab full bayan
+        mufti example sahab short bayan
+        mufti example sahab islamic bayan
+        mufti example sahab heart touching bayan
+        mufti example sahab bayan in urdu
+        mufti example sahab bayan in hindi
+        """
+        XCTAssertNil(DescriptionLyrics.extract(talk))
+        // The same tags without a heading: most lines start alike, none repeats whole.
+        let tags = talk.components(separatedBy: "Your Queries:\n")[1]
+        XCTAssertNil(DescriptionLyrics.extract(tags))
+        // A song above the tags is still found.
+        let song = sample.components(separatedBy: "Subscribe")[0] + "\nTags:\n" + tags
+        XCTAssertEqual(DescriptionLyrics.extract(song)?.lines.filter { !$0.text.isEmpty }.count, 8)
+    }
 }

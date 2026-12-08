@@ -171,6 +171,7 @@ struct CapicheWatchView: View {
             }
         }
         .padding(.top, 8)
+        .readableWidth()
     }
 
     private func row(_ video: EmbeddedVideo) -> some View {
@@ -229,7 +230,7 @@ struct CapicheWatchView: View {
         print("[Undersong] watch: captions for \"\(video.title)\" by \(video.channel), \(Int(video.duration)) s")
         // Captions named after the video (a surah in its title is followed from the start).
         if session.isActive { session.stop() }
-        await session.start(captions: true, title: video.title)
+        await session.start(captions: true, title: video.title, fromPlayer: true)
     }
 
     /// The video opened in YouTube's own app, with the captions in the floating window.
@@ -283,8 +284,12 @@ struct CapicheWatchView: View {
                 .padding()
             }
             if !session.isActive {
+                if case .failed(let why) = session.phase {
+                    Text(why).font(.footnote).foregroundStyle(Theme.saffron)
+                        .multilineTextAlignment(.center).padding(.horizontal).padding(.top, 10)
+                }
                 Button {
-                    Task { await session.start(captions: true, title: video.title) }
+                    Task { await session.start(captions: true, title: video.title, fromPlayer: true) }
                 } label: {
                     Label("Captions are off: turn them on", systemImage: "captions.bubble")
                         .font(.footnote.weight(.semibold))
@@ -299,7 +304,9 @@ struct CapicheWatchView: View {
                 VStack(spacing: 8) {
                     if session.isActive {
                         Text(session.statusLine ?? "Listening…").font(.subheadline).foregroundStyle(Theme.softInk)
-                        Text("Capiche hears the video through the speaker: keep the sound up. With headphones in, start screen reading below so it hears the video's own sound.")
+                        Text(session.micRefused
+                             ? "Capiche can't use the microphone, so only a video's own captions are written out. To caption the rest, turn the microphone on in Settings › Capiche."
+                             : "Capiche hears the video through the speaker: keep the sound up. With headphones in, start screen reading below so it hears the video's own sound.")
                             .font(.caption).foregroundStyle(Theme.softInk.opacity(0.8))
                     }
                 }

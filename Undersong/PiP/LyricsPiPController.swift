@@ -64,7 +64,7 @@ final class LyricsPiPController: NSObject {
     func start() {
         problem = nil
         guard let controller else {
-            problem = "This iPhone doesn't support Picture in Picture."
+            problem = "This \(Device.name) doesn't support Picture in Picture."
             print("[Undersong] float: Picture in Picture not supported here")
             return
         }

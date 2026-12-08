@@ -25,6 +25,8 @@ public enum DescriptionLyrics {
             blanks = 0
         }
         for line in lines {
+            // "Your Queries:", "Tags": search tags from here on, not a song.
+            if isTagsHeading(line) { break }
             if line.isEmpty {
                 // A blank line between verses stays in the block; two in a row end it.
                 blanks += 1
@@ -46,7 +48,18 @@ public enum DescriptionLyrics {
         // A list of songs or names, one per line, isn't a song: lyrics repeat their words.
         let words = sung.flatMap { TextNormalizer.tokens($0) }
         guard words.count >= sung.count * 3, Double(Set(words).count) / Double(words.count) < 0.85 else { return nil }
+        // Search tags one per line ("mufti x new bayan", "mufti x latest bayan"): most lines
+        // start the same way, yet hardly any repeats whole, as a chorus does.
+        let starts = sung.map { TextNormalizer.tokens($0).prefix(2).joined(separator: " ") }
+        let commonest = Dictionary(grouping: starts, by: { $0 }).values.map(\.count).max() ?? 0
+        let distinct = Set(sung.map { TextNormalizer.normalize($0) }).count
+        if commonest * 2 >= sung.count, distinct * 5 >= sung.count * 4 { return nil }
         return best
+    }
+
+    static func isTagsHeading(_ line: String) -> Bool {
+        line.range(of: #"^\W*(your\s+|related\s+|video\s+)?(quer(y|ies)|tags?|keywords?|searches|search\s+terms|topics?\s+covered)\s*([:：\-–—].*)?$"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     static let boilerplate = try! NSRegularExpression(pattern:
