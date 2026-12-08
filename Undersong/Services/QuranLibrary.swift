@@ -142,6 +142,25 @@ actor QuranLibrary {
         return built
     }
 
+    /// Every ayah in Latin letters as it's recited, to find the Quran quoted in a talk's
+    /// English captions ("wa ma khalaqtul jinna…"). Written from the Uthmani text on the phone.
+    func latinIndex() -> QuranLatinIndex? {
+        if let latin { return latin }
+        guard let uthmani = load("quran-uthmani") else { return nil }
+        var entries: [QuranLatinIndex.Entry] = []
+        entries.reserveCapacity(6236)
+        for (surah, lines) in uthmani {
+            for (i, text) in lines.enumerated() {
+                entries.append(.init(surah: surah, ayah: i + 1, latin: QuranTransliteration.latin(text, surah: surah, ayah: i + 1)))
+            }
+        }
+        let built = QuranLatinIndex(entries)
+        latin = built
+        print("[Undersong] quran: \(entries.count) ayahs ready to find in Latin letters")
+        return built
+    }
+    private var latin: QuranLatinIndex?
+
     /// Where the mushaf marks a place to pause inside each ayah, by surah: the words, as
     /// counted in the text matched against, after which it does (see `QuranIndex.waqfStops`).
     func waqfStops() -> [Int: [[Int]]] {

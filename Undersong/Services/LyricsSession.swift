@@ -1773,6 +1773,44 @@ final class LyricsSession {
 
     static func quoteNote(surah: Int, ayah: Int) -> String { "Quran \(surah):\(ayah)" }
 
+    /// Every ayah in Latin letters (see `QuranLatinIndex`), once a talk's captions are in them.
+    private var quranLatin: QuranLatinIndex?
+    private var quranLatinLoading = false
+
+    /// A talk's captions in Latin letters quoting the Quran ("Allah says, wa ma khalaqtul
+    /// jinna wal insa illa liyabudun"): the ayah quoted shows under them, in the mushaf's
+    /// script with its trusted translation, as a quote heard in Arabic does.
+    private func findQuoteInLatinLetters() {
+        guard isCaptions, quranFollow == nil, inTalk, let lines = lyrics?.lines, let last = lines.last,
+              last.note == nil, Script.detect(in: last.text) == .latin else { return }
+        guard let index = quranLatin else {
+            guard !quranLatinLoading, QuranLibrary.isAvailable else { return }
+            quranLatinLoading = true
+            Task { [weak self, quranLibrary] in
+                let built = await quranLibrary.latinIndex()
+                self?.quranLatin = built
+                self?.findQuoteInLatinLetters()
+            }
+            return
+        }
+        // A quote can start on the line before (its last few words).
+        let before = lines.dropLast().last.flatMap { $0.note == nil ? $0.text.split(separator: " ").suffix(8).joined(separator: " ") : nil }
+        let text = [before, last.text].compactMap { $0 }.joined(separator: " ")
+        // Lined up off the main thread (a few milliseconds, every caption line).
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let hit = index.match(text) else { return }
+            await self?.showLatinQuote(hit)
+        }
+    }
+
+    private func showLatinQuote(_ hit: QuranLatinIndex.Hit) {
+        guard isCaptions, quranFollow == nil, inTalk else { return }
+        let now = SessionClock.now
+        print("[Undersong] quran: a quote in Latin letters: \(hit.surah):\(hit.ayah) (\(hit.letters) letters, \(Int(hit.identity * 100))% alike)")
+        showQuote(QuranIndex.Match(surah: hit.surah, ayah: hit.ayah, confidence: hit.identity, matchedWords: max(1, hit.letters / 4),
+                                   firstAyah: hit.ayah, heardAt: now), at: now)
+    }
+
     static func isQuote(_ line: LyricLine, surah: Int, ayah: Int) -> Bool {
         let key = quoteNote(surah: surah, ayah: ayah)
         return line.note == key || line.note?.hasPrefix(key + " ") == true
@@ -4408,6 +4446,7 @@ final class LyricsSession {
         guard let pending = pendingCaption else { return }
         if let now, now - pending.lastSeen < settle { return }
         pendingCaption = nil
+        defer { findQuoteInLatinLetters() }
         let now = SessionClock.now
         #if DEBUG
         if now - lastPlayerCaptionAt < 5 || now - lastStripCaptionAt < 5 {
