@@ -42,7 +42,7 @@ const CONTENT_SCRIPTS = [
   "config.js", "lib/ext.js", "lib/languages.js", "lib/text.js", "lib/lrc.js", "lib/audio-clips.js",
   "content/overlay-css.js", "content/overlay.js", "content/captions.js", "content/audio.js", "content/main.js",
 ];
-const BACKGROUND_SCRIPTS = ["config.js", "lib/ext.js", "lib/languages.js", "lib/plan.js", "background.js"];
+const BACKGROUND_SCRIPTS = ["config.js", "lib/ext.js", "lib/languages.js", "lib/text.js", "lib/plan.js", "background.js"];
 
 function manifest(app, browser) {
   const origins = [];

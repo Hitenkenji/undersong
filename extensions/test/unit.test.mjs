@@ -58,6 +58,48 @@ test("caption pieces become sentences", () => {
   assert.equal(out[1].time, 4);
 });
 
+test("translations: English letters, a paragraph for one line, a stray script", () => {
+  const P = TextKit.translationProblem;
+  assert.equal(P("Unke liye sirf chaar ya paanch naare", "Only four or five slogans for them", "ur", false), "romanised");
+  assert.equal(P("ان کے لیے صرف چار یا پانچ نعرے", "Only four or five slogans for them", "ur", false), null);
+  assert.equal(P("Solo cuatro o cinco lemas", "Only four or five slogans", "es", false), null);
+  assert.equal(P("Jannah", "Jannah", "ur", false), null, "a name alone is the same in any letters");
+  const paragraph = "یہ ایک لمبا جملہ ہے جو پچھلی سطروں کا ترجمہ بھی کرتا ہے۔ ".repeat(4);
+  assert.equal(P(paragraph, "He said yes", "ur", true), "overlong");
+  assert.equal(P(paragraph, "He said yes", "ur", false), null);
+  assert.equal(P("اس نے ہاں کہا", "He said yes", "ur", true), null);
+
+  const source = "focus and try to act upon it; because the Quran says that such people receive";
+  const meaning = "قران کہتا ہے کہ ایسے لوگ нагر انعام پاتے ہیں";
+  assert.equal(P(meaning, source, "ur", false), "strayScript");
+  assert.equal(TextKit.withoutStrayWords(meaning, source, "ur"), "قران کہتا ہے کہ ایسے لوگ انعام پاتے ہیں");
+  assert.equal(TextKit.withoutStrayWords("нагр слово انعام", source, "ur"), null, "most of it stray: asked again, not cut");
+  // A name, a reference, ﷺ and the line's own script are all at home.
+  assert.equal(P("نبی ﷺ نے TED پر کہا (Quran 39:18)", "The Prophet ﷺ said on TED", "ur", false), null);
+  assert.equal(P("He said नमस्ते to them", "उसने उनसे नमस्ते कहा", "en", false), null);
+  assert.equal(P("He said 你好 to them", "Unse kaha salam", "en", false), "strayScript");
+  assert.equal(P("Мен сени севаман", "I love you", "uz", false), null);
+});
+
+test("talk: a meaning that carries an earlier line's again", () => {
+  // From a talk's captions: the line's meaning said line 0's again, in other words.
+  const earlier = [
+    { source: "Then what does the Quran say next Ulaika hadahumullah", meaning: "پھر قرآن کے اگلے کیا کہتے ہیں، اُلاِکَ ہَدَہُمُ اللہُ…" },
+    { source: "the Quran says that such people receive guidance and they are the wise ones Now, what about",
+      meaning: "اب یہ قرآن کیا فرماتا ہے کہ ایسے لوگ ہدایت یافتہ ہیں اور وہ سمجھدار ہیں۔ اب کفار کے بارے میں بتلائیے" },
+  ];
+  const source = "has guided and they are the wise ones So, MashaAllah, when you come to Friday";
+  assert.equal(TextKit.repeatsEarlier("تو قرآن کے اگلے الفاظ ہیں، اُلاِکَ ہَدَہُمُ اللہُ… یہ وہ لوگ ہیں جنہیں اللہ نے ہدایت دی ہے اور یہی سمجھدار ہیں۔ تو", source, earlier), 0);
+  assert.equal(TextKit.repeatsEarlier("جنہیں اللہ نے ہدایت دی ہے اور یہی عقل والے ہیں۔ تو ماشاءاللہ، جب آپ جمعہ کو آتے ہیں", source, earlier), null, "its own meaning only");
+  assert.equal(TextKit.repeatsEarlier("پھر قرآن کے اگلے کیا کہتے ہیں، سنو", "Then what does the Quran say next, listen", earlier), null,
+    "a line that says the earlier one's words again rightly means the same");
+  assert.equal(TextKit.repeatsEarlier(
+    "کچھ لوگ قالین کے ساتھ کھیلتے ہیں، یا اگر مسجد میں چٹائیاں ہوتی ہیں، تو وہ اس کے دھاگے کھینچتے ہیں",
+    "phones, some play with the carpet, or if there are mats in the mosque, they",
+    [{ source: "listen to it while playing around Even today, what happens? A lecture is going on",
+       meaning: "آج بھی جو ہوتا ہے، کوئی تقریر ہو رہی ہوتی ہے، لوگ اپنے فون میں مشغول ہوتے ہیں" }]), null, "unrelated lines share little");
+});
+
 test("LRC: times, offsets and the line playing", () => {
   const lines = LRC.parse("[ar:x]\n[offset:500]\n[00:01.00]one\n[00:05.50][00:20.00]two\n[00:10.00]three");
   assert.deepEqual(lines.map((l) => l.text), ["one", "two", "three", "two"]);

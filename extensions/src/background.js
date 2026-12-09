@@ -3,7 +3,7 @@
 // another origin), keeps the free-tier count, and in Chrome hears a tab's sound through an
 // offscreen page when the listener asks it to.
 if (typeof importScripts === "function" && !globalThis.APP) {
-  importScripts("config.js", "lib/ext.js", "lib/languages.js", "lib/plan.js");
+  importScripts("config.js", "lib/ext.js", "lib/languages.js", "lib/text.js", "lib/plan.js");
 }
 
 // ---------- API ----------
@@ -44,12 +44,42 @@ const translated = new Map();
 async function translate(request) {
   const key = JSON.stringify(request);
   if (translated.has(key)) return translated.get(key);
-  const reply = await api("/v1/translate", { method: "POST", json: request });
+  let reply = await api("/v1/translate", { method: "POST", json: request });
   if (!reply.error) {
+    reply = await checked(reply, request);
     translated.set(key, reply);
     if (translated.size > 400) translated.delete(translated.keys().next().value);
   }
   return reply;
+}
+
+/**
+ * Lines that came back in English letters for a language with its own, with a word in a stray
+ * script, or carrying the context lines too: asked for again on their own, without the context
+ * (as the apps' TranslationCoordinator does). A stray word still there is left out, when it's
+ * one of a few.
+ */
+async function checked(reply, request) {
+  const hadContext = !!request.context?.length;
+  const problem = (l) => (typeof request.lines[l.index] === "string"
+    ? TextKit.translationProblem(l.meaning, request.lines[l.index], request.target, hadContext) : null);
+  const lines = (reply.lines || []).map((l) => ({ ...l }));
+  const wrong = lines.flatMap((l, at) => (problem(l) ? [at] : []));
+  if (!wrong.length) return reply;
+  const again = { ...request, context: undefined, lines: wrong.map((at) => request.lines[lines[at].index]) };
+  const redo = await api("/v1/translate", { method: "POST", json: again });
+  for (const l of redo.lines || []) {
+    const at = wrong[l.index];
+    if (at === undefined) continue;
+    const fixed = { ...l, index: lines[at].index };
+    if (!problem(fixed)) lines[at] = fixed;
+  }
+  for (const l of lines) {
+    if (problem(l) !== "strayScript") continue;
+    const kept = TextKit.withoutStrayWords(l.meaning, request.lines[l.index], request.target);
+    if (kept) l.meaning = kept;
+  }
+  return { ...reply, lines };
 }
 
 function fromBase64(b64) {
