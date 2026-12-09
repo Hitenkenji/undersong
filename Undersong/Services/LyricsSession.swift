@@ -6334,6 +6334,18 @@ final class LyricsSession {
         // Plainly English, said to be in a language written in other letters (an English
         // talk's first lines, before its language settled, went "ur → hi").
         if let said, said.script != .latin, target != .english, Script.detect(in: text) == .latin, ScreenTextInterpreter.looksEnglish(text) { return .english }
+        // Or plainly another language in English letters (a Spanish talk's first lines went
+        // "ur → en"), when it isn't Urdu or Hindi written in them.
+        if let said, said.script != .latin, Script.detect(in: text) == .latin, text.split(whereSeparator: \.isWhitespace).count >= 4,
+           !SongLanguage.looksLikeRomanHindustani([text]) {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.languageConstraints = SongLanguage.allCases.filter { $0.script == .latin }.map { NLLanguage(rawValue: $0.rawValue) }
+            recognizer.processString(text)
+            if let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.8,
+               let found = SongLanguage(rawValue: String(best.key.rawValue.prefix(while: { $0 != "-" }))), found != target {
+                return found
+            }
+        }
         guard let said, said == target, Script.detect(in: text) != target.script else { return said }
         if said.isHindustani {
             switch Script.detect(in: text) {
