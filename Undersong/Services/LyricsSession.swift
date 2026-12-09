@@ -4629,6 +4629,17 @@ final class LyricsSession {
         guard !fresh.isEmpty else { return }
         let now = SessionClock.now
         if now - lastPlayerCaptionAt > 30 { print(String(format: "[Undersong] the player's own captions: flowing from %.1f s", videoTime)) }
+        // The video jumped (a seek): the caption from before isn't joined to what comes
+        // after ("…what does the Quran say next" at 0 s was joined to "albab, these are…"
+        // at 183.6 s, the words between never shown).
+        if let last = lastPlayerCaptionVideoTime, isCaptions, phase == .transcribing,
+           abs(videoTime - (last + (now - lastPlayerCaptionAt))) > 10 + 0.5 * (now - lastPlayerCaptionAt) {
+            print(String(format: "[Undersong] the video jumped from %.1f s to %.1f s: what comes next starts a line of its own", last, videoTime))
+            flushCaption()
+            lastCaptionLine = nil
+            lastFlushedCaption = nil
+        }
+        lastPlayerCaptionVideoTime = videoTime
         lastPlayerCaptionAt = now
         playerCaptionTimes.append(now)
         playerCaptionTimes.removeAll { $0 < now - 20 }
@@ -4667,6 +4678,8 @@ final class LyricsSession {
 
     /// When the app's own player's captions changed, over the last 20 s.
     private var playerCaptionTimes: [TimeInterval] = []
+    /// Where in the video the player's last caption came.
+    private var lastPlayerCaptionVideoTime: Double?
     /// UnderSong: the player's caption lines that came while nothing was showing, written
     /// out once its captions are taken as the words.
     private var earlyPlayerCaptions: [(line: String, at: TimeInterval)] = []
@@ -6154,6 +6167,13 @@ final class LyricsSession {
                 lyrics.lines[last] = line
                 fresh = parts.next
                 Task { await translate(lines: [line.id]) }
+                // All of it was the end of the line before's clause: no new line.
+                if fresh.isEmpty {
+                    self.lyrics = lyrics
+                    lastCaptionLine = (last, now)
+                    position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+                    return
+                }
             }
         }
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: fresh, source: .audio)
@@ -6704,16 +6724,25 @@ final class LyricsSession {
             defer { if !askedAgain.isEmpty { Task { await self.translate(lines: askedAgain, plain: true) } } }
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
-                guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
+                guard current.lines.indices.contains(i) else { continue }
                 // Heard lines are asked for again as they change (a quote found in one, its
                 // words grown), and answers come back in any order: one for what's no longer
                 // sent is left out ("…: \"اولائک…\"" came after "…: (قرآن ۳۹:۱۸)" and took its
-                // place), and so is one worse than the meaning shown for the same words.
-                if source == .audio {
-                    guard textForTranslating(current.lines[i]) == sent[t.index] else {
+                // place), and so is one worse than the meaning shown for the same words. Until
+                // a line has an answer for its own words, though, one for its earlier words
+                // shows: better than none (a talk's last line had none when it ended).
+                let stale = current.lines[i].text != originalTexts[t.index] || (source == .audio && textForTranslating(current.lines[i]) != sent[t.index])
+                if stale {
+                    if source == .audio, refinedLineTexts[current.lines[i].id] == nil, onScreen,
+                       TranslationCheck.problem(meaning: t.meaning, source: sent[t.index], target: target, hadContext: false) == nil {
+                        print("[Undersong] translation for line \(i) answers its earlier words: shown until its own comes")
+                        current.lines[i].translation = t.meaning
+                    } else if source == .audio {
                         print("[Undersong] translation for line \(i) answers an earlier request: not shown")
-                        continue
                     }
+                    continue
+                }
+                if source == .audio {
                     if let shown = translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"], shown.sent == sent[t.index],
                        current.lines[i].translation == shown.meaning,
                        Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
@@ -7295,6 +7324,7 @@ final class LyricsSession {
         lastFlushedCaption = nil
         playerCaptionLines = []
         playerCaptionTimes = []
+        lastPlayerCaptionVideoTime = nil
         earlyPlayerCaptions = []
         captionTextForLanguage = ""
         lastCaptionLanguageCheck = -.infinity
