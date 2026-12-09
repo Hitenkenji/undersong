@@ -47,6 +47,29 @@ public enum CaptionBreaks {
         "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
     ]
 
+    /// Hindustani words a line can end on with its verb still to come ("…doosre pahluon mein
+    /// bhee" | "nazm-o-zabt qaim kar sakta hai."): after a noun, so they stay with it.
+    static let postpositions: Set<String> = [
+        "bhi", "bhee", "mein", "main", "ko", "ka", "ki", "ke", "se", "par", "ne", "toh",
+        "بھی", "میں", "کو", "کا", "کی", "کے", "سے", "پر", "نے", "تو",
+        "भी", "में", "को", "का", "की", "के", "से", "पर", "ने", "तो",
+    ]
+
+    /// Hindustani verbs and helpers that end a clause, said after what they're about: a line
+    /// starting with them finishes the line before ("…thanda karta hai yaad" | "rakhen Agar…").
+    static let clauseEnders: Set<String> = [
+        "hai", "hain", "tha", "thi", "thay", "hoga", "hogi", "honge", "rakhen", "rakhein", "rakhna", "rakho",
+        "karen", "karein", "karna", "karo", "karta", "karti", "karte", "jaye", "jayen", "jaen", "jata", "jati", "jate",
+        "sakta", "sakti", "sakte", "chahiye", "chahie", "dena", "dein", "lena", "lein", "diya", "liya",
+        "gaya", "gayi", "gaye", "raha", "rahi", "rahe",
+        "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوگا", "ہوگی", "رکھیں", "کریں", "کرنا", "کرو", "کرتا", "کرتی", "کرتے",
+        "جائیں", "جاتا", "جاتی", "جاتے", "سکتا", "سکتی", "سکتے", "چاہیے", "دیں", "لیں", "دیا", "لیا", "گیا", "گئی", "گئے", "رہا", "رہی", "رہے",
+        "है", "हैं", "था", "थी", "थे", "होगा", "रखें", "करें", "करना", "करता", "करती", "करते", "जाएं", "जाता",
+        "सकता", "सकती", "सकते", "चाहिए", "दें", "लें", "दिया", "लिया", "गया", "गई", "गए", "रहा", "रही", "रहे",
+    ]
+
+    private static func key(_ word: Substring) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" } }
+
     /// How many of the last words of a line (up to three) leave its clause open.
     public static func openEnd(_ text: String) -> Int {
         let words = text.split(whereSeparator: \.isWhitespace)
@@ -54,7 +77,7 @@ public enum CaptionBreaks {
         for word in words.reversed().prefix(3) {
             // "…very afraid, we": a comma closes what's before it.
             guard let last = word.last, !",;:،".contains(last), !endsSentence(String(word)) else { break }
-            guard openWords.contains(word.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" }) else { break }
+            guard openWords.contains(key(word)) else { break }
             n += 1
         }
         return n
@@ -79,10 +102,16 @@ public enum CaptionBreaks {
            had.count - (stop + 1) <= 5, stop + 1 >= 3 {
             return (had[...stop].joined(separator: " "), (had[(stop + 1)...] + words).joined(separator: " "))
         }
+        // Verbs that end the line before's clause (in small letters, written in English ones).
+        let enders = words.prefix(3).prefix { clauseEnders.contains(key($0)) && !($0.first?.isUppercase ?? false) }.count
+        if enders > 0, words.count - enders >= 3 {
+            return ((had + words.prefix(enders)).joined(separator: " "), words.dropFirst(enders).joined(separator: " "))
+        }
         let open = openEnd(before)
-        if let k = words.prefix(4).firstIndex(where: { word in
-            word.last.map { ",;:،".contains($0) } == true || (open > 0 && endsSentence(String(word)))
-        }), k >= 1 || open > 0 || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 {
+        let hangs = open > 0 || postpositions.contains(key(lastWord))
+        if let k = words.indices.prefix(hangs ? 8 : 4).first(where: { k in
+            (k < 4 && words[k].last.map { ",;:،".contains($0) } == true) || (hangs && endsSentence(String(words[k])))
+        }), k >= 1 || hangs || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 {
             return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
         }
         if open > 0, had.count - open >= 3 {

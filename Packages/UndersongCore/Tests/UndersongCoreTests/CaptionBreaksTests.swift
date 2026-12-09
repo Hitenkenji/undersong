@@ -93,6 +93,12 @@ final class CaptionBreaksTests: XCTestCase {
         // A single word ("So,", "Now,") opens what follows.
         XCTAssertTrue(CaptionBreaks.rebreak("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons")
             == ("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons"))
+        // Hindustani: a verb the line before's clause ends on, and a clause still to finish.
+        XCTAssertTrue(CaptionBreaks.rebreak("kyunki pani aankh ko thanda karta hai yaad", "rakhen Agar AAP khade Hain toh baith jayen")
+            == ("kyunki pani aankh ko thanda karta hai yaad rakhen", "Agar AAP khade Hain toh baith jayen"))
+        XCTAssertTrue(CaptionBreaks.rebreak("number do apne zindagi ke doosre pahluon Mein bhee", "nazm U jabt kayam kar sakta hai. Number teen apne aamaal")
+            == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", "Number teen apne aamaal"))
+        XCTAssertTrue(CaptionBreaks.rebreak("aur unhone kaha ki", "Ho sakta hai ki woh aaye") == ("aur unhone kaha ki", "Ho sakta hai ki woh aaye"))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }
