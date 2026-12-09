@@ -75,13 +75,22 @@ final class TranslationCoordinator {
         // model kept answering the quote alone.
         for at in out.indices where problem(out[at]) == .tooShort {
             let pieces = TranslationCheck.pieces(of: request.lines[out[at].index])
-            guard pieces.count > 1 else { continue }
+            guard pieces.count > 1 else {
+                print("[Undersong] a line still too short can't be asked for in pieces")
+                continue
+            }
             var split = request
             split.context = nil
             split.lines = pieces
-            guard let reply = try? await cloud.translate(split) else { continue }
+            guard let reply = try? await cloud.translate(split) else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: no answer")
+                continue
+            }
             let parts = reply.lines.filter { pieces.indices.contains($0.index) }.sorted { $0.index < $1.index }
-            guard parts.count == pieces.count else { continue }
+            guard parts.count == pieces.count else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: \(parts.count) came back")
+                continue
+            }
             var fixed = out[at]
             fixed.meaning = parts.map(\.meaning).joined(separator: " ")
             let spellings = parts.compactMap(\.transliteration)
@@ -89,6 +98,8 @@ final class TranslationCoordinator {
             if problem(fixed) == nil || fixed.meaning.count > out[at].meaning.count {
                 print("[Undersong] a line still too short was asked for in \(pieces.count) pieces")
                 out[at] = fixed
+            } else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: no longer for it")
             }
         }
         var lettered = 0, left = 0

@@ -114,6 +114,14 @@ final class CaptionBreaksTests: XCTestCase {
             == ("غصہ آئے تو وضو کرے اور صبر کرے۔", "نبی کریم نے فرمایا کہ"))
         XCTAssertTrue(CaptionBreaks.rebreak("gussa aaye to wazu kare aur sabr kare Nabi.", "Phir unhone farmaya ki")
             == ("gussa aaye to wazu kare aur sabr kare Nabi.", "Phir unhone farmaya ki"))
+        // A caption starting with a word that only follows another finishes the line before.
+        XCTAssertTrue(CaptionBreaks.rebreak("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "ka sabab ban sakta hai. Islam hamen sikhata hai ki")
+            == ("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos ka sabab ban sakta hai.", "Islam hamen sikhata hai ki"))
+        XCTAssertTrue(CaptionBreaks.rebreak("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "Toh phir hum kya karen. Islam hamen")
+            == ("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "Toh phir hum kya karen. Islam hamen"))
+        // Who did it, with its verb still to come, opens the new line.
+        XCTAssertTrue(CaptionBreaks.rebreak("Number teen apne aamaal ki jimmedari Kabul Karen mere bhaiyon aur bahanon kya aapne", "kabhi ye socha hai Ki Jo kuchh AAP karte Hain")
+            == ("Number teen apne aamaal ki jimmedari Kabul Karen mere bhaiyon aur bahanon", "kya aapne kabhi ye socha hai Ki Jo kuchh AAP karte Hain"))
         // "Agar phir" | "bhi…": both open the clause that follows.
         XCTAssertTrue(CaptionBreaks.rebreak("Agar AAP khade Hain toh baith jayen Agar phir", "bhi gussa Kam na ho toh let jayen")
             == ("Agar AAP khade Hain toh baith jayen", "Agar phir bhi gussa Kam na ho toh let jayen"))

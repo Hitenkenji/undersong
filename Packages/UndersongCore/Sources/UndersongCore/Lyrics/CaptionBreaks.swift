@@ -42,9 +42,22 @@ public enum CaptionBreaks {
         "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
         "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
         "would", "should", "must", "shall", "not", "very",
-        "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir",
+        "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir", "kya",
+        // Who did it, its verb still to come ("…kya aapne" | "kabhi ye socha hai…").
+        "maine", "humne", "hamne", "aapne", "tumne", "usne", "unhone", "isne", "inhone",
         "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب", "پھر",
-        "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब", "फिर",
+        "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब", "फिर", "क्या",
+        "मैंने", "हमने", "आपने", "तुमने", "उसने", "उन्होंने", "इसने", "इन्होंने",
+    ]
+
+    /// Hindustani words that follow the word they belong to, never opening a sentence: a
+    /// caption starting with one ("ka sabab ban sakta hai.") finishes the line before's
+    /// clause ("…kai dinon ki sharmindagi ya afsos"). Not "toh", "par" and "main", which can
+    /// ("Toh phir…", "Par…", "Main…"), nor a word in capitals.
+    static let followers: Set<String> = [
+        "ka", "ki", "ke", "ko", "se", "ne", "bhi", "bhee",
+        "کا", "کے", "کو", "سے", "نے", "بھی",
+        "का", "की", "के", "को", "से", "ने", "भी",
     ]
 
     /// A title's first word and the words that finish it: captions punctuated by a machine
@@ -131,7 +144,8 @@ public enum CaptionBreaks {
             return ((had + words.prefix(enders)).joined(separator: " "), words.dropFirst(enders).joined(separator: " "))
         }
         let open = openEnd(before)
-        let hangs = open > 0 || postpositions.contains(key(lastWord))
+        let continues = words.first.map { followers.contains(key($0)) && !($0.first?.isUppercase ?? false) } ?? false
+        let hangs = open > 0 || postpositions.contains(key(lastWord)) || continues
         if let k = words.indices.prefix(hangs ? 8 : 4).first(where: { k in
             (k < 4 && words[k].last.map { ",;:،".contains($0) } == true) || (hangs && endsSentence(String(words[k])))
         }), k >= 1 || hangs || words[0].first?.isLowercase == true,

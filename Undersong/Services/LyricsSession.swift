@@ -1868,6 +1868,14 @@ final class LyricsSession {
         return problem(other) == nil && Double(meaning.count) < Double(other.count) * 0.6 && other.count <= line.count * 2
     }
 
+    /// A meaning for a line grown from `earlier` (its words, then more) that has under half
+    /// the words of the meaning `earlier` had: most of it left out ("اللہ تعالیٰ نے فرمایا:
+    /// میرے ذکر سے محرومی" for a 20-word line whose first 17 words had a full meaning).
+    static func lostMost(_ meaning: String, than other: String, otherFor earlier: String, line: String) -> Bool {
+        let had = other.split(whereSeparator: \.isWhitespace).count
+        return line != earlier && line.hasPrefix(earlier) && had >= 6 && meaning.split(whereSeparator: \.isWhitespace).count * 2 < had
+    }
+
     private func textForTranslating(_ line: LyricLine, context: Bool = false) -> String {
         if let quoted = quotedLines[line.id], quoted.text == line.text { return quoted.translated }
         if context, let note = line.note, note.hasPrefix("Quran ") { return "(" + (note.components(separatedBy: " · ").first ?? note) + ")" }
@@ -6749,21 +6757,36 @@ final class LyricsSession {
                 // a line has an answer for its own words, though, one for its earlier words
                 // shows: better than none (a talk's last line had none when it ended).
                 let stale = current.lines[i].text != originalTexts[t.index] || (source == .audio && textForTranslating(current.lines[i]) != sent[t.index])
+                let shownKey = "\(key)#\(current.lines[i].id)#\(target.rawValue)"
                 if stale {
-                    if source == .audio, refinedLineTexts[current.lines[i].id] == nil, onScreen,
-                       TranslationCheck.problem(meaning: t.meaning, source: sent[t.index], target: target, hadContext: false) == nil {
-                        print("[Undersong] translation for line \(i) answers its earlier words: shown until its own comes")
+                    let fine = TranslationCheck.problem(meaning: t.meaning, source: sent[t.index], target: target, hadContext: false) == nil
+                    // Or the meaning shown for its words now left most of them out, and this one,
+                    // for its earlier words, has them: better than the short one.
+                    let shown = translationShown[shownKey]
+                    let better = shown.map { current.lines[i].translation == $0.meaning
+                        && Self.lostMost($0.meaning, than: t.meaning, otherFor: sent[t.index], line: textForTranslating(current.lines[i])) } ?? false
+                    if source == .audio, onScreen, fine, refinedLineTexts[current.lines[i].id] == nil || better {
+                        if better {
+                            print("[Undersong] translation for line \(i) answers its earlier words, and the one shown left most of them out: shown instead")
+                            translationShown[shownKey] = (sent[t.index], t.meaning)
+                        } else {
+                            print("[Undersong] translation for line \(i) answers its earlier words: shown until its own comes")
+                        }
                         current.lines[i].translation = t.meaning
                     } else if source == .audio {
                         print("[Undersong] translation for line \(i) answers an earlier request: not shown")
                     }
                     continue
                 }
-                if source == .audio {
-                    if let shown = translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"], shown.sent == sent[t.index],
-                       current.lines[i].translation == shown.meaning,
-                       Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
+                if source == .audio, let shown = translationShown[shownKey], current.lines[i].translation == shown.meaning {
+                    if shown.sent == sent[t.index], Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
                         print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
+                        continue
+                    }
+                    // The line grew, and its meaning lost most of what its earlier words had.
+                    if Self.lostMost(t.meaning, than: shown.meaning, otherFor: shown.sent, line: sent[t.index]) {
+                        print("[Undersong] translation for line \(i) leaves out most of what its earlier words' had: not shown\(plain ? "" : ", asked again on its own")")
+                        if !plain { askedAgain.append(i) }
                         continue
                     }
                 }
@@ -6796,7 +6819,7 @@ final class LyricsSession {
                     continue
                 }
                 current.lines[i].translation = meaning
-                if source == .audio { translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"] = (sent[t.index], meaning) }
+                if source == .audio { translationShown[shownKey] = (sent[t.index], meaning) }
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
