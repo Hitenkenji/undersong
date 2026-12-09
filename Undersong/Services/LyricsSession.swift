@@ -1859,6 +1859,15 @@ final class LyricsSession {
 
     /// A line as it's sent to be translated: a quote in it as its reference, and, as context,
     /// a quoted ayah (the mushaf's text, translated already) as just its reference.
+    /// A meaning worse than another for the same words: with something wrong the other
+    /// hasn't, or well under two thirds as long (a clause left out), unless the other ran on
+    /// far past its line.
+    static func worse(_ meaning: String, than other: String, for line: String, target: SongLanguage) -> Bool {
+        func problem(_ m: String) -> TranslationCheck.Problem? { TranslationCheck.problem(meaning: m, source: line, target: target, hadContext: false) }
+        if problem(meaning) != nil, problem(other) == nil { return true }
+        return problem(other) == nil && Double(meaning.count) < Double(other.count) * 0.6 && other.count <= line.count * 2
+    }
+
     private func textForTranslating(_ line: LyricLine, context: Bool = false) -> String {
         if let quoted = quotedLines[line.id], quoted.text == line.text { return quoted.translated }
         if context, let note = line.note, note.hasPrefix("Quran ") { return "(" + (note.components(separatedBy: " · ").first ?? note) + ")" }
@@ -6197,10 +6206,9 @@ final class LyricsSession {
     /// Lines whose translation is the full translator's for the words they have now (by
     /// line id): an instant translation never takes its place.
     private var refinedLineTexts: [Int: String] = [:]
-    /// Heard lines: which request's answer each line shows (by song and line id), so an
-    /// answer that took longer never takes the place of a later one's.
-    private var translationAsked = 0
-    private var translationShown: [String: Int] = [:]
+    /// Heard lines: the text each line's translation answered and the meaning shown (by song,
+    /// line id and language), so a worse answer for the same words doesn't take its place.
+    private var translationShown: [String: (sent: String, meaning: String)] = [:]
 
     /// Translates the live words on the phone as they come (one at a time: the words said
     /// meanwhile go as soon as it's back), so the translation keeps up with the speaker.
@@ -6646,8 +6654,6 @@ final class LyricsSession {
         var sourceLanguage = languageForTranslating(originalTexts.joined(separator: " "), said: lyrics.language, target: target)
         var texts = indices.map { textForTranslating(lyrics.lines[$0]) }
         let sent = texts
-        translationAsked += 1
-        let asked = translationAsked
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
         // rewrite the lines in Devanagari and translate them as Hindi.
@@ -6700,13 +6706,18 @@ final class LyricsSession {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
                 // Heard lines are asked for again as they change (a quote found in one, its
-                // words grown): an answer for what's no longer sent, or that a later request's
-                // answer is already shown in place of, is left out ("…: \"اولائک…\"" came after
-                // "…: (قرآن ۳۹:۱۸)" and took its place).
+                // words grown), and answers come back in any order: one for what's no longer
+                // sent is left out ("…: \"اولائک…\"" came after "…: (قرآن ۳۹:۱۸)" and took its
+                // place), and so is one worse than the meaning shown for the same words.
                 if source == .audio {
-                    let shown = "\(key)#\(current.lines[i].id)"
-                    guard textForTranslating(current.lines[i]) == sent[t.index], translationShown[shown, default: 0] <= asked else {
+                    guard textForTranslating(current.lines[i]) == sent[t.index] else {
                         print("[Undersong] translation for line \(i) answers an earlier request: not shown")
+                        continue
+                    }
+                    if let shown = translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"], shown.sent == sent[t.index],
+                       current.lines[i].translation == shown.meaning,
+                       Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
+                        print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
                         continue
                     }
                 }
@@ -6739,7 +6750,7 @@ final class LyricsSession {
                     continue
                 }
                 current.lines[i].translation = meaning
-                if source == .audio { translationShown["\(key)#\(current.lines[i].id)"] = asked }
+                if source == .audio { translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"] = (sent[t.index], meaning) }
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
