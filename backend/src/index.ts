@@ -142,7 +142,7 @@ function systemPrompt(req: TranslateRequest): string {
         'Give the corrected line in "transliteration". If a line is only noise or makes no sense at all, ' +
         'set "meaning" to an empty string rather than guessing.'
       : "",
-    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    req.context?.length ? CONTEXT_RULE : "",
     inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
@@ -188,7 +188,12 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     "Talks on Islam: keep Islamic terms and honorifics as the speaker uses them (Allah, the Prophet ﷺ, alayhis salam, " +
       "radiAllahu anhu, salah, Jannah), adding a short meaning in brackets only for a term a general listener wouldn't know. " +
       "A title or honorific (Nabi, alayhis salaam, Hazrat, Maulana, Sheikh) is never a person's name. " +
-      "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated.",
+      "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated. " +
+      "A reference in brackets, such as (Quran 39:18), stands for an ayah shown on its own: keep it as it is, where it falls.",
+    `Use ${to}'s own words for everyday things (days, places, family, prayer, work): never spell a word in ${to} letters ` +
+      `when ${to} has a word for it, unless ${to} speakers say it that way too (phone, internet).` +
+      (req.target === "ur" ? " In Urdu: Friday is جمعہ, mosque is مسجد, mats are چٹائیاں." : "") +
+      ` Write correct, natural ${to} grammar.`,
     "Never add people, relationships or events the words don't state (who married whom, whose child it was, who did " +
       "what to whom). A line that starts mid-sentence: translate only what it says, and let the context lines tell you " +
       "who is being spoken of. About the Prophet ﷺ, his family and the Companions, be especially careful: when in doubt, " +
@@ -198,7 +203,7 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     "Speech recognition mishears words (a similar-sounding word, a split or merged word, a half word at the clip's edges). " +
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
-    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    req.context?.length ? CONTEXT_RULE : "",
     inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
@@ -382,19 +387,29 @@ async function recordNeurons(env: Env, neurons: number): Promise<void> {
 
 async function hashKey(model: string, req: TranslateRequest): Promise<string> {
   const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines,
-    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech"] : [])]);
+    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech", "s2"] : [])]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   // t2: answers into other languages than English kept before every prompt said to write
   // in the target language (some Spanish ones came back in English) aren't served again.
   // t3: nor ones into a language with its own script, kept before the prompt named it
-  // (Urdu came back in Roman Urdu).
+  // (Urdu came back in Roman Urdu). s2 (in the material): nor speech translated before its
+  // context lines were set apart and everyday words asked for in the target's own words.
   return (req.target === "en" ? "t1:" : TARGET_SCRIPT[req.target] ? "t3:" : "t2:") + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The lines said just before, set apart from the numbered ones: given as "context." lines
+ *  among them, an open model translated them too, into the next line's meaning (a line's
+ *  meaning came back with the line before's in it, in other words). */
+const CONTEXT_RULE =
+  'The lines under "Said just before" are only there to help you understand: never translate them, and never put ' +
+  "their meaning into a numbered line's. Each numbered line's meaning is that line's words alone.";
+
 function numbered(req: TranslateRequest, indices: number[]): string {
-  const context = (req.context ?? []).map((l) => `context. ${l}`);
   const about = req.speech ? (req.song.title ? `Video: ${req.song.title}\n` : "") : `Song: ${req.song.title} by ${req.song.artist}\n`;
-  return about + [...context, ...indices.map((i) => `${i}. ${req.lines[i]}`)].join("\n");
+  const lines = indices.map((i) => `${i}. ${req.lines[i]}`).join("\n");
+  if (!req.context?.length) return about + lines;
+  return about + "Said just before (context only, not to translate):\n" + req.context.map((l) => `- ${l}`).join("\n") +
+    "\n\nTranslate these lines:\n" + lines;
 }
 
 function clean(lines: TranslatedLine[], req: TranslateRequest): TranslatedLine[] {

@@ -1796,19 +1796,44 @@ final class LyricsSession {
         // A quote can start on the line before (its last few words).
         let before = lines.dropLast().last.flatMap { $0.note == nil ? $0.text.split(separator: " ").suffix(8).joined(separator: " ") : nil }
         let text = [before, last.text].compactMap { $0 }.joined(separator: " ")
+        let line = (id: last.id, text: last.text, from: before.map { QuranLatinIndex.words($0).count } ?? 0)
         // Lined up off the main thread (a few milliseconds, every caption line).
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let hit = index.match(text) else { return }
-            await self?.showLatinQuote(hit)
+            await self?.showLatinQuote(hit, in: line)
         }
     }
 
-    private func showLatinQuote(_ hit: QuranLatinIndex.Hit) {
+    /// Caption lines quoting the Quran in Latin letters, by id: the line as written, and as
+    /// it's translated, the quote as a reference ("…the Quran says next (Quran 39:18)"). The
+    /// ayah shows under it with its trusted translation; the translator would only spell it
+    /// out in the target's letters, or carry it into the next lines' meanings.
+    private var quotedLines: [Int: (text: String, translated: String)] = [:]
+
+    private func showLatinQuote(_ hit: QuranLatinIndex.Hit, in line: (id: Int, text: String, from: Int)) {
         guard isCaptions, quranFollow == nil, inTalk else { return }
         let now = SessionClock.now
         print("[Undersong] quran: a quote in Latin letters: \(hit.surah):\(hit.ayah) (\(hit.letters) letters, \(Int(hit.identity * 100))% alike)")
+        // The quote's words in this line (it may have begun on the line before).
+        if hit.words.upperBound >= line.from {
+            let words = max(0, hit.words.lowerBound - line.from)...(hit.words.upperBound - line.from)
+            let translated = QuranLatinIndex.replacing(words, in: line.text, with: "(\(Self.quoteNote(surah: hit.surah, ayah: hit.ayah)))")
+            quotedLines[line.id] = (line.text, translated)
+            // Already translated with the quote spelled out: again, with the reference.
+            if refinedLineTexts[line.id] == line.text, let i = lyrics?.lines.firstIndex(where: { $0.id == line.id && $0.text == line.text }) {
+                Task { await translate(lines: [i]) }
+            }
+        }
         showQuote(QuranIndex.Match(surah: hit.surah, ayah: hit.ayah, confidence: hit.identity, matchedWords: max(1, hit.letters / 4),
                                    firstAyah: hit.ayah, heardAt: now), at: now)
+    }
+
+    /// A line as it's sent to be translated: a quote in it as its reference, and, as context,
+    /// a quoted ayah (the mushaf's text, translated already) as just its reference.
+    private func textForTranslating(_ line: LyricLine, context: Bool = false) -> String {
+        if let quoted = quotedLines[line.id], quoted.text == line.text { return quoted.translated }
+        if context, let note = line.note, note.hasPrefix("Quran ") { return "(" + (note.components(separatedBy: " · ").first ?? note) + ")" }
+        return line.text
     }
 
     static func isQuote(_ line: LyricLine, surah: Int, ayah: Int) -> Bool {
@@ -6563,7 +6588,7 @@ final class LyricsSession {
         defer { isTranslating = false }
         let originalTexts = indices.map { lyrics.lines[$0].text }
         var sourceLanguage = languageForTranslating(originalTexts.joined(separator: " "), said: lyrics.language, target: target)
-        var texts = originalTexts
+        var texts = indices.map { textForTranslating(lyrics.lines[$0]) }
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
         // rewrite the lines in Devanagari and translate them as Hindi.
@@ -6575,7 +6600,7 @@ final class LyricsSession {
         if source == .audio, !plain, let first = indices.min() {
             // Lines heard as the song plays: the lines before them help the translator make
             // sense of a misheard word.
-            request.context = lyrics.lines[max(0, first - 4)..<first].map(\.text).filter { !$0.isEmpty }
+            request.context = lyrics.lines[max(0, first - 4)..<first].map { textForTranslating($0, context: true) }.filter { !$0.isEmpty }
             request.heard = true
             // Captions: what was said but not shown just before (a half-heard line) still
             // tells the translator who's being spoken of.
@@ -6627,6 +6652,16 @@ final class LyricsSession {
                 if spoken, let trimmed = Self.withoutEarlierMeaning(meaning, before: (max(0, i - 3)..<i).reversed().compactMap { current.lines[$0].translation }) {
                     print("[Undersong] translation for line \(i) began with an earlier line's: only its own part kept")
                     meaning = trimmed
+                }
+                // Or an earlier line's meaning again in other words, with this one's: asked
+                // again on its own (no lines before it to carry over).
+                let earlier = (max(0, i - 3)..<i).reversed().filter { current.lines[$0].note?.hasPrefix("Quran ") != true }
+                    .compactMap { k in current.lines[k].translation.map { (source: current.lines[k].text, meaning: $0) } }
+                if spoken, !plain, current.lines[i].note?.hasPrefix("Quran ") != true,
+                   let k = TranslationCheck.repeatsEarlier(meaning: meaning, source: current.lines[i].text, earlier: earlier) {
+                    print("[Undersong] translation for line \(i) carries an earlier line's meaning again (\(earlier[k].source.prefix(30))…): asked again on its own")
+                    askedAgain.append(i)
+                    continue
                 }
                 current.lines[i].translation = meaning
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
@@ -7134,6 +7169,7 @@ final class LyricsSession {
         previewTranslatingSince = nil
         refinedLineTexts = [:]
         quotedAyahs = []
+        quotedLines = [:]
         quoteRun = (0, 0)
         quranFollow = nil
         quranHeard = []

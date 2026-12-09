@@ -31,12 +31,24 @@ final class QuranLatinIndexTests: XCTestCase {
             ("la yukallifullahu nafsan illa wusaha", 2, [286]),
             ("Ulaika allazina hadahumullahu wa ulaika hum ulul albab", 39, [18]),
             ("Allah says inna maal usri yusra, so be patient", 94, [5, 6]),
+            // A short ayah, said whole.
+            ("say qul huwallahu ahad", 112, [1]),
+            ("qul huwallahu ahad", 112, [1]),
+            ("rabbana atina fid dunya hasanah, that's the dua we all make", 2, [201]),
         ]
         for (caption, surah, ayahs) in quotes {
             let hit = index.match(caption)
             XCTAssertEqual(hit?.surah, surah, caption)
             XCTAssertTrue(hit.map { ayahs.contains($0.ayah) } == true, "\(caption): \(String(describing: hit))")
         }
+    }
+
+    func testTheQuotesWordsAreKnown() throws {
+        guard let index = Self.index else { throw XCTSkip("Capiche's Quran text isn't next to the package") }
+        let caption = "Then the Quran says ulaika allazina hadahumullahu wa ulaika hum ulul albab, those are the wise"
+        let hit = try XCTUnwrap(index.match(caption))
+        XCTAssertEqual(QuranLatinIndex.replacing(hit.words, in: caption, with: "(Quran 39:18)"),
+                       "Then the Quran says (Quran 39:18), those are the wise")
     }
 
     func testEnglishAndEverydayPhrasesAreNotQuotes() throws {
@@ -49,8 +61,17 @@ final class QuranLatinIndexTests: XCTestCase {
             "Jazakallah khair for watching till the end of this bayan, may Allah accept",
             "subhanallah alhamdulillah allahu akbar",
             "Assalamu alaikum wa rahmatullahi wa barakatuh",
+            "wa alaikum assalam wa rahmatullahi wa barakatuhu dear brothers and sisters",
+            // Part of a short ayah is too little to go on.
+            "rabbi zidni ilma",
+            // Urdu in English letters shares many words with Arabic.
+            "Allah Taala ne insaan ko ashraful makhluqat banaya hai",
+            "Allah ke rasool ne farmaya ke tum mein behtareen woh hai jo Quran seekhe aur sikhaye",
+            "qayamat ke din har insaan se uske amal ke bare mein poocha jayega",
+            "agar tum ne Allah ki rahmat ko pehchana to kamyab ho jaoge",
             "la ilaha illallah muhammadur rasulullah",
             "inna lillahi wa inna ilayhi rajiun",
+            "alhamdulillahi rabbil alamin",
         ] {
             XCTAssertNil(index.match(caption), caption)
         }

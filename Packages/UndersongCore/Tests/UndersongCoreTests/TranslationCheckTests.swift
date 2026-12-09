@@ -26,4 +26,34 @@ final class TranslationCheckTests: XCTestCase {
         XCTAssertNil(TranslationCheck.inTargetLetters("Thursday afternoon traffic reports", target: .urdu))
         XCTAssertNil(TranslationCheck.inTargetLetters("dil mera", target: .arabic))
     }
+
+    func testAMeaningCarryingAnEarlierLinesIsCaught() {
+        // From a talk's captions: line 3's meaning said line 0's again, in other words.
+        let earlier = [
+            (source: "Then what does the Quran say next Ulaika hadahumullah",
+             meaning: "پھر قرآن کے اگلے کیا کہتے ہیں، اُلاِکَ ہَدَہُمُ اللہُ…"),
+            (source: "the Quran says that such people receive guidance and they are the wise ones Now, what about",
+             meaning: "اب یہ قرآن کیا فرماتا ہے کہ ایسے لوگ ہدایت یافتہ ہیں اور وہ سمجھدار ہیں۔ اب کفار کے بارے میں بتلائیے"),
+        ]
+        XCTAssertEqual(TranslationCheck.repeatsEarlier(
+            meaning: "تو قرآن کے اگلے الفاظ ہیں، اُلاِکَ ہَدَہُمُ اللہُ… یہ وہ لوگ ہیں جنہیں اللہ نے ہدایت دی ہے اور یہی سمجھدار ہیں۔ تو",
+            source: "has guided and they are the wise ones So, MashaAllah, when you come to Friday", earlier: earlier), 0)
+        // Its own meaning only: kept.
+        XCTAssertNil(TranslationCheck.repeatsEarlier(
+            meaning: "جنہیں اللہ نے ہدایت دی ہے اور یہی عقل والے ہیں۔ تو ماشاءاللہ، جب آپ جمعہ کو آتے ہیں",
+            source: "has guided and they are the wise ones So, MashaAllah, when you come to Friday", earlier: earlier))
+        // A line that says the earlier one's words again rightly means the same.
+        XCTAssertNil(TranslationCheck.repeatsEarlier(
+            meaning: "پھر قرآن کے اگلے کیا کہتے ہیں، سنو",
+            source: "Then what does the Quran say next, listen", earlier: earlier))
+        // Unrelated lines in the same language share little.
+        XCTAssertNil(TranslationCheck.repeatsEarlier(
+            meaning: "کچھ لوگ قالین کے ساتھ کھیلتے ہیں، یا اگر مسجد میں چٹائیاں ہوتی ہیں، تو وہ اس کے دھاگے کھینچتے ہیں",
+            source: "phones, some play with the carpet, or if there are mats in the mosque, they", earlier: [
+                (source: "listen to it while playing around Even today, what happens? A lecture is going on",
+                 meaning: "آج بھی جو ہوتا ہے، کوئی تقریر ہو رہی ہوتی ہے، لوگ اپنے فون میں مشغول ہوتے ہیں"),
+            ]))
+        XCTAssertNil(TranslationCheck.repeatsEarlier(meaning: "Sí, claro que sí, mañana vamos", source: "Yes, of course, we go tomorrow",
+                                                     earlier: [(source: "Yes.", meaning: "Sí.")]))
+    }
 }
