@@ -72,6 +72,18 @@ final class TranslationCheckTests: XCTestCase {
                                               source: long, target: .english, hadContext: false))
     }
 
+    func testAMeaningThatDropsWhatTheLineSaidFirstIsCaught() {
+        let earlier = "اس کا مذاق اڑائیں گے اور اس پر توجہ نہیں دیں گے۔ قرآن کہتا ہے: \"ما"
+        XCTAssertTrue(TranslationCheck.dropsEarlier(meaning: "قرآن کہتا ہے: میرے رب میں یاد سے محروم ہوں", earlier: earlier))
+        XCTAssertTrue(TranslationCheck.dropsEarlier(meaning: "اللہ تعالیٰ نے فرمایا: میرے ذکر سے، میرے ذکروں سے، میرے پیغام سے کتنے دور ہو گئے", earlier: earlier))
+        XCTAssertFalse(TranslationCheck.dropsEarlier(meaning: "اس کا مذاق اڑائیں گے اور اس پر توجہ نہیں دیں گے۔ قرآن کہتا ہے: ان کے پاس کوئی نصیحت نہیں آتی",
+                                                     earlier: earlier))
+        XCTAssertFalse(TranslationCheck.dropsEarlier(meaning: "اب بھی ایک وعظ جاری ہے، لوگ اپنے فون میں مشغول ہیں، کچھ لوگ قالین کے ساتھ کھیل رہے ہیں",
+                                                     earlier: "ایک لیکچر ہو رہا ہے، لوگ اپنے فون پر مشغول ہیں، کچھ لوگ قالین کے ساتھ کھیل رہے ہیں،"))
+        // Too little to go by.
+        XCTAssertFalse(TranslationCheck.dropsEarlier(meaning: "Something else", earlier: "Yes, of course"))
+    }
+
     func testALineComesApartIntoSentencesOrHalves() {
         XCTAssertEqual(TranslationCheck.pieces(of: "make a mockery of it, and would not focus on it. The Quran says: \"Ma Rabbim min dhikrin any reminder"),
                        ["make a mockery of it, and would not focus on it.", "The Quran says: \"Ma Rabbim min dhikrin any reminder"])

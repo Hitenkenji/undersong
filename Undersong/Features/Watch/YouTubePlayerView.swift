@@ -217,6 +217,14 @@ final class YouTubePlayer {
     #endif
 
     static func page(videoID: String, autoplayFrom: Double? = nil, muted: Bool = false) -> String {
+        // Test builds: the caption track asked for (the documented `cc_lang_pref`), so a
+        // video's Hindi or English track can be tested on purpose.
+        #if DEBUG
+        let captionLanguage = ProcessInfo.processInfo.environment["UNDERSONG_WATCH_CC"]
+            .map { $0.filter { $0.isLetter || $0 == "-" } }.flatMap { $0.isEmpty ? nil : ", cc_lang_pref: '\($0)'" } ?? ""
+        #else
+        let captionLanguage = ""
+        #endif
         // The video picked plays as soon as the player is ready (from a point, in test builds).
         let ready = (muted ? "player.mute(); " : "")
             + (autoplayFrom.map { "player.seekTo(\($0), true); player.playVideo(); " } ?? "player.playVideo(); ")
@@ -232,7 +240,7 @@ final class YouTubePlayer {
         function onYouTubeIframeAPIReady(){
           player = new YT.Player('player', {
             width: '100%', height: '100%', videoId: '\(videoID)',
-            playerVars: { playsinline: 1, rel: 0, origin: '\(origin)'\(showsCaptions ? ", cc_load_policy: 1" : "") },
+            playerVars: { playsinline: 1, rel: 0, origin: '\(origin)'\(showsCaptions ? ", cc_load_policy: 1" : "")\(captionLanguage) },
             events: {
               onReady: function(){ \(ready)setInterval(tick, 200); },
               onApiChange: function(){ try { var l = player.getOption('captions', 'tracklist'); if (l) post({ e: 'cctracks', list: JSON.stringify(l.map(function(t){ return t.languageCode + (t.kind ? '/' + t.kind : ''); })) }); } catch(e) {} },

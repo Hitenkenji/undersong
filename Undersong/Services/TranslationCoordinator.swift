@@ -48,7 +48,12 @@ final class TranslationCoordinator {
         let hadContext = request.context?.isEmpty == false
         func problem(_ line: TranslatedLine) -> TranslationCheck.Problem? {
             guard request.lines.indices.contains(line.index) else { return nil }
-            return TranslationCheck.problem(meaning: line.meaning, source: request.lines[line.index], target: request.target, hadContext: hadContext)
+            if let found = TranslationCheck.problem(meaning: line.meaning, source: request.lines[line.index], target: request.target, hadContext: hadContext) {
+                return found
+            }
+            if let earlier = request.earlier, earlier.indices.contains(line.index), let had = earlier[line.index],
+               TranslationCheck.dropsEarlier(meaning: line.meaning, earlier: had) { return .dropsEarlier }
+            return nil
         }
         var out = lines
         let wrong = out.indices.filter { problem(out[$0]) != nil }
@@ -57,6 +62,7 @@ final class TranslationCoordinator {
         print("[Undersong] \(wrong.count)/\(out.count) online translations came back \(kinds): asking for them again on their own")
         var again = request
         again.context = nil
+        again.earlier = nil
         again.lines = wrong.map { request.lines[out[$0].index] }
         if let reply = try? await cloud.translate(again) {
             for redo in reply.lines where again.lines.indices.contains(redo.index) {
@@ -65,15 +71,16 @@ final class TranslationCoordinator {
                 var fixed = redo
                 fixed.index = original
                 // Still too short, but less so: the more of the line, the better.
-                if problem(fixed) == nil || (problem(fixed) == .tooShort && problem(out[at]) == .tooShort && fixed.meaning.count > out[at].meaning.count) {
+                let partial: Set<TranslationCheck.Problem?> = [.tooShort, .dropsEarlier]
+                if problem(fixed) == nil || (partial.contains(problem(fixed)) && partial.contains(problem(out[at])) && fixed.meaning.count > out[at].meaning.count) {
                     out[at] = fixed
                 }
             }
         }
-        // Still too short: the line asked for a sentence (or half) at a time, the meanings
-        // put together. Given "…would not focus on it. The Quran says: \"Ma Rabbim…", the open
-        // model kept answering the quote alone.
-        for at in out.indices where problem(out[at]) == .tooShort {
+        // Still too short, or still without its start: the line asked for a sentence (or half)
+        // at a time, the meanings put together. Given "…would not focus on it. The Quran says:
+        // \"Ma Rabbim…", the open model kept answering the quote alone.
+        for at in out.indices where problem(out[at]) == .tooShort || problem(out[at]) == .dropsEarlier {
             let pieces = TranslationCheck.pieces(of: request.lines[out[at].index])
             guard pieces.count > 1 else {
                 print("[Undersong] a line still too short can't be asked for in pieces")
@@ -81,6 +88,7 @@ final class TranslationCoordinator {
             }
             var split = request
             split.context = nil
+            split.earlier = nil
             split.lines = pieces
             guard let reply = try? await cloud.translate(split) else {
                 print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: no answer")
@@ -425,7 +433,10 @@ struct CloudTranslator {
             urlRequest.setValue(token, forHTTPHeaderField: "X-Undersong-Token")
         }
         urlRequest.timeoutInterval = 30
-        urlRequest.httpBody = try JSONEncoder().encode(request)
+        // The earlier meanings are for checking the answer here, not for the server.
+        var body = request
+        body.earlier = nil
+        urlRequest.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await URLSession.shared.data(for: urlRequest)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw Failure.server(status) }
