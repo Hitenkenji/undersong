@@ -1850,7 +1850,9 @@ final class LyricsSession {
             translated = String(translated.trimmingCharacters(in: .whitespaces).drop { $0.isWhitespace || $0.isPunctuation })
         }
         quotedLines[id] = (text, translated)
-        if refinedLineTexts[id] == text, let i = lyrics?.lines.firstIndex(where: { $0.id == id && $0.text == text }) {
+        // Asked again with the reference (an answer on its way for the quote spelled out is
+        // no longer taken).
+        if let i = lyrics?.lines.firstIndex(where: { $0.id == id && $0.text == text }) {
             Task { await translate(lines: [i]) }
         }
     }
@@ -6195,6 +6197,10 @@ final class LyricsSession {
     /// Lines whose translation is the full translator's for the words they have now (by
     /// line id): an instant translation never takes its place.
     private var refinedLineTexts: [Int: String] = [:]
+    /// Heard lines: which request's answer each line shows (by song and line id), so an
+    /// answer that took longer never takes the place of a later one's.
+    private var translationAsked = 0
+    private var translationShown: [String: Int] = [:]
 
     /// Translates the live words on the phone as they come (one at a time: the words said
     /// meanwhile go as soon as it's back), so the translation keeps up with the speaker.
@@ -6639,6 +6645,9 @@ final class LyricsSession {
         let originalTexts = indices.map { lyrics.lines[$0].text }
         var sourceLanguage = languageForTranslating(originalTexts.joined(separator: " "), said: lyrics.language, target: target)
         var texts = indices.map { textForTranslating(lyrics.lines[$0]) }
+        let sent = texts
+        translationAsked += 1
+        let asked = translationAsked
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
         // rewrite the lines in Devanagari and translate them as Hindi.
@@ -6690,6 +6699,17 @@ final class LyricsSession {
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
+                // Heard lines are asked for again as they change (a quote found in one, its
+                // words grown): an answer for what's no longer sent, or that a later request's
+                // answer is already shown in place of, is left out ("…: \"اولائک…\"" came after
+                // "…: (قرآن ۳۹:۱۸)" and took its place).
+                if source == .audio {
+                    let shown = "\(key)#\(current.lines[i].id)"
+                    guard textForTranslating(current.lines[i]) == sent[t.index], translationShown[shown, default: 0] <= asked else {
+                        print("[Undersong] translation for line \(i) answers an earlier request: not shown")
+                        continue
+                    }
+                }
                 // Heard lines go with the lines before them as context, and now and then the
                 // reply is a context line's translation again ("Actually, what I find is…" for
                 // "…actually, you're not often at dinner parties"): kept out.
@@ -6719,6 +6739,7 @@ final class LyricsSession {
                     continue
                 }
                 current.lines[i].translation = meaning
+                if source == .audio { translationShown["\(key)#\(current.lines[i].id)"] = asked }
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -7223,6 +7244,7 @@ final class LyricsSession {
         previewMeaning = nil
         previewTranslatingSince = nil
         refinedLineTexts = [:]
+        translationShown = [:]
         quotedAyahs = []
         quotedLines = [:]
         quoteRun = (0, 0)
