@@ -88,6 +88,10 @@ test("translations: English letters, a paragraph for one line, a stray script", 
   assert.equal(P("آج بھی کیا ہوتا ہے؟", line, "ur", true), "tooShort");
   assert.equal(P("ان کے رب کی طرف سے جو بھی نصیحت ان کے پاس آتی ہے، وہ اسے کھیلتے ہوئے سنتے ہیں۔ آج بھی کیا ہوتا ہے؟", line, "ur", true), null);
   assert.equal(P("今天也一样，会发生什么？他们边玩边听。", line, "zh", false), null);
+  assert.deepEqual(TextKit.pieces("make a mockery of it, and would not focus on it. The Quran says: \"Ma Rabbim min dhikrin any reminder"),
+    ["make a mockery of it, and would not focus on it.", "The Quran says: \"Ma Rabbim min dhikrin any reminder"]);
+  assert.deepEqual(TextKit.pieces(line), ["from their Lord comes to them,", "they listen to it while playing around Even today, what happens?"]);
+  assert.deepEqual(TextKit.pieces("Yes. He said that we should go now. Okay."), ["Yes. He said that we should go now. Okay."]);
   assert.equal(P("He said नमस्ते to them", "उसने उनसे नमस्ते कहा", "en", false), null);
   assert.equal(P("He said 你好 to them", "Unse kaha salam", "en", false), "strayScript");
   assert.equal(P("Мен сени севаман", "I love you", "uz", false), null);

@@ -287,6 +287,39 @@
     return null;
   }
 
+  /** A line in pieces to translate one at a time, when its meaning keeps coming back too
+   *  short (as UndersongCore's TranslationCheck.pieces): its sentences (up to three), or, for
+   *  one long sentence, its halves at the comma nearest the middle. */
+  function pieces(line) {
+    const all = words(line);
+    const ends = (w) => /[.?!۔؟।]$/.test(w);
+    const parts = [[]];
+    all.forEach((w, k) => {
+      parts[parts.length - 1].push(w);
+      if (ends(w) && k < all.length - 1) parts.push([]);
+    });
+    const merged = [];
+    for (const p of parts) {
+      const last = merged[merged.length - 1];
+      if (last && (last.length < 3 || p.length < 3)) merged[merged.length - 1] = last.concat(p);
+      else merged.push(p);
+    }
+    while (merged.length > 3) {
+      let k = 0;
+      for (let i = 1; i < merged.length - 1; i++) if (merged[i].length + merged[i + 1].length < merged[k].length + merged[k + 1].length) k = i;
+      merged.splice(k, 2, merged[k].concat(merged[k + 1]));
+    }
+    if (merged.length === 1 && all.length >= 8) {
+      const middle = Math.floor(all.length / 2);
+      let cut = -1;
+      all.forEach((w, k) => {
+        if (k >= 2 && k < all.length - 3 && /[,،;]$/.test(w) && (cut < 0 || Math.abs(k - middle) < Math.abs(cut - middle))) cut = k;
+      });
+      if (cut >= 0) return [all.slice(0, cut + 1).join(" "), all.slice(cut + 1).join(" ")];
+    }
+    return merged.map((p) => p.join(" "));
+  }
+
   /** Runs of four letters (a space between words counts as one), without marks, case or
    *  punctuation: what two wordings of the same words share. */
   function runs(text) {
@@ -327,6 +360,6 @@
 
   globalThis.TextKit = {
     RTL, isRTL: (t) => RTL.test(t || ""), script, languageFromScript, parseTitle, normalize, similarity, containment, sentences,
-    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd, carryOver,
+    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd, carryOver, pieces,
   };
 })();

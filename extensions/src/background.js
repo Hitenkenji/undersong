@@ -76,6 +76,18 @@ async function checked(reply, request) {
     const short = problem(fixed) === "tooShort" && problem(lines[at]) === "tooShort" && String(fixed.meaning || "").length > String(lines[at].meaning || "").length;
     if (!problem(fixed) || short) lines[at] = fixed;
   }
+  // Still too short: asked for a sentence (or half) at a time, the meanings put together.
+  for (const [at, l] of lines.entries()) {
+    if (problem(l) !== "tooShort") continue;
+    const parts = TextKit.pieces(request.lines[l.index]);
+    if (parts.length < 2) continue;
+    const split = await api("/v1/translate", { method: "POST", json: { ...request, context: undefined, lines: parts } });
+    const got = (split.lines || []).filter((p) => p.index >= 0 && p.index < parts.length).sort((a, b) => a.index - b.index);
+    if (got.length !== parts.length) continue;
+    const fixed = { ...l, meaning: got.map((p) => p.meaning).join(" ") };
+    if (got.every((p) => p.transliteration)) fixed.transliteration = got.map((p) => p.transliteration).join(" ");
+    if (!problem(fixed) || fixed.meaning.length > String(l.meaning || "").length) lines[at] = fixed;
+  }
   for (const l of lines) {
     if (problem(l) !== "strayScript") continue;
     const kept = TextKit.withoutStrayWords(l.meaning, request.lines[l.index], request.target);

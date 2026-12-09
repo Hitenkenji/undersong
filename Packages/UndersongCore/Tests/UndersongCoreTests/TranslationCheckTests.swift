@@ -67,6 +67,15 @@ final class TranslationCheckTests: XCTestCase {
         XCTAssertNil(TranslationCheck.problem(meaning: "نعم", source: "Yes, yes, yes, of course", target: .arabic, hadContext: false))
     }
 
+    func testALineComesApartIntoSentencesOrHalves() {
+        XCTAssertEqual(TranslationCheck.pieces(of: "make a mockery of it, and would not focus on it. The Quran says: \"Ma Rabbim min dhikrin any reminder"),
+                       ["make a mockery of it, and would not focus on it.", "The Quran says: \"Ma Rabbim min dhikrin any reminder"])
+        XCTAssertEqual(TranslationCheck.pieces(of: "from their Lord comes to them, they listen to it while playing around Even today, what happens?"),
+                       ["from their Lord comes to them,", "they listen to it while playing around Even today, what happens?"])
+        XCTAssertEqual(TranslationCheck.pieces(of: "Yes. He said that we should go now. Okay."), ["Yes. He said that we should go now. Okay."])
+        XCTAssertEqual(TranslationCheck.pieces(of: "He said so"), ["He said so"])
+    }
+
     func testAWordInAnotherScriptIsCaught() {
         let source = "focus and try to act upon it; because the Quran says that such people receive"
         let meaning = "قران کہتا ہے کہ ایسے لوگ нагر انعام پاتے ہیں"

@@ -70,6 +70,41 @@ public enum TranslationCheck {
         }
     }
 
+    /// A line in pieces to translate one at a time, when its meaning keeps coming back too
+    /// short: its sentences (up to three), or, for one long sentence, its halves at the comma
+    /// nearest the middle. Each piece has at least three words; the line alone otherwise.
+    public static func pieces(of line: String) -> [String] {
+        let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
+        func ends(_ word: String) -> Bool { word.last.map { ".?!۔؟।".contains($0) } ?? false }
+        var pieces: [[String]] = [[]]
+        for (k, word) in words.enumerated() {
+            pieces[pieces.count - 1].append(word)
+            if ends(word), k < words.count - 1 { pieces.append([]) }
+        }
+        // Too short to stand alone: joined onto the piece before (the first, onto the next).
+        var merged: [[String]] = []
+        for piece in pieces {
+            if let last = merged.last, last.count < 3 || piece.count < 3 { merged[merged.count - 1] = last + piece } else { merged.append(piece) }
+        }
+        // Over three: the two shortest neighbours together, until three are left.
+        while merged.count > 3 {
+            let pairs: [Int] = (0..<(merged.count - 1)).map { (k: Int) -> Int in merged[k].count + merged[k + 1].count }
+            let k = pairs.indices.min { pairs[$0] < pairs[$1] } ?? 0
+            merged[k] += merged.remove(at: k + 1)
+        }
+        if merged.count == 1, words.count >= 8 {
+            let middle = words.count / 2
+            let commas = words.indices.filter { (k: Int) -> Bool in
+                guard k >= 2, k < words.count - 3, let last = words[k].last else { return false }
+                return ",،;".contains(last)
+            }
+            if let cut = commas.min(by: { abs($0 - middle) < abs($1 - middle) }) {
+                merged = [Array(words[...cut]), Array(words[(cut + 1)...])]
+            }
+        }
+        return merged.map { $0.joined(separator: " ") }
+    }
+
     /// The meaning without words in a stray script (see `strayWords`), when what's left is
     /// most of it; nil otherwise.
     public static func withoutStrayWords(_ meaning: String, source: String, target: SongLanguage) -> String? {

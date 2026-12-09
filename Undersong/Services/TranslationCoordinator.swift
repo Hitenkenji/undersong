@@ -70,6 +70,27 @@ final class TranslationCoordinator {
                 }
             }
         }
+        // Still too short: the line asked for a sentence (or half) at a time, the meanings
+        // put together. Given "…would not focus on it. The Quran says: \"Ma Rabbim…", the open
+        // model kept answering the quote alone.
+        for at in out.indices where problem(out[at]) == .tooShort {
+            let pieces = TranslationCheck.pieces(of: request.lines[out[at].index])
+            guard pieces.count > 1 else { continue }
+            var split = request
+            split.context = nil
+            split.lines = pieces
+            guard let reply = try? await cloud.translate(split) else { continue }
+            let parts = reply.lines.filter { pieces.indices.contains($0.index) }.sorted { $0.index < $1.index }
+            guard parts.count == pieces.count else { continue }
+            var fixed = out[at]
+            fixed.meaning = parts.map(\.meaning).joined(separator: " ")
+            let spellings = parts.compactMap(\.transliteration)
+            if spellings.count == parts.count { fixed.transliteration = spellings.joined(separator: " ") }
+            if problem(fixed) == nil || fixed.meaning.count > out[at].meaning.count {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces")
+                out[at] = fixed
+            }
+        }
         var lettered = 0, left = 0
         // A word that slipped into another script, still: left out.
         for at in out.indices where problem(out[at]) == .strayScript {
