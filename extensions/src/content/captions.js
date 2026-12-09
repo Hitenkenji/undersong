@@ -140,7 +140,7 @@
       const n = this.pending.length;
       if (n && (SENTENCE_END.test(this.pending[n - 1]) && n >= 3 || (quiet > 1500 && n >= 2) || (!text && quiet > 800))) this.flush();
       // Cut for length: words that leave the sentence open ("…and would not") start the next.
-      else if (n >= 18) this.flush(TextKit.openEnd(this.pending));
+      else if (n >= 18) this.flush(TextKit.carryOver(this.pending));
     }
     take(current, t) {
       if (!current.length) return;

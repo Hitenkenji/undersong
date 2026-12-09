@@ -78,6 +78,19 @@ final class CaptionBreaksTests: XCTestCase {
             == ("you should understand this very well that Prophet", "Pak al-Salam said that Allah Taala"))
         // Too few words left on either side: as they came.
         XCTAssertTrue(CaptionBreaks.rebreak("and if", "he comes, then") == ("and if", "he comes, then"))
+        // The start of a sentence the line before ends on opens the new line.
+        XCTAssertTrue(CaptionBreaks.rebreak("make a mockery of it, and would not focus on it. The Quran says", "Ma Rabbim min dhikrin any reminder")
+            == ("make a mockery of it, and would not focus on it.", "The Quran says Ma Rabbim min dhikrin any reminder"))
+        XCTAssertTrue(CaptionBreaks.rebreak("and he went to see Dr. Ahmad about", "his health, as he was ill")
+            == ("and he went to see Dr. Ahmad about his health,", "as he was ill"))
+        // A short sentence the caption starts with is as likely to open what follows.
+        XCTAssertTrue(CaptionBreaks.rebreak("with desire, those who follow the desire", "believe this. That God is walking on the path")
+            == ("with desire, those who follow the desire", "believe this. That God is walking on the path"))
+        XCTAssertTrue(CaptionBreaks.rebreak("some would ignore it and would not", "listen. Then they would go home")
+            == ("some would ignore it and would not listen.", "Then they would go home"))
+        // A single word ("So,", "Now,") opens what follows.
+        XCTAssertTrue(CaptionBreaks.rebreak("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons")
+            == ("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons"))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }

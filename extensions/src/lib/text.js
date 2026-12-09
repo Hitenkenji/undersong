@@ -140,6 +140,23 @@
     "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
   ]);
 
+  /**
+   * How many of a sentence's last words, cut for length, go to the next one instead: the
+   * start of a sentence it ends on ("…focus on it. The Quran says"), or else the words that
+   * leave it open ("…of it and would not"). Leaves at least `minWords`.
+   */
+  function carryOver(words, minWords = 3) {
+    const last = String(words[words.length - 1] || "");
+    if (!last || /[,;:،]$/.test(last) || SENTENCE_END.test(last)) return 0;
+    for (let i = words.length - 2; i >= 0; i--) {
+      if (!SENTENCE_END.test(words[i]) || /^(mr|mrs|ms|dr|st|sr|jr|vs|etc|no|prof)\.$/i.test(words[i])) continue;
+      if (words.length - (i + 1) <= 5 && i + 1 >= minWords) return words.length - (i + 1);
+      break;
+    }
+    const open = openEnd(words);
+    return open && words.length - open >= minWords ? open : 0;
+  }
+
   /** How many of the last words (up to three) leave the clause open ("…of it and would not"). */
   function openEnd(words) {
     let n = 0;
@@ -176,10 +193,11 @@
       cur.end = f.end ?? Math.min(fragments[i + 1]?.time ?? said, said);
       if (SENTENCE_END.test(text) && cur.words >= minWords) push();
       else if (cur.words >= maxWords) {
-        // Cut for length: words that leave it open start the next sentence instead.
+        // Cut for length: the start of the next sentence, or words that leave this one open,
+        // go to the next.
         const all = cur.text.split(" ");
-        const open = openEnd(all);
-        if (open && all.length - open >= minWords) {
+        const open = carryOver(all, minWords);
+        if (open) {
           const end = cur.end;
           cur.text = all.slice(0, -open).join(" ");
           push();
@@ -285,6 +303,6 @@
 
   globalThis.TextKit = {
     RTL, isRTL: (t) => RTL.test(t || ""), script, languageFromScript, parseTitle, normalize, similarity, containment, sentences,
-    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd,
+    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd, carryOver,
   };
 })();

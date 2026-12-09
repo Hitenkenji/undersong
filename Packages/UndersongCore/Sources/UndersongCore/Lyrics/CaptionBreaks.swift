@@ -61,23 +61,38 @@ public enum CaptionBreaks {
     }
 
     /// Where a caption starting a new line breaks from the line before it, when that line was
-    /// left mid-clause: a short clause the caption starts with, ended by a comma or a full
-    /// stop ("with desire, those who follow…"), goes onto the line before; or else the words
-    /// the line before ends on that leave it open ("…of it and would not") go onto the new
-    /// one. Both keep at least three words; unchanged otherwise.
+    /// left mid-clause. Both keep at least three words; unchanged otherwise.
+    /// - The start of a sentence the line before ends on goes onto the new line ("…focus on
+    ///   it. The Quran says" | "Ma Rabbim…").
+    /// - Else a short clause the caption starts with, ended by a comma ("with desire, those
+    ///   who follow…"), goes onto the line before; ended by a full stop, only when the line
+    ///   before ends on a word that leaves it open ("…they would not" | "listen. Then…"), since
+    ///   a short sentence ("Believe this.") is as likely to open what follows.
+    /// - Else the words the line before ends on that leave it open ("…of it and would not")
+    ///   go onto the new one.
     public static func rebreak(_ before: String, _ next: String) -> (before: String, next: String) {
         let had = before.split(whereSeparator: \.isWhitespace)
         let words = next.split(whereSeparator: \.isWhitespace)
-        guard let end = had.last?.last, !",;:،".contains(end), !endsSentence(String(had.last ?? "")) else { return (before, next) }
-        if let k = words.prefix(4).firstIndex(where: { word in word.last.map { ",;:،".contains($0) } == true || endsSentence(String(word)) }),
-           words.count - (k + 1) >= 3 {
-            return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
+        guard let lastWord = had.last, let end = lastWord.last, !",;:،".contains(end), !endsSentence(String(lastWord)) else { return (before, next) }
+        if let stop = had.dropLast().lastIndex(where: { endsSentence(String($0)) && !isAbbreviation($0) }),
+           had.count - (stop + 1) <= 5, stop + 1 >= 3 {
+            return (had[...stop].joined(separator: " "), (had[(stop + 1)...] + words).joined(separator: " "))
         }
         let open = openEnd(before)
+        if let k = words.prefix(4).firstIndex(where: { word in
+            word.last.map { ",;:،".contains($0) } == true || (open > 0 && endsSentence(String(word)))
+        }), k >= 1 || open > 0, words.count - (k + 1) >= 3 {
+            return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
+        }
         if open > 0, had.count - open >= 3 {
             return (had.dropLast(open).joined(separator: " "), (had.suffix(open) + words).joined(separator: " "))
         }
         return (before, next)
+    }
+
+    /// "Mr.", "Dr.", "St.": a full stop that doesn't end a sentence.
+    private static func isAbbreviation(_ word: Substring) -> Bool {
+        ["mr.", "mrs.", "ms.", "dr.", "st.", "sr.", "jr.", "vs.", "etc.", "no.", "prof."].contains(word.lowercased())
     }
 
     /// A caption joined onto the one before, without the words it starts with that the one
