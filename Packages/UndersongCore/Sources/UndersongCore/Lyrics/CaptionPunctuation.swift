@@ -40,6 +40,21 @@ public enum CaptionPunctuation {
 /// ہ as Arabic ه. They look alike in some fonts but not in Nastaliq, and search and copy
 /// treat them as different letters. Each is written as the language writes it.
 public enum ScriptLetters {
+    /// The language whose letters and marks a caption line takes. Until the spoken language
+    /// has settled, the one set (Urdu) may not be the one heard: an Arabic podcast's first
+    /// line came out in Urdu letters (ک ی ۔), a Farsi one's with ہ. Until then a line takes
+    /// Urdu's forms only when it has a letter only Urdu uses; one in letters Urdu and Farsi
+    /// share takes Farsi's (which leave ه as it is), and Arabic stays as it was written.
+    public static func language(for text: String, said: SongLanguage?, settled: Bool) -> SongLanguage? {
+        guard !settled, let said, said == .urdu || said == .punjabi || said == .persian else { return said }
+        switch Script.detect(in: text) {
+        case .nastaliq: return said == .persian ? .urdu : said
+        case .persian: return .persian
+        case .arabic: return nil
+        default: return said
+        }
+    }
+
     public static func standard(_ text: String, for language: SongLanguage?) -> String {
         let urdu = language == .urdu || language == .punjabi
         guard urdu || language == .persian else { return text }

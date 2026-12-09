@@ -145,4 +145,17 @@ final class CaptionBreaksTests: XCTestCase {
         XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "so today we are", in: "going to talk"), "going to talk")
         XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "he said no", in: "no"), "no")
     }
+
+    func testAFutureVerbFinishesTheLineBefore() {
+        // "…sau din ke pachtawe se" | "Bach jayenge…": the verb ends the line before's sentence.
+        let moved = CaptionBreaks.rebreak("Gusse ke ek lamhe mein sabr karne wale sau din ke pachtawe se", "Bach jayenge aur log unki izzat karenge")
+        XCTAssertEqual(moved.before, "Gusse ke ek lamhe mein sabr karne wale sau din ke pachtawe se Bach jayenge")
+        XCTAssertEqual(moved.next, "aur log unki izzat karenge")
+        // In Urdu letters, the future's own word too.
+        let urdu = CaptionBreaks.rebreak("غصے کے ایک لمحے میں صبر کرنے والے سو دن کے پچھتاوے سے", "بچ جائیں گے اور لوگ ان کی عزت کریں گے")
+        XCTAssertEqual(urdu.next, "اور لوگ ان کی عزت کریں گے")
+        // After "toh" a whole clause follows: unchanged.
+        let then = CaptionBreaks.rebreak("Agar gusse mein sabr kar liya jaye toh", "Bach jayenge sau din ke pachtawe se")
+        XCTAssertEqual(then.next, "Bach jayenge sau din ke pachtawe se")
+    }
 }

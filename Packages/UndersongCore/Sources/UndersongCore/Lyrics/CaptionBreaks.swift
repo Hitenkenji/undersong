@@ -99,6 +99,12 @@ public enum CaptionBreaks {
         "karen", "karein", "karna", "karo", "karta", "karti", "karte", "jaye", "jayen", "jaen", "jata", "jati", "jate",
         "sakta", "sakti", "sakte", "chahiye", "chahie", "dena", "dein", "lena", "lein", "diya", "liya",
         "gaya", "gayi", "gaye", "raha", "rahi", "rahe",
+        // The future, written as one word in English letters ("bach jayenge") and as its own
+        // word in Urdu and Hindi ones ("بچ جائیں گے").
+        "jayega", "jayegi", "jayenge", "jaega", "jaegi", "jaenge", "jaoge", "karega", "karegi", "karenge", "karoge",
+        "dega", "degi", "denge", "doge", "lega", "legi", "lenge", "loge", "sakega", "sakegi", "sakenge", "sakoge",
+        "milega", "milegi", "milenge", "rahega", "rahegi", "rahenge", "hoge", "padega", "padegi", "padenge",
+        "گا", "گی", "گے", "जाएगा", "जाएगी", "जाएंगे", "जायेंगे", "करेगा", "करेंगे", "देगा", "देंगे", "मिलेगा", "होंगे",
         "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوگا", "ہوگی", "رکھیں", "کریں", "کرنا", "کرو", "کرتا", "کرتی", "کرتے",
         "جائیں", "جاتا", "جاتی", "جاتے", "سکتا", "سکتی", "سکتے", "چاہیے", "دیں", "لیں", "دیا", "لیا", "گیا", "گئی", "گئے", "رہا", "رہی", "رہے",
         "है", "हैं", "था", "थी", "थे", "होगा", "रखें", "करें", "करना", "करता", "करती", "करते", "जाएं", "जाता",

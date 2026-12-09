@@ -4591,8 +4591,9 @@ final class LyricsSession {
         guard !more.isEmpty else { return false }
         let language = songLanguage ?? .english
         let before = lyrics.lines[i]
+        let letters = ScriptLetters.language(for: before.text + " " + more, said: language, settled: languageSettled)
         // A video's captions, kept as they're written (as when the line was written out).
-        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + (isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(more, for: language), language: language) : more),
+        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + (isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(more, for: letters), language: letters) : more),
                              translation: before.translation, source: before.source)
         line.transliteration = Self.romanizedLine(line.text, language: language, style: settings.romanizationStyle)
         lyrics.lines[i] = line
@@ -6119,8 +6120,11 @@ final class LyricsSession {
         }
         defer { keepCaptions() }
         let language = songLanguage ?? .english
-        // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
-        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(written ? heard : Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
+        // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?"),
+        // and Urdu's letters only once it's known to be Urdu (see `ScriptLetters.language`).
+        let spoken = written ? heard : Self.inSpokenScript(heard, language: language)
+        let letters = ScriptLetters.language(for: spoken, said: language, settled: languageSettled)
+        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(spoken, for: letters), language: letters) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
@@ -6343,6 +6347,18 @@ final class LyricsSession {
             recognizer.processString(text)
             if let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.8,
                let found = SongLanguage(rawValue: String(best.key.rawValue.prefix(while: { $0 != "-" }))), found != target {
+                return found
+            }
+        }
+        // Arabic or Farsi said to be Urdu (or one taken for the other), in letters Urdu doesn't
+        // have alone: an Arabic podcast's first line, asked for as "ur → en", came back garbled.
+        if isCaptions, let said, said == .urdu || said == .persian || said == .arabic,
+           [.arabic, .persian].contains(Script.detect(in: text)), text.split(whereSeparator: \.isWhitespace).count >= 4 {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.languageConstraints = [.arabic, .persian, .urdu]
+            recognizer.processString(text)
+            if let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.8,
+               let found = SongLanguage(rawValue: best.key.rawValue), found != said, found != target {
                 return found
             }
         }
