@@ -135,9 +135,11 @@
     "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
     "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
     "would", "should", "must", "shall", "not", "very",
-    "aur", "agar", "lekin", "magar", "kyunki", "taake",
-    "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب",
-    "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
+    "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir", "kya",
+    "maine", "humne", "hamne", "aapne", "tumne", "usne", "unhone", "isne", "inhone",
+    "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب", "پھر",
+    "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब", "फिर", "क्या",
+    "मैंने", "हमने", "आपने", "तुमने", "उसने", "उन्होंने", "इसने", "इन्होंने",
   ]);
 
   /**
@@ -284,6 +286,10 @@
     // characters what takes a sentence in letters.)
     const shortest = TARGET_FAMILY[target] === "cjk" ? 0.15 : TARGET_FAMILY[target] === "hangul" ? 0.25 : 0.4;
     if (words(source).length >= 8 && text.length < String(source).length * shortest) return "tooShort";
+    // Or a few words for a long line (six for twenty): its letters alone passed, the words
+    // kept being long ones. Not where words go unspaced (Chinese, Japanese, Thai…).
+    const unspaced = ["ja", "zh", "th", "lo", "km", "my"].includes(String(target || "").split("-")[0]) || script(source) === "han" || script(source) === "kana";
+    if (!unspaced && words(source).length >= 12 && words(text).length < words(source).length * 0.35) return "tooShort";
     return null;
   }
 

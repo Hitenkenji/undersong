@@ -1868,6 +1868,14 @@ final class LyricsSession {
         return problem(other) == nil && Double(meaning.count) < Double(other.count) * 0.6 && other.count <= line.count * 2
     }
 
+    /// A meaning for a line grown from `earlier` (its words, then more) that has under half
+    /// the words of the meaning `earlier` had: most of it left out ("اللہ تعالیٰ نے فرمایا:
+    /// میرے ذکر سے محرومی" for a 20-word line whose first 17 words had a full meaning).
+    static func lostMost(_ meaning: String, than other: String, otherFor earlier: String, line: String) -> Bool {
+        let had = other.split(whereSeparator: \.isWhitespace).count
+        return line != earlier && line.hasPrefix(earlier) && had >= 6 && meaning.split(whereSeparator: \.isWhitespace).count * 2 < had
+    }
+
     private func textForTranslating(_ line: LyricLine, context: Bool = false) -> String {
         if let quoted = quotedLines[line.id], quoted.text == line.text { return quoted.translated }
         if context, let note = line.note, note.hasPrefix("Quran ") { return "(" + (note.components(separatedBy: " · ").first ?? note) + ")" }
@@ -4536,7 +4544,7 @@ final class LyricsSession {
         let writtenBefore = lastCaptionLine?.at
         // YouTube's captions in the app's own player are exact: a short line ("In fact, I'm
         // leaving.") isn't dropped as unclear, as a short heard one is in a song.
-        appendHeardLine(pending.text, exact: now - lastPlayerCaptionAt < 5)
+        appendHeardLine(pending.text, exact: now - lastPlayerCaptionAt < 5, written: true)
         // Where it went: a line of its own, or (captions) the end of the sentence before it.
         if isCaptions, let line = lastCaptionLine, line.at != writtenBefore {
             lastFlushedCaption = (pending.key, pending.text, line.id, now)
@@ -4557,7 +4565,8 @@ final class LyricsSession {
         guard !more.isEmpty else { return false }
         let language = songLanguage ?? .english
         let before = lyrics.lines[i]
-        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + Self.inSpokenScript(more, language: language),
+        // A video's captions, kept as they're written (as when the line was written out).
+        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + (isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(more, for: language), language: language) : more),
                              translation: before.translation, source: before.source)
         line.transliteration = Self.romanizedLine(line.text, language: language, style: settings.romanizationStyle)
         lyrics.lines[i] = line
@@ -4629,6 +4638,21 @@ final class LyricsSession {
         guard !fresh.isEmpty else { return }
         let now = SessionClock.now
         if now - lastPlayerCaptionAt > 30 { print(String(format: "[Undersong] the player's own captions: flowing from %.1f s", videoTime)) }
+        // The video jumped (a seek): the caption from before isn't joined to what comes
+        // after ("…what does the Quran say next" at 0 s was joined to "albab, these are…"
+        // at 183.6 s, the words between never shown). Not when it's the same caption shown
+        // again: the player gave 0 s for the caption at 180 s, then showed it again at 180 s,
+        // and the line was cut there, mid-clause.
+        let freshKey = TextNormalizer.normalize(fresh.joined(separator: " "))
+        let shownAgain = [pendingCaption?.key, lastFlushedCaption?.key].contains { $0.map { $0 == freshKey || freshKey.count >= 10 && $0.hasPrefix(freshKey) } ?? false }
+        if let last = lastPlayerCaptionVideoTime, isCaptions, phase == .transcribing, !shownAgain,
+           abs(videoTime - (last + (now - lastPlayerCaptionAt))) > 10 + 0.5 * (now - lastPlayerCaptionAt) {
+            print(String(format: "[Undersong] the video jumped from %.1f s to %.1f s: what comes next starts a line of its own", last, videoTime))
+            flushCaption()
+            lastCaptionLine = nil
+            lastFlushedCaption = nil
+        }
+        lastPlayerCaptionVideoTime = videoTime
         lastPlayerCaptionAt = now
         playerCaptionTimes.append(now)
         playerCaptionTimes.removeAll { $0 < now - 20 }
@@ -4667,6 +4691,8 @@ final class LyricsSession {
 
     /// When the app's own player's captions changed, over the last 20 s.
     private var playerCaptionTimes: [TimeInterval] = []
+    /// Where in the video the player's last caption came.
+    private var lastPlayerCaptionVideoTime: Double?
     /// UnderSong: the player's caption lines that came while nothing was showing, written
     /// out once its captions are taken as the words.
     private var earlyPlayerCaptions: [(line: String, at: TimeInterval)] = []
@@ -6054,8 +6080,11 @@ final class LyricsSession {
     }
 
     /// `exact`: the words as the video's own captions in the app's own player spell them
-    /// (not heard, nor read off the screen), so no clarity check.
-    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false) {
+    /// (not heard, nor read off the screen), so no clarity check. `written`: a video's
+    /// captions (in the player or on screen), kept in the script they're written in: an Urdu
+    /// talk's Hindi captions turned letter by letter into Urdu letters were misspelled, and
+    /// then not translated into Urdu at all. Translated as Hindi, they read as Urdu should.
+    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false, written: Bool = false) {
         guard var lyrics, !heardBeforeArabic(heard) else { return }
         // The rest of a quote of the Quran just shown as its ayahs: not again as heard.
         if isCaptions, let quoted = quotedAyahs.last, SessionClock.now - quoted.at < 20, mostlyQuran(heard) {
@@ -6065,7 +6094,7 @@ final class LyricsSession {
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
-        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
+        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(written ? heard : Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
@@ -6154,6 +6183,13 @@ final class LyricsSession {
                 lyrics.lines[last] = line
                 fresh = parts.next
                 Task { await translate(lines: [line.id]) }
+                // All of it was the end of the line before's clause: no new line.
+                if fresh.isEmpty {
+                    self.lyrics = lyrics
+                    lastCaptionLine = (last, now)
+                    position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
+                    return
+                }
             }
         }
         var line = LyricLine(id: lyrics.lines.count, start: nil, text: fresh, source: .audio)
@@ -6261,8 +6297,17 @@ final class LyricsSession {
     /// in, unless that's the language translated into and they aren't written in its script
     /// (an Urdu talk taken for English for a while): then the listener's own, or English for
     /// lines plainly in English (an Urdu talk's English captions, translated into Urdu).
+    /// Urdu written in Devanagari (an Urdu talk's Hindi captions) is translated as Hindi, and
+    /// Hindi in Urdu letters as Urdu: into Urdu, Hindi captions come back in Urdu's own spelling.
     private func languageForTranslating(_ text: String, said: SongLanguage?, target: SongLanguage) -> SongLanguage? {
         guard let said, said == target, Script.detect(in: text) != target.script else { return said }
+        if said.isHindustani {
+            switch Script.detect(in: text) {
+            case .devanagari: return .hindi
+            case .nastaliq, .arabic: return .urdu
+            default: break
+            }
+        }
         if target != .english, ScreenTextInterpreter.looksEnglish(text) { return .english }
         return settings.listeningLanguages.first { $0 != target }
     }
@@ -6704,20 +6749,44 @@ final class LyricsSession {
             defer { if !askedAgain.isEmpty { Task { await self.translate(lines: askedAgain, plain: true) } } }
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
-                guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
+                guard current.lines.indices.contains(i) else { continue }
                 // Heard lines are asked for again as they change (a quote found in one, its
                 // words grown), and answers come back in any order: one for what's no longer
                 // sent is left out ("…: \"اولائک…\"" came after "…: (قرآن ۳۹:۱۸)" and took its
-                // place), and so is one worse than the meaning shown for the same words.
-                if source == .audio {
-                    guard textForTranslating(current.lines[i]) == sent[t.index] else {
+                // place), and so is one worse than the meaning shown for the same words. Until
+                // a line has an answer for its own words, though, one for its earlier words
+                // shows: better than none (a talk's last line had none when it ended).
+                let stale = current.lines[i].text != originalTexts[t.index] || (source == .audio && textForTranslating(current.lines[i]) != sent[t.index])
+                let shownKey = "\(key)#\(current.lines[i].id)#\(target.rawValue)"
+                if stale {
+                    let fine = TranslationCheck.problem(meaning: t.meaning, source: sent[t.index], target: target, hadContext: false) == nil
+                    // Or the meaning shown for its words now left most of them out, and this one,
+                    // for its earlier words, has them: better than the short one.
+                    let shown = translationShown[shownKey]
+                    let better = shown.map { current.lines[i].translation == $0.meaning
+                        && Self.lostMost($0.meaning, than: t.meaning, otherFor: sent[t.index], line: textForTranslating(current.lines[i])) } ?? false
+                    if source == .audio, onScreen, fine, refinedLineTexts[current.lines[i].id] == nil || better {
+                        if better {
+                            print("[Undersong] translation for line \(i) answers its earlier words, and the one shown left most of them out: shown instead")
+                            translationShown[shownKey] = (sent[t.index], t.meaning)
+                        } else {
+                            print("[Undersong] translation for line \(i) answers its earlier words: shown until its own comes")
+                        }
+                        current.lines[i].translation = t.meaning
+                    } else if source == .audio {
                         print("[Undersong] translation for line \(i) answers an earlier request: not shown")
+                    }
+                    continue
+                }
+                if source == .audio, let shown = translationShown[shownKey], current.lines[i].translation == shown.meaning {
+                    if shown.sent == sent[t.index], Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
+                        print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
                         continue
                     }
-                    if let shown = translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"], shown.sent == sent[t.index],
-                       current.lines[i].translation == shown.meaning,
-                       Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
-                        print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
+                    // The line grew, and its meaning lost most of what its earlier words had.
+                    if Self.lostMost(t.meaning, than: shown.meaning, otherFor: shown.sent, line: sent[t.index]) {
+                        print("[Undersong] translation for line \(i) leaves out most of what its earlier words' had: not shown\(plain ? "" : ", asked again on its own")")
+                        if !plain { askedAgain.append(i) }
                         continue
                     }
                 }
@@ -6750,7 +6819,7 @@ final class LyricsSession {
                     continue
                 }
                 current.lines[i].translation = meaning
-                if source == .audio { translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"] = (sent[t.index], meaning) }
+                if source == .audio { translationShown[shownKey] = (sent[t.index], meaning) }
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -7295,6 +7364,7 @@ final class LyricsSession {
         lastFlushedCaption = nil
         playerCaptionLines = []
         playerCaptionTimes = []
+        lastPlayerCaptionVideoTime = nil
         earlyPlayerCaptions = []
         captionTextForLanguage = ""
         lastCaptionLanguageCheck = -.infinity
