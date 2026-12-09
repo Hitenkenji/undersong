@@ -32,6 +32,8 @@ import UndersongCore
 ///   UNDERSONG_WATCH_SEEKS   seeks to make, "at>to" in video seconds, comma-separated, e.g.
 ///                           "60>75,100>90" (at 60 s go to 75 s, at 100 s back to 90 s)
 ///   UNDERSONG_WATCH_SOUND   1 to play the video with its sound (muted by default)
+///   UNDERSONG_WATCH_CC      the caption track to ask the player for (its documented
+///                           cc_lang_pref), e.g. hi
 ///   UNDERSONG_WATCH_LEAVE   at this many seconds of video, go to the Listen tab: the video
 ///                           should play on in the small player (see PlayerDock), e.g. 40
 ///   UNDERSONG_SWITCH_TARGET translate into another language partway, "language@seconds"

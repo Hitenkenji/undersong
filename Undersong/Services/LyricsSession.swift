@@ -6726,6 +6726,16 @@ final class LyricsSession {
             // ("آیت کا مفہوم: …"), which read as an ayah's meaning. Ayahs get theirs from the mushaf.
             request.includeNotes = false
         }
+        // Lines that grew: the meaning their earlier words had, so an answer that leaves the
+        // line's start out is caught and asked for again (see `TranslationCheck.dropsEarlier`).
+        if source == .audio {
+            let earlier: [String?] = indices.enumerated().map { n, i in
+                guard let shown = translationShown["\(key)#\(lyrics.lines[i].id)#\(target.rawValue)"],
+                      shown.sent != sent[n], sent[n].hasPrefix(shown.sent) else { return nil }
+                return shown.meaning
+            }
+            if earlier.contains(where: { $0 != nil }) { request.earlier = earlier }
+        }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         let askedAt = SessionClock.now
         do {
@@ -6763,11 +6773,15 @@ final class LyricsSession {
                     // Or the meaning shown for its words now left most of them out, and this one,
                     // for its earlier words, has them: better than the short one.
                     let shown = translationShown[shownKey]
-                    let better = shown.map { current.lines[i].translation == $0.meaning
-                        && Self.lostMost($0.meaning, than: t.meaning, otherFor: sent[t.index], line: textForTranslating(current.lines[i])) } ?? false
+                    let now = textForTranslating(current.lines[i])
+                    let better = shown.map { current.lines[i].translation == $0.meaning && now.hasPrefix(sent[t.index])
+                        && (Self.lostMost($0.meaning, than: t.meaning, otherFor: sent[t.index], line: now)
+                            // Or it answers more of the line than the one shown does (answers come back out of order).
+                            || sent[t.index] != $0.sent && sent[t.index].hasPrefix($0.sent)
+                                && !TranslationCheck.dropsEarlier(meaning: t.meaning, earlier: $0.meaning)) } ?? false
                     if source == .audio, onScreen, fine, refinedLineTexts[current.lines[i].id] == nil || better {
                         if better {
-                            print("[Undersong] translation for line \(i) answers its earlier words, and the one shown left most of them out: shown instead")
+                            print("[Undersong] translation for line \(i) answers its earlier words, more of them than the one shown has: shown instead")
                             translationShown[shownKey] = (sent[t.index], t.meaning)
                         } else {
                             print("[Undersong] translation for line \(i) answers its earlier words: shown until its own comes")
@@ -6783,8 +6797,12 @@ final class LyricsSession {
                         print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
                         continue
                     }
-                    // The line grew, and its meaning lost most of what its earlier words had.
-                    if Self.lostMost(t.meaning, than: shown.meaning, otherFor: shown.sent, line: sent[t.index]) {
+                    // The line grew, and its meaning lost most of what its earlier words had: far
+                    // fewer words, or (when the line grew only a little) other words altogether.
+                    let grewALittle = sent[t.index].hasPrefix(shown.sent) && sent[t.index] != shown.sent
+                        && sent[t.index].split(whereSeparator: \.isWhitespace).count * 3 <= shown.sent.split(whereSeparator: \.isWhitespace).count * 4
+                    if Self.lostMost(t.meaning, than: shown.meaning, otherFor: shown.sent, line: sent[t.index])
+                        || grewALittle && TranslationCheck.dropsEarlier(meaning: t.meaning, earlier: shown.meaning) {
                         print("[Undersong] translation for line \(i) leaves out most of what its earlier words' had: not shown\(plain ? "" : ", asked again on its own")")
                         if !plain { askedAgain.append(i) }
                         continue

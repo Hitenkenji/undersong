@@ -15,6 +15,22 @@ public enum TranslationCheck {
         /// Far shorter than its line: part of it left out (the open model, given a line that
         /// runs on from the one before, translated only its last sentence).
         case tooShort
+        /// For a line that grew, without most of what its earlier words' meaning said: the
+        /// open model dropped the line's start and answered the rest (a quote at its end).
+        case dropsEarlier
+    }
+
+    /// Whether `meaning`, for a line that grew from words whose meaning was `earlier`, keeps
+    /// under a third of that meaning's words: "…make a mockery of it, and would not focus
+    /// on it. The Quran says: \"Ma Rabbim min dhikrin any reminder" came back as the quote
+    /// alone, though its words up to "Ma" had come back whole.
+    public static func dropsEarlier(meaning: String, earlier: String) -> Bool {
+        func words(_ text: String) -> Set<String> {
+            Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init))
+        }
+        let had = words(earlier)
+        guard had.count >= 6 else { return false }
+        return Double(had.intersection(words(meaning)).count) < Double(had.count) / 3
     }
 
     public static func problem(meaning: String, source: String, target: SongLanguage, hadContext: Bool) -> Problem? {

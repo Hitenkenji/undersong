@@ -117,6 +117,9 @@ final class CaptionBreaksTests: XCTestCase {
         // A caption starting with a word that only follows another finishes the line before.
         XCTAssertTrue(CaptionBreaks.rebreak("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "ka sabab ban sakta hai. Islam hamen sikhata hai ki")
             == ("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos ka sabab ban sakta hai.", "Islam hamen sikhata hai ki"))
+        // With no full stop (as a machine writes Roman Urdu), the clause ends after its verb.
+        XCTAssertTrue(CaptionBreaks.rebreak("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "ka sabab ban sakta hai Islam hamen")
+            == ("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos ka sabab ban sakta hai", "Islam hamen"))
         XCTAssertTrue(CaptionBreaks.rebreak("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "Toh phir hum kya karen. Islam hamen")
             == ("Ek lamhe ka gussa Kai dinon Ki sharmindagi ya afsos", "Toh phir hum kya karen. Islam hamen"))
         // Who did it, with its verb still to come, opens the new line.

@@ -152,6 +152,17 @@ public enum CaptionBreaks {
            words.count - (k + 1) >= 3 || hangs && (k == words.count - 1 || endsSentence(String(words[k])) && words.count - (k + 1) <= 2) {
             return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
         }
+        // Hindustani captions written by a machine seldom have a full stop: the clause ends
+        // after its verb ("ka sabab ban sakta hai" | "Islam hamen…"). Not after "ki" (also
+        // "that") or "toh" ("then"): a whole clause follows those ("…kaha ki" | "Ho sakta hai
+        // ki woh aaye").
+        let afterNoun = postpositions.contains(key(lastWord)) && !["ki", "toh", "to"].contains(key(lastWord))
+        // (A line ending on words that open a clause gives them to the new line instead, below.)
+        if open == 0, continues || afterNoun, let k = words.indices.prefix(8).first(where: { k in
+            k >= 1 && clauseEnders.contains(key(words[k])) && (k + 1 == words.count || !clauseEnders.contains(key(words[k + 1])))
+        }) {
+            return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
+        }
         if open > 0, had.count - open >= 3 {
             return (had.dropLast(open).joined(separator: " "), (had.suffix(open) + words).joined(separator: " "))
         }
