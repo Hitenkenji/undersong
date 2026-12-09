@@ -6177,6 +6177,9 @@ final class LyricsSession {
         // second half reads as a sentence about someone else. After a pause it's a new line.
         if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
            (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110
+            // And 20 words at most: Hindi captions have few full stops and short letters, and
+            // joined to 110 they made lines of 25 to 30 words, slow to translate and to read.
+            && (lyrics.lines[last].text + " " + text).split(whereSeparator: \.isWhitespace).count <= 20
             // Someone answering, or asking ("I'm from Pakistan" | "Are you Pakistani?"): their own line.
             && !(CaptionBreaks.opensTurn(text) && lyrics.lines[last].text.split(whereSeparator: \.isWhitespace).count >= 3))
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
