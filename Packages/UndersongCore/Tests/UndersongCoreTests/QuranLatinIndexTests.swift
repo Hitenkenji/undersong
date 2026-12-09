@@ -34,6 +34,12 @@ final class QuranLatinIndexTests: XCTestCase {
             // A short ayah, said whole.
             ("say qul huwallahu ahad", 112, [1]),
             ("qul huwallahu ahad", 112, [1]),
+            // Said as it came in a talk's captions, word by word: before "albab" came, it
+            // was taken for 24:4, which ends "wa ulaika humul fasiqun".
+            ("Then what does the Quran say next Ulaika hadahumullah wa ulaika hum ulul", 39, [18]),
+            ("Then what does the Quran say next: \" Ulaika Ulaika hadahumullah wa ulaika hum ulul", 39, [18]),
+            // One surah's refrain: its first.
+            ("fabi ayyi ala i rabbikuma tukazziban", 55, [13]),
             ("rabbana atina fid dunya hasanah, that's the dua we all make", 2, [201]),
         ]
         for (caption, surah, ayahs) in quotes {
@@ -72,6 +78,8 @@ final class QuranLatinIndexTests: XCTestCase {
             "la ilaha illallah muhammadur rasulullah",
             "inna lillahi wa inna ilayhi rajiun",
             "alhamdulillahi rabbil alamin",
+            // A phrase many ayahs share: which one is quoted can't be told.
+            "wa ulaika hum ul", "wa ulaika humul muflihun", "inna Allaha ala kulli shayin qadir",
         ] {
             XCTAssertNil(index.match(caption), caption)
         }

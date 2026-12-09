@@ -9,13 +9,63 @@ public enum TranslationCheck {
         case romanised
         /// Far longer than its line: the lines given as context translated with it.
         case overlong
+        /// Letters of a script neither language is written in: the open model slipped into
+        /// another language mid-word ("ایسے لوگ нагر انعام پاتے ہیں").
+        case strayScript
     }
 
     public static func problem(meaning: String, source: String, target: SongLanguage, hadContext: Bool) -> Problem? {
         let words = meaning.split(whereSeparator: \.isWhitespace)
         if target.script != .latin, words.count >= 2, Script.detect(in: meaning) == .latin { return .romanised }
+        if !strayWords(in: meaning, source: source, target: target).isEmpty { return .strayScript }
         if hadContext, meaning.count > source.count * 3 + 40 { return .overlong }
         return nil
+    }
+
+    /// The words of `meaning` with letters of a script it shouldn't have: not the target's,
+    /// the line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah).
+    public static func strayWords(in meaning: String, source: String, target: SongLanguage) -> [Substring] {
+        var allowed: Set<Family> = [.latin, .arabic, family(of: target.script), family(of: Script.detect(in: source))]
+        if target == .uzbek { allowed.insert(.cyrillic) }
+        return meaning.split(whereSeparator: \.isWhitespace).filter { word in
+            word.unicodeScalars.contains { scalar in Self.family(of: scalar).map { !allowed.contains($0) } ?? false }
+        }
+    }
+
+    /// The meaning without words in a stray script (see `strayWords`), when what's left is
+    /// most of it; nil otherwise.
+    public static func withoutStrayWords(_ meaning: String, source: String, target: SongLanguage) -> String? {
+        let words = meaning.split(whereSeparator: \.isWhitespace)
+        let stray = strayWords(in: meaning, source: source, target: target)
+        guard !stray.isEmpty, stray.count * 5 <= words.count else { return nil }
+        return words.filter { word in !stray.contains { $0.startIndex == word.startIndex } }.joined(separator: " ")
+    }
+
+    private enum Family { case latin, arabic, devanagari, gurmukhi, hangul, cyrillic, cjk }
+
+    private static func family(of script: Script) -> Family {
+        switch script {
+        case .latin: .latin
+        case .arabic, .persian, .nastaliq: .arabic
+        case .devanagari: .devanagari
+        case .gurmukhi: .gurmukhi
+        case .hangul: .hangul
+        case .cyrillic: .cyrillic
+        case .han, .japanese: .cjk
+        }
+    }
+
+    private static func family(of scalar: Unicode.Scalar) -> Family? {
+        switch scalar.value {
+        case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F: .latin
+        case 0x0600...0x06FF, 0x0750...0x077F, 0x08A0...0x08FF, 0xFB50...0xFDFF, 0xFE70...0xFEFF: .arabic
+        case 0x0900...0x097F: .devanagari
+        case 0x0A00...0x0A7F: .gurmukhi
+        case 0xAC00...0xD7AF, 0x1100...0x11FF, 0x3130...0x318F: .hangul
+        case 0x0400...0x04FF: .cyrillic
+        case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9D, 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF: .cjk
+        default: nil
+        }
     }
 
     /// A heard line's meaning that carries an earlier line's meaning again, though the line

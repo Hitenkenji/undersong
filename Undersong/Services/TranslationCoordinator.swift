@@ -68,6 +68,12 @@ final class TranslationCoordinator {
             }
         }
         var lettered = 0, left = 0
+        // A word that slipped into another script, still: left out.
+        for at in out.indices where problem(out[at]) == .strayScript {
+            if let kept = TranslationCheck.withoutStrayWords(out[at].meaning, source: request.lines[out[at].index], target: request.target) {
+                out[at].meaning = kept
+            }
+        }
         for at in out.indices where problem(out[at]) == .romanised {
             if let native = TranslationCheck.inTargetLetters(out[at].meaning, target: request.target) {
                 out[at].meaning = native

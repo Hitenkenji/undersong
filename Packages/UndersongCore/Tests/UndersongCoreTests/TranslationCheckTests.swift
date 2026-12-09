@@ -56,4 +56,16 @@ final class TranslationCheckTests: XCTestCase {
         XCTAssertNil(TranslationCheck.repeatsEarlier(meaning: "Sí, claro que sí, mañana vamos", source: "Yes, of course, we go tomorrow",
                                                      earlier: [(source: "Yes.", meaning: "Sí.")]))
     }
+
+    func testAWordInAnotherScriptIsCaught() {
+        let source = "focus and try to act upon it; because the Quran says that such people receive"
+        let meaning = "قران کہتا ہے کہ ایسے لوگ нагر انعام پاتے ہیں"
+        XCTAssertEqual(TranslationCheck.problem(meaning: meaning, source: source, target: .urdu, hadContext: false), .strayScript)
+        XCTAssertEqual(TranslationCheck.withoutStrayWords(meaning, source: source, target: .urdu), "قران کہتا ہے کہ ایسے لوگ انعام پاتے ہیں")
+        // A name, a reference, ﷺ and the line's own script are all at home.
+        XCTAssertNil(TranslationCheck.problem(meaning: "نبی ﷺ نے TED پر کہا (Quran 39:18)", source: "The Prophet ﷺ said on TED", target: .urdu, hadContext: false))
+        XCTAssertNil(TranslationCheck.problem(meaning: "He said नमस्ते to them", source: "उसने उनसे नमस्ते कहा", target: .english, hadContext: false))
+        XCTAssertEqual(TranslationCheck.problem(meaning: "He said 你好 to them", source: "Unse kaha salam", target: .english, hadContext: false), .strayScript)
+        XCTAssertNil(TranslationCheck.problem(meaning: "Мен сени севаман", source: "I love you", target: .uzbek, hadContext: false))
+    }
 }

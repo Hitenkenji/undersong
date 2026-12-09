@@ -51,9 +51,12 @@ public struct QuranLatinIndex: Sendable {
     /// Or, for a short ayah said whole ("qul huwallahu ahad", "rabbi zidni ilma" is only part
     /// of one): this many letters alike, covering this share of the ayah.
     static let wholeAyahLetters = 9, wholeAyahShare = 0.9
-    /// Candidates lined up letter by letter: those sharing the most rare runs, and those
-    /// sharing the largest share of theirs (a short ayah).
-    static let candidates = 30, wholeCandidates = 10
+    /// Candidates lined up letter by letter: those sharing the most rare runs, those sharing
+    /// the largest share of theirs (a short ayah), and those sharing the most with each
+    /// stretch of `window` runs of the caption.
+    static let candidates = 30, wholeCandidates = 10, stretchCandidates = 6, window = 24
+    /// Another surah's ayah lined up this well against the best: the quote is a phrase they share.
+    static let asGood = 0.9
     /// The caption's last this many folded letters are looked at.
     static let longestCaption = 220
 
@@ -79,7 +82,9 @@ public struct QuranLatinIndex: Sendable {
         totals = letters.map { Set(Self.grams($0)).reduce(0) { $0 + (weights[$1] ?? 0) } }
     }
 
-    /// The ayah quoted in `text`, if any.
+    /// The ayah quoted in `text`, if any. Not a phrase many ayahs share ("wa ulaika humul…"
+    /// ends dozens), which says nothing of which one is quoted: a talk's half-said "…wa ulaika
+    /// hum ulul" of 39:18 showed 24:4.
     public func match(_ text: String) -> Hit? {
         let folded = Self.fold(text)
         var caption = folded.letters, tokenOf = folded.tokenOf
@@ -88,35 +93,67 @@ public struct QuranLatinIndex: Sendable {
             tokenOf = Array(tokenOf.suffix(Self.longestCaption))
         }
         guard caption.filter({ $0 != 0 }).count >= Self.wholeAyahLetters else { return nil }
-        var shared: [Int32: Float] = [:]
-        for gram in Set(Self.grams(caption)) {
-            guard let list = grams[gram], let weight = weights[gram] else { continue }
-            for k in list { shared[k, default: 0] += weight }
+        // Each three-letter run of the caption, where it is (nil across a phrase left out).
+        let runs: [Int32?] = caption.count < 3 ? [] : (0..<(caption.count - 2)).map { i in
+            let a = caption[i], b = caption[i + 1], c = caption[i + 2]
+            return a == 0 || b == 0 || c == 0 ? nil : Int32(a) << 16 | Int32(b) << 8 | Int32(c)
         }
-        var leading = shared.sorted { $0.value > $1.value }.prefix(Self.candidates).map(\.key)
-        let whole = shared.filter { totals[Int($0.key)] > 0 && $0.value >= totals[Int($0.key)] * 0.8 }
-            .sorted { $0.value > $1.value }.prefix(Self.wholeCandidates).map(\.key)
-        leading += whole.filter { !leading.contains($0) }
-        var best: (hit: Hit, score: Int, span: Range<Int>)?
-        for k in leading {
-            let place = places[Int(k)]
-            let ayah = letters[Int(k)]
-            let aligned = Self.align(caption, ayah)
-            let identity = Double(aligned.matches) / Double(max(aligned.span.count, 1))
-            let whole = aligned.matches >= Self.wholeAyahLetters && identity >= 0.85
-                && Double(aligned.ayahSpan.count) >= Double(ayah.count) * Self.wholeAyahShare
-            guard aligned.score >= Self.minimumScore && aligned.matches >= Self.minimumLetters || whole else { continue }
-            let quoted = aligned.span.map { tokenOf[$0] }
-            let hit = Hit(surah: place.surah, ayah: place.ayah, letters: aligned.matches, identity: identity,
-                          words: (quoted.min() ?? 0)...(quoted.max() ?? 0))
-            if let b = best {
-                let better = aligned.score > b.score
-                    || aligned.score == b.score && (place.surah, place.ayah) < (b.hit.surah, b.hit.ayah)
-                if !better { continue }
+        // The ayahs sharing the most rare runs with the whole caption, and with each stretch
+        // of it: the English around a quote shares runs with long ayahs, and put 39:18 77th.
+        var shared = [Float](repeating: 0, count: places.count)
+        func score(_ set: Set<Int32>) -> [Int] {
+            for k in shared.indices { shared[k] = 0 }
+            var touched: [Int] = []
+            for gram in set {
+                guard let list = grams[gram], let weight = weights[gram] else { continue }
+                for k in list {
+                    if shared[Int(k)] == 0 { touched.append(Int(k)) }
+                    shared[Int(k)] += weight
+                }
             }
-            best = (hit, aligned.score, aligned.span)
+            return touched
         }
-        guard let best else { return nil }
+        func top(_ touched: [Int], _ count: Int) -> [Int] {
+            var best: [Int] = []
+            for k in touched {
+                guard best.count < count || shared[k] > shared[best[best.count - 1]] else { continue }
+                let at = best.firstIndex { shared[k] > shared[$0] } ?? best.count
+                best.insert(k, at: at)
+                if best.count > count { best.removeLast() }
+            }
+            return best
+        }
+        let touched = score(Set(runs.compactMap { $0 }))
+        var leading = top(touched, Self.candidates)
+        let whole = touched.filter { totals[$0] > 0 && shared[$0] >= totals[$0] * 0.8 }
+            .sorted { shared[$0] > shared[$1] }.prefix(Self.wholeCandidates)
+        leading += whole.filter { !leading.contains($0) }
+        if runs.count > Self.window {
+            for from in stride(from: 0, to: runs.count - Self.window / 2, by: Self.window / 3) {
+                let stretch = Set(runs[from..<min(runs.count, from + Self.window)].compactMap { $0 })
+                leading += top(score(stretch), Self.stretchCandidates).filter { !leading.contains($0) }
+            }
+        }
+        var aligned: [(k: Int, hit: Hit, score: Int, span: Range<Int>)] = []
+        for k in leading {
+            let place = places[k]
+            let ayah = letters[k]
+            let a = Self.align(caption, ayah)
+            let identity = Double(a.matches) / Double(max(a.span.count, 1))
+            let whole = a.matches >= Self.wholeAyahLetters && identity >= 0.85
+                && Double(a.ayahSpan.count) >= Double(ayah.count) * Self.wholeAyahShare
+            guard a.score >= Self.minimumScore && a.matches >= Self.minimumLetters || whole else { continue }
+            let quoted = a.span.map { tokenOf[$0] }
+            aligned.append((k, Hit(surah: place.surah, ayah: place.ayah, letters: a.matches, identity: identity,
+                                   words: (quoted.min() ?? 0)...(quoted.max() ?? 0)), a.score, a.span))
+        }
+        guard let best = aligned.min(by: { $0.score != $1.score ? $0.score > $1.score : ($0.hit.surah, $0.hit.ayah) < ($1.hit.surah, $1.hit.ayah) })
+        else { return nil }
+        // As good a match in another surah: a phrase many ayahs share. (One surah's own
+        // refrain, "fa bi ayyi ala'i rabbikuma tukazziban" or "inna ma'al usri yusra", is
+        // its first.)
+        guard !aligned.contains(where: { $0.hit.surah != best.hit.surah && Double($0.score) >= Double(best.score) * Self.asGood })
+        else { return nil }
         // An English sentence that happens to line up: its words are English ones.
         let tokens = Self.words(text).map { $0.lowercased() }
         let quoted = Set(best.span.map { tokenOf[$0] }).filter { $0 >= 0 && $0 < tokens.count }
