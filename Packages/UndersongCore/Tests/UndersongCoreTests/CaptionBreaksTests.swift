@@ -99,6 +99,11 @@ final class CaptionBreaksTests: XCTestCase {
         XCTAssertTrue(CaptionBreaks.rebreak("number do apne zindagi ke doosre pahluon Mein bhee", "nazm U jabt kayam kar sakta hai. Number teen apne aamaal")
             == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", "Number teen apne aamaal"))
         XCTAssertTrue(CaptionBreaks.rebreak("aur unhone kaha ki", "Ho sakta hai ki woh aaye") == ("aur unhone kaha ki", "Ho sakta hai ki woh aaye"))
+        // A caption that's all the end of the clause goes onto the line before whole.
+        XCTAssertTrue(CaptionBreaks.rebreak("number do apne zindagi ke doosre pahluon Mein bhee", "nazm U jabt kayam kar sakta hai.")
+            == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", ""))
+        XCTAssertTrue(CaptionBreaks.rebreak("kyunki pani aankh ko thanda karta hai yaad", "rakhen") == ("kyunki pani aankh ko thanda karta hai yaad rakhen", ""))
+        XCTAssertTrue(CaptionBreaks.rebreak("those who follow the desire", "believe this.") == ("those who follow the desire", "believe this."))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }

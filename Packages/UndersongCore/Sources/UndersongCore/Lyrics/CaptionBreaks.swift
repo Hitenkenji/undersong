@@ -94,6 +94,8 @@ public enum CaptionBreaks {
     ///   a short sentence ("Believe this.") is as likely to open what follows.
     /// - Else the words the line before ends on that leave it open ("…of it and would not")
     ///   go onto the new one.
+    /// A caption that's all the end of the line before's clause ("nazm U jabt kayam kar
+    /// sakta hai.") goes onto it whole: the new line is empty.
     public static func rebreak(_ before: String, _ next: String) -> (before: String, next: String) {
         let had = before.split(whereSeparator: \.isWhitespace)
         let words = next.split(whereSeparator: \.isWhitespace)
@@ -104,14 +106,14 @@ public enum CaptionBreaks {
         }
         // Verbs that end the line before's clause (in small letters, written in English ones).
         let enders = words.prefix(3).prefix { clauseEnders.contains(key($0)) && !($0.first?.isUppercase ?? false) }.count
-        if enders > 0, words.count - enders >= 3 {
+        if enders > 0, words.count - enders >= 3 || enders == words.count {
             return ((had + words.prefix(enders)).joined(separator: " "), words.dropFirst(enders).joined(separator: " "))
         }
         let open = openEnd(before)
         let hangs = open > 0 || postpositions.contains(key(lastWord))
         if let k = words.indices.prefix(hangs ? 8 : 4).first(where: { k in
             (k < 4 && words[k].last.map { ",;:،".contains($0) } == true) || (hangs && endsSentence(String(words[k])))
-        }), k >= 1 || hangs || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 {
+        }), k >= 1 || hangs || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 || (hangs && k == words.count - 1) {
             return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
         }
         if open > 0, had.count - open >= 3 {
