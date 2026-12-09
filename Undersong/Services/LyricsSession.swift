@@ -148,6 +148,8 @@ final class LyricsSession {
     private(set) var shownTime: String?
     private(set) var lyricsCheck: LyricsCheck?
     private var lyricsMatchedAt: TimeInterval = -.infinity
+    /// When the video's captions last were lines of the lyrics shown.
+    private var captionsFitLyricsAt: TimeInterval = -.infinity
     private var lastMatchCheck: TimeInterval = 0
 
     private var loggedRate: Double = 1
@@ -3814,7 +3816,10 @@ final class LyricsSession {
             mashupMode = true
             recognizer.shortWindows = true
             if mashupName == nil { mashupName = raw }
-            lookUpTimeline(title: raw, artist: "", url: url)
+            // The app's own player knows the video: its song list, not one found by its title
+            // (the 90s Roadtrip Mashup's title search found another video, with no times).
+            let playing = url ?? embeddedVideo.flatMap { $0.title == raw ? URL(string: "https://www.youtube.com/watch?v=\($0.id)") : nil }
+            lookUpTimeline(title: raw, artist: "", url: playing)
             var first = true
             // Four songs at a time, so a mashup's songs are all ready quickly.
             let finder = lyricsFinder
@@ -4368,11 +4373,20 @@ final class LyricsSession {
         captionTimes.removeAll { $0 < SessionClock.now - 25 }
         songCaptions += readable
         if songCaptions.count > 120 { songCaptions.removeFirst(songCaptions.count - 120) }
+        // Captions that are lines of the lyrics shown confirm them, as sung words fitting
+        // would: Shape of You, playing muted, switched to its own lyric captions at 3:30.
+        if phase == .following, let lyrics, !readable.isEmpty,
+           readable.contains(where: { HeardLineMatcher.match($0, in: [lyrics], language: lyrics.language) != nil }) {
+            if SessionClock.now - captionsFitLyricsAt > 60 { print("[Undersong] the video's captions are lines of the lyrics shown: they fit") }
+            captionsFitLyricsAt = SessionClock.now
+            lyricsMatchedAt = SessionClock.now
+        }
         // The video's own captions are the words exactly as sung, in time. When the lyrics
         // found don't fit this video (a remix, or never placed or confirmed), show the
         // captions instead, translated.
         if phase == .following, captionTimes.count >= 3, !readable.isEmpty,
-           isRemixVideo || lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20) {
+           isRemixVideo || SessionClock.now - captionsFitLyricsAt > 30
+            && (lyricsCheck == .unconfirmed || (songUnplaced && SessionClock.now - (shownSince ?? SessionClock.now) > 20)) {
             // Once seen to be a translation, they stay one for this song (a stretch of the
             // chorus left in Spanish didn't make them the words: Despacito switched at 3:49).
             if let key = song?.stableKey, translatedCaptionsSong != key, captionsAreATranslation {
@@ -4475,6 +4489,18 @@ final class LyricsSession {
         lastCaptionLanguageCheck = now
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(captionTextForLanguage)
+        // Urdu or Hindi in English letters reads to the recogniser as Indonesian or Malay (a
+        // Roman Urdu talk was translated "id → en"): it's the listener's own of the two.
+        if Script.detect(in: captionTextForLanguage) == .latin, SongLanguage.looksLikeRomanHindustani([captionTextForLanguage]) {
+            let own = settings.listeningLanguages.first(where: \.isHindustani) ?? .urdu
+            let current = spokenLanguage ?? settings.listeningLanguages.first
+            if !languageSettled || current?.isHindustani != true {
+                languageSettled = true
+                print("[Undersong] captions: Urdu or Hindi in English letters: spoken in \(current?.isHindustani == true ? current!.rawValue : own.rawValue)")
+                if current?.isHindustani != true { speak(own) } else { updateSinging(at: now) }
+            }
+            return
+        }
         guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return }
         // "zh-Hans" and the like: the language's own code.
         let code = String(best.key.rawValue.prefix(while: { $0 != "-" }))
@@ -6150,7 +6176,9 @@ final class LyricsSession {
         // phrase of the deen cut in two ("…صلی" | "اللہ علیہ وسلم نے…") always joins, or its
         // second half reads as a sentence about someone else. After a pause it's a new line.
         if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
-           (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110)
+           (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110
+            // Someone answering, or asking ("I'm from Pakistan" | "Are you Pakistani?"): their own line.
+            && !(CaptionBreaks.opensTurn(text) && lyrics.lines[last].text.split(whereSeparator: \.isWhitespace).count >= 3))
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
                                          || IslamicVocabulary.continuesHonorific(text))) {
             let before = lyrics.lines[last]
@@ -6300,6 +6328,9 @@ final class LyricsSession {
     /// Urdu written in Devanagari (an Urdu talk's Hindi captions) is translated as Hindi, and
     /// Hindi in Urdu letters as Urdu: into Urdu, Hindi captions come back in Urdu's own spelling.
     private func languageForTranslating(_ text: String, said: SongLanguage?, target: SongLanguage) -> SongLanguage? {
+        // Plainly English, said to be in a language written in other letters (an English
+        // talk's first lines, before its language settled, went "ur → hi").
+        if let said, said.script != .latin, target != .english, Script.detect(in: text) == .latin, ScreenTextInterpreter.looksEnglish(text) { return .english }
         guard let said, said == target, Script.detect(in: text) != target.script else { return said }
         if said.isHindustani {
             switch Script.detect(in: text) {
@@ -6540,6 +6571,11 @@ final class LyricsSession {
             }
         }
         print("[Undersong] captions: the video is in \(heard.rawValue), not \(current?.rawValue ?? "?")")
+        speak(heard)
+    }
+
+    /// Captions: `heard` is the language spoken from now on.
+    private func speak(_ heard: SongLanguage) {
         spokenLanguage = heard
         songLanguage = heard
         if phase == .transcribing { lyrics?.language = heard }
@@ -7507,6 +7543,16 @@ final class LyricsSession {
             if SongLanguage.looksLikeRomanHindustani(texts)
                 || listensToHindustani && SongLanguage.romanHindustaniShare(texts) >= 0.1 {
                 return preferred.first(where: \.isHindustani) ?? .hindi
+            }
+            // Which language in English letters: by the words (Shape of You was taken for
+            // Spanish, the first language written in them, and translated "es → ur").
+            let recognizer = NLLanguageRecognizer()
+            let latin = SongLanguage.allCases.filter { $0.script == .latin }
+            recognizer.languageConstraints = latin.map { NLLanguage(rawValue: $0.rawValue) }
+            recognizer.processString(texts.prefix(40).joined(separator: "\n"))
+            if let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.6,
+               let found = SongLanguage(rawValue: String(best.key.rawValue.prefix(while: { $0 != "-" }))), found.script == .latin {
+                return found
             }
         }
         return language(for: lyrics.script, preferring: preferred)

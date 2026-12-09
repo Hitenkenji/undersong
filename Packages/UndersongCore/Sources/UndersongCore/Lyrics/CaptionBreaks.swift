@@ -40,6 +40,7 @@ public enum CaptionBreaks {
     static let openWords: Set<String> = [
         "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
         "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+        "at", "about", "between", "during", "among", "towards", "toward", "against", "every", "each", "these", "those", "his",
         "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
         "would", "should", "must", "shall", "not", "very",
         "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir", "kya",
@@ -59,6 +60,19 @@ public enum CaptionBreaks {
         "کا", "کے", "کو", "سے", "نے", "بھی",
         "का", "की", "के", "को", "से", "ने", "भी",
     ]
+
+    /// English words that open a new speaker's turn when a caption starts with them, capital
+    /// and all ("I'm from Pakistan" | "Are you Pakistani?" isn't one line).
+    static let turnOpeners: Set<String> = [
+        "Are", "Is", "Do", "Does", "Did", "What", "Where", "When", "Why", "How", "Who", "Which", "Can", "Could", "Would",
+        "Will", "Have", "Has", "Yes", "Yeah", "No", "Okay", "OK", "Hello", "Hi", "Thanks", "Thank",
+    ]
+
+    /// Whether a caption starts a new speaker's turn: a question or an answer, capitalised.
+    public static func opensTurn(_ text: String) -> Bool {
+        guard let first = text.split(whereSeparator: \.isWhitespace).first else { return false }
+        return turnOpeners.contains(String(first).trimmingCharacters(in: .punctuationCharacters))
+    }
 
     /// A title's first word and the words that finish it: captions punctuated by a machine
     /// put a full stop between them ("…sabr ikhtiyar kare Nabi." | "Kareem ne…"), and the

@@ -129,6 +129,11 @@ final class CaptionBreaksTests: XCTestCase {
         XCTAssertTrue(CaptionBreaks.rebreak("Agar AAP khade Hain toh baith jayen Agar phir", "bhi gussa Kam na ho toh let jayen")
             == ("Agar AAP khade Hain toh baith jayen", "Agar phir bhi gussa Kam na ho toh let jayen"))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
+        XCTAssertEqual(CaptionBreaks.openEnd("I was still going to classes at Reed College at"), 1)
+        XCTAssertTrue(CaptionBreaks.opensTurn("Are you Pakistani?"))
+        XCTAssertTrue(CaptionBreaks.opensTurn("Yes, I am."))
+        XCTAssertFalse(CaptionBreaks.opensTurn("are you sure"))
+        XCTAssertFalse(CaptionBreaks.opensTurn("I'm from Pakistan"))
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }
 
