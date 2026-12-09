@@ -40,6 +40,7 @@ public enum CaptionBreaks {
     static let openWords: Set<String> = [
         "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
         "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+        "at", "about", "between", "during", "among", "towards", "toward", "against", "every", "each", "these", "those", "his",
         "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
         "would", "should", "must", "shall", "not", "very",
         "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir", "kya",
@@ -59,6 +60,19 @@ public enum CaptionBreaks {
         "کا", "کے", "کو", "سے", "نے", "بھی",
         "का", "की", "के", "को", "से", "ने", "भी",
     ]
+
+    /// English words that open a new speaker's turn when a caption starts with them, capital
+    /// and all ("I'm from Pakistan" | "Are you Pakistani?" isn't one line).
+    static let turnOpeners: Set<String> = [
+        "Are", "Is", "Do", "Does", "Did", "What", "Where", "When", "Why", "How", "Who", "Which", "Can", "Could", "Would",
+        "Will", "Have", "Has", "Yes", "Yeah", "No", "Okay", "OK", "Hello", "Hi", "Thanks", "Thank",
+    ]
+
+    /// Whether a caption starts a new speaker's turn: a question or an answer, capitalised.
+    public static func opensTurn(_ text: String) -> Bool {
+        guard let first = text.split(whereSeparator: \.isWhitespace).first else { return false }
+        return turnOpeners.contains(String(first).trimmingCharacters(in: .punctuationCharacters))
+    }
 
     /// A title's first word and the words that finish it: captions punctuated by a machine
     /// put a full stop between them ("…sabr ikhtiyar kare Nabi." | "Kareem ne…"), and the
@@ -85,6 +99,12 @@ public enum CaptionBreaks {
         "karen", "karein", "karna", "karo", "karta", "karti", "karte", "jaye", "jayen", "jaen", "jata", "jati", "jate",
         "sakta", "sakti", "sakte", "chahiye", "chahie", "dena", "dein", "lena", "lein", "diya", "liya",
         "gaya", "gayi", "gaye", "raha", "rahi", "rahe",
+        // The future, written as one word in English letters ("bach jayenge") and as its own
+        // word in Urdu and Hindi ones ("بچ جائیں گے").
+        "jayega", "jayegi", "jayenge", "jaega", "jaegi", "jaenge", "jaoge", "karega", "karegi", "karenge", "karoge",
+        "dega", "degi", "denge", "doge", "lega", "legi", "lenge", "loge", "sakega", "sakegi", "sakenge", "sakoge",
+        "milega", "milegi", "milenge", "rahega", "rahegi", "rahenge", "hoge", "padega", "padegi", "padenge",
+        "گا", "گی", "گے", "जाएगा", "जाएगी", "जाएंगे", "जायेंगे", "करेगा", "करेंगे", "देगा", "देंगे", "मिलेगा", "होंगे",
         "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوگا", "ہوگی", "رکھیں", "کریں", "کرنا", "کرو", "کرتا", "کرتی", "کرتے",
         "جائیں", "جاتا", "جاتی", "جاتے", "سکتا", "سکتی", "سکتے", "چاہیے", "دیں", "لیں", "دیا", "لیا", "گیا", "گئی", "گئے", "رہا", "رہی", "رہے",
         "है", "हैं", "था", "थी", "थे", "होगा", "रखें", "करें", "करना", "करता", "करती", "करते", "जाएं", "जाता",

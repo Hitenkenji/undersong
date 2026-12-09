@@ -129,6 +129,11 @@ final class CaptionBreaksTests: XCTestCase {
         XCTAssertTrue(CaptionBreaks.rebreak("Agar AAP khade Hain toh baith jayen Agar phir", "bhi gussa Kam na ho toh let jayen")
             == ("Agar AAP khade Hain toh baith jayen", "Agar phir bhi gussa Kam na ho toh let jayen"))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
+        XCTAssertEqual(CaptionBreaks.openEnd("I was still going to classes at Reed College at"), 1)
+        XCTAssertTrue(CaptionBreaks.opensTurn("Are you Pakistani?"))
+        XCTAssertTrue(CaptionBreaks.opensTurn("Yes, I am."))
+        XCTAssertFalse(CaptionBreaks.opensTurn("are you sure"))
+        XCTAssertFalse(CaptionBreaks.opensTurn("I'm from Pakistan"))
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }
 
@@ -139,5 +144,18 @@ final class CaptionBreaksTests: XCTestCase {
         // Nothing repeated, or the whole of it: as it came.
         XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "so today we are", in: "going to talk"), "going to talk")
         XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "he said no", in: "no"), "no")
+    }
+
+    func testAFutureVerbFinishesTheLineBefore() {
+        // "…sau din ke pachtawe se" | "Bach jayenge…": the verb ends the line before's sentence.
+        let moved = CaptionBreaks.rebreak("Gusse ke ek lamhe mein sabr karne wale sau din ke pachtawe se", "Bach jayenge aur log unki izzat karenge")
+        XCTAssertEqual(moved.before, "Gusse ke ek lamhe mein sabr karne wale sau din ke pachtawe se Bach jayenge")
+        XCTAssertEqual(moved.next, "aur log unki izzat karenge")
+        // In Urdu letters, the future's own word too.
+        let urdu = CaptionBreaks.rebreak("غصے کے ایک لمحے میں صبر کرنے والے سو دن کے پچھتاوے سے", "بچ جائیں گے اور لوگ ان کی عزت کریں گے")
+        XCTAssertEqual(urdu.next, "اور لوگ ان کی عزت کریں گے")
+        // After "toh" a whole clause follows: unchanged.
+        let then = CaptionBreaks.rebreak("Agar gusse mein sabr kar liya jaye toh", "Bach jayenge sau din ke pachtawe se")
+        XCTAssertEqual(then.next, "Bach jayenge sau din ke pachtawe se")
     }
 }

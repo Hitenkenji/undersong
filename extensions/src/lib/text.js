@@ -133,6 +133,7 @@
   const OPEN_WORDS = new Set([
     "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
     "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+    "at", "about", "between", "during", "among", "towards", "toward", "against", "every", "each", "these", "those", "his",
     "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
     "would", "should", "must", "shall", "not", "very",
     "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir", "kya",

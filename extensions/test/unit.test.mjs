@@ -130,7 +130,8 @@ test("caption pieces cut for length don't end on words that leave them open", ()
   ], { maxWords: 12 });
   assert.deepEqual(out.map((s) => s.text), ["some of them would ignore it make a mockery of it", "and would not listen to it while playing around."]);
   assert.equal(TextKit.carryOver("and would not focus on it. The Quran says".split(" ")), 3);
-  assert.equal(TextKit.carryOver("he went to see Dr. Ahmad about".split(" ")), 0);
+  assert.equal(TextKit.carryOver("he went to see Dr. Ahmad yesterday".split(" ")), 0);
+  assert.equal(TextKit.carryOver("he went to see Dr. Ahmad about".split(" ")), 1);
   assert.equal(TextKit.carryOver("and they are the wise ones.".split(" ")), 0);
 });
 
