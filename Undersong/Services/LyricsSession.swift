@@ -4507,8 +4507,10 @@ final class LyricsSession {
         #endif
         // The caption written out last, read further after it settled (a word-by-word
         // caption that paused: "so today we are", then "so today we are going to talk"):
-        // its line grows, instead of the caption's start showing twice.
-        if let last = lastFlushedCaption, now - last.at < 15, pending.key.hasPrefix(last.key + " "),
+        // its line grows, instead of the caption's start showing twice. Timed from when the
+        // caption first showed, not when it settled: a video that stalls buffering holds the
+        // caption on screen ("…The Quran says: \"Ma" for 22 s), and its new words were lost.
+        if let last = lastFlushedCaption, pendingCaptionSince - last.at < 15, pending.key.hasPrefix(last.key + " "),
            phase == .transcribing, growCaptionLine(last.lineID, from: last.text, to: pending.text) {
             lastFlushedCaption = (pending.key, pending.text, last.lineID, now)
             shownCaptions.append((pending.key, now))
