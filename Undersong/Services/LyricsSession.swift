@@ -1794,9 +1794,11 @@ final class LyricsSession {
             return
         }
         // A quote can start on the line before (its last few words).
-        let before = lines.dropLast().last.flatMap { $0.note == nil ? $0.text.split(separator: " ").suffix(8).joined(separator: " ") : nil }
+        let previous = lines.dropLast().last.flatMap { $0.note == nil ? $0 : nil }
+        let before = previous.map { $0.text.split(separator: " ").suffix(8).joined(separator: " ") }
         let text = [before, last.text].compactMap { $0 }.joined(separator: " ")
-        let line = (id: last.id, text: last.text, from: before.map { QuranLatinIndex.words($0).count } ?? 0)
+        let line = QuoteLine(id: last.id, text: last.text, from: before.map { QuranLatinIndex.words($0).count } ?? 0,
+                             previous: previous.map { ($0.id, $0.text, QuranLatinIndex.words($0.text).count) })
         // Lined up off the main thread (a few milliseconds, every caption line).
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let hit = index.match(text) else { return }
@@ -1810,22 +1812,47 @@ final class LyricsSession {
     /// out in the target's letters, or carry it into the next lines' meanings.
     private var quotedLines: [Int: (text: String, translated: String)] = [:]
 
-    private func showLatinQuote(_ hit: QuranLatinIndex.Hit, in line: (id: Int, text: String, from: Int)) {
+    /// The caption line a quote was looked for in, its words counted from `from` in the text
+    /// lined up, after the end of the line before (`previous`, with its words).
+    private struct QuoteLine: Sendable {
+        let id: Int
+        let text: String
+        let from: Int
+        let previous: (id: Int, text: String, words: Int)?
+    }
+
+    private func showLatinQuote(_ hit: QuranLatinIndex.Hit, in line: QuoteLine) {
         guard isCaptions, quranFollow == nil, inTalk else { return }
         let now = SessionClock.now
         print("[Undersong] quran: a quote in Latin letters: \(hit.surah):\(hit.ayah) (\(hit.letters) letters, \(Int(hit.identity * 100))% alike)")
-        // The quote's words in this line (it may have begun on the line before).
-        if hit.words.upperBound >= line.from {
-            let words = max(0, hit.words.lowerBound - line.from)...(hit.words.upperBound - line.from)
-            let translated = QuranLatinIndex.replacing(words, in: line.text, with: "(\(Self.quoteNote(surah: hit.surah, ayah: hit.ayah)))")
-            quotedLines[line.id] = (line.text, translated)
-            // Already translated with the quote spelled out: again, with the reference.
-            if refinedLineTexts[line.id] == line.text, let i = lyrics?.lines.firstIndex(where: { $0.id == line.id && $0.text == line.text }) {
-                Task { await translate(lines: [i]) }
-            }
+        // The quote's words as its reference, in the line it begins in; in the line it ends
+        // in, if another, left out (a talk's "…next Ulaika hadahumullah wa ulaika hum ulul" |
+        // "albab, these are the ones…": found once "albab" came, in the line after).
+        let reference = "(\(Self.quoteNote(surah: hit.surah, ayah: hit.ayah)))"
+        let start = hit.words.lowerBound, end = hit.words.upperBound
+        if start < line.from, let previous = line.previous {
+            let offset = previous.words - line.from
+            quote(previous.id, previous.text, words: (offset + max(0, start))...(offset + min(end, line.from - 1)), as: reference)
+            if end >= line.from { quote(line.id, line.text, words: 0...(end - line.from), as: "") }
+        } else if end >= line.from {
+            quote(line.id, line.text, words: (start - line.from)...(end - line.from), as: reference)
         }
         showQuote(QuranIndex.Match(surah: hit.surah, ayah: hit.ayah, confidence: hit.identity, matchedWords: max(1, hit.letters / 4),
                                    firstAyah: hit.ayah, heardAt: now), at: now)
+    }
+
+    /// A line's quote, to be translated as `replacement`; translated again if it was already,
+    /// with the quote spelled out.
+    private func quote(_ id: Int, _ text: String, words: ClosedRange<Int>, as replacement: String) {
+        guard words.lowerBound >= 0 else { return }
+        var translated = QuranLatinIndex.replacing(words, in: text, with: replacement)
+        if replacement.isEmpty {
+            translated = String(translated.trimmingCharacters(in: .whitespaces).drop { $0.isWhitespace || $0.isPunctuation })
+        }
+        quotedLines[id] = (text, translated)
+        if refinedLineTexts[id] == text, let i = lyrics?.lines.firstIndex(where: { $0.id == id && $0.text == text }) {
+            Task { await translate(lines: [i]) }
+        }
     }
 
     /// A line as it's sent to be translated: a quote in it as its reference, and, as context,
