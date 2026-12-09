@@ -6124,13 +6124,32 @@ final class LyricsSession {
             Task { await translate(lines: [line.id]) }
             return
         }
-        var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
-        line.transliteration = romanized(text)
+        // Captions: a new line after one it didn't fit on, left mid-clause, starts where the
+        // clause does ("…and hell" | "with desire, those who…" → "…and hell with desire," |
+        // "those who…"; "…of it and would not" | "listen…" → "…of it" | "and would not
+        // listen…"), and the line before is translated again. Translated as they came, the
+        // first gets an ending made up and the second loses its start.
+        var fresh = text
+        if isCaptions, !startsNewLine, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
+           now - joined.at < 20, lyrics.lines[last].note == nil, quotedLines[lyrics.lines[last].id] == nil {
+            let before = lyrics.lines[last]
+            let parts = CaptionBreaks.rebreak(before.text, exact ? CaptionBreaks.withoutRepeat(of: before.text, in: text) : text)
+            if parts.before != before.text {
+                print("[Undersong] captions: the line before was left mid-clause, so the lines break where the clause does")
+                var line = LyricLine(id: before.id, start: before.start, text: parts.before, translation: before.translation, source: before.source)
+                line.transliteration = romanized(line.text)
+                lyrics.lines[last] = line
+                fresh = parts.next
+                Task { await translate(lines: [line.id]) }
+            }
+        }
+        var line = LyricLine(id: lyrics.lines.count, start: nil, text: fresh, source: .audio)
+        line.transliteration = romanized(fresh)
         lyrics.lines.append(line)
         self.lyrics = lyrics
         lastCaptionLine = (line.id, now)
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
-        translateAtOnce(line.id, added: heard)
+        translateAtOnce(line.id, added: fresh == text ? heard : fresh)
         Task { await translate(lines: [line.id]) }
     }
 

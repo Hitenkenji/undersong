@@ -127,6 +127,31 @@
 
   const SENTENCE_END = /[.!?।۔؟。！？]["'”’)\]]*$/;
 
+  /** Words a line can't end on without leaving its clause open (as UndersongCore's
+   *  CaptionBreaks.openWords): translated as it came, "…of it and would not" gets an ending
+   *  made up, and the next line loses its start. */
+  const OPEN_WORDS = new Set([
+    "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
+    "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+    "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
+    "would", "should", "must", "shall", "not", "very",
+    "aur", "agar", "lekin", "magar", "kyunki", "taake",
+    "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب",
+    "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
+  ]);
+
+  /** How many of the last words (up to three) leave the clause open ("…of it and would not"). */
+  function openEnd(words) {
+    let n = 0;
+    for (let i = words.length - 1; i >= 0 && n < 3; i--) {
+      const w = String(words[i]);
+      if (/[,;:،]$/.test(w) || SENTENCE_END.test(w)) break;
+      if (!OPEN_WORDS.has(w.toLowerCase().replace(/[^\p{L}\p{N}\p{M}']/gu, ""))) break;
+      n++;
+    }
+    return n;
+  }
+
   /**
    * Caption fragments ([{ time, end?, text }], in order) joined into sentences a translator
    * can work with: a fragment ending in a full stop ends one, so does a pause of over
@@ -150,7 +175,17 @@
       const said = f.time + Math.max(1, text.split(" ").length * 0.45);
       cur.end = f.end ?? Math.min(fragments[i + 1]?.time ?? said, said);
       if (SENTENCE_END.test(text) && cur.words >= minWords) push();
-      else if (cur.words >= maxWords) push();
+      else if (cur.words >= maxWords) {
+        // Cut for length: words that leave it open start the next sentence instead.
+        const all = cur.text.split(" ");
+        const open = openEnd(all);
+        if (open && all.length - open >= minWords) {
+          const end = cur.end;
+          cur.text = all.slice(0, -open).join(" ");
+          push();
+          cur = { time: f.time, end, text: all.slice(-open).join(" "), words: open };
+        } else push();
+      }
     }
     push();
     return out.map(({ time, end, text }) => ({ time, end, text }));
@@ -250,6 +285,6 @@
 
   globalThis.TextKit = {
     RTL, isRTL: (t) => RTL.test(t || ""), script, languageFromScript, parseTitle, normalize, similarity, containment, sentences,
-    strayWords, withoutStrayWords, translationProblem, repeatsEarlier,
+    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd,
   };
 })();

@@ -135,9 +135,12 @@
         return;
       }
       if (text) this.take(words(text.replace(/\n/g, " ")), t);
+      this.at = t;
       const quiet = now - this.changedAt;
       const n = this.pending.length;
-      if (n && (SENTENCE_END.test(this.pending[n - 1]) && n >= 3 || n >= 18 || (quiet > 1500 && n >= 2) || (!text && quiet > 800))) this.flush();
+      if (n && (SENTENCE_END.test(this.pending[n - 1]) && n >= 3 || (quiet > 1500 && n >= 2) || (!text && quiet > 800))) this.flush();
+      // Cut for length: words that leave the sentence open ("…and would not") start the next.
+      else if (n >= 18) this.flush(TextKit.openEnd(this.pending));
     }
     take(current, t) {
       if (!current.length) return;
@@ -173,11 +176,14 @@
         }
       }
     }
-    flush() {
+    flush(keep = 0) {
       if (!this.pending.length) return;
+      const kept = keep && this.pending.length - keep >= 3 ? this.pending.splice(this.pending.length - keep) : [];
       const text = this.pending.join(" ");
-      this.pending = [];
-      if (!NOISE.test(text)) this.onLine({ time: this.pendingAt ?? 0, text });
+      const time = this.pendingAt ?? 0;
+      this.pending = kept;
+      if (kept.length) this.pendingAt = this.at ?? time;
+      if (!NOISE.test(text)) this.onLine({ time, text });
     }
     reset() { this.tail = []; this.pending = []; this.emitted = ""; this.last = ""; }
   }

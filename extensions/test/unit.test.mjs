@@ -100,6 +100,18 @@ test("talk: a meaning that carries an earlier line's again", () => {
        meaning: "آج بھی جو ہوتا ہے، کوئی تقریر ہو رہی ہوتی ہے، لوگ اپنے فون میں مشغول ہوتے ہیں" }]), null, "unrelated lines share little");
 });
 
+test("caption pieces cut for length don't end on words that leave them open", () => {
+  assert.equal(TextKit.openEnd("they would ignore it, make a mockery of it and would not".split(" ")), 3);
+  assert.equal(TextKit.openEnd("we should be very afraid, we".split(" ")), 1);
+  assert.equal(TextKit.openEnd("that's what it is".split(" ")), 0);
+  assert.equal(TextKit.openEnd("ہم مسجد گئے اور".split(" ")), 1);
+  const out = TextKit.sentences([
+    { time: 0, text: "some of them would ignore it make a mockery of it and would not" },
+    { time: 4, text: "listen to it while playing around." },
+  ], { maxWords: 12 });
+  assert.deepEqual(out.map((s) => s.text), ["some of them would ignore it make a mockery of it", "and would not listen to it while playing around."]);
+});
+
 test("LRC: times, offsets and the line playing", () => {
   const lines = LRC.parse("[ar:x]\n[offset:500]\n[00:01.00]one\n[00:05.50][00:20.00]two\n[00:10.00]three");
   assert.deepEqual(lines.map((l) => l.text), ["one", "two", "three", "two"]);

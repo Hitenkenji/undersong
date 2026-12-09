@@ -33,6 +33,53 @@ public enum CaptionBreaks {
         return ".?!۔؟।。？！".contains(last)
     }
 
+    /// Words a line can't end on without leaving its clause open: a translator given
+    /// "…created heaven with difficulty and hell" | "with desire, those who…" or "…and would
+    /// not" | "listen to it…" makes up an ending for the first ("and hell with ease") and drops
+    /// the start of the next.
+    static let openWords: Set<String> = [
+        "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
+        "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+        "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
+        "would", "should", "must", "shall", "not", "very",
+        "aur", "agar", "lekin", "magar", "kyunki", "taake",
+        "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب",
+        "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
+    ]
+
+    /// How many of the last words of a line (up to three) leave its clause open.
+    public static func openEnd(_ text: String) -> Int {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var n = 0
+        for word in words.reversed().prefix(3) {
+            // "…very afraid, we": a comma closes what's before it.
+            guard let last = word.last, !",;:،".contains(last), !endsSentence(String(word)) else { break }
+            guard openWords.contains(word.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" }) else { break }
+            n += 1
+        }
+        return n
+    }
+
+    /// Where a caption starting a new line breaks from the line before it, when that line was
+    /// left mid-clause: a short clause the caption starts with, ended by a comma or a full
+    /// stop ("with desire, those who follow…"), goes onto the line before; or else the words
+    /// the line before ends on that leave it open ("…of it and would not") go onto the new
+    /// one. Both keep at least three words; unchanged otherwise.
+    public static func rebreak(_ before: String, _ next: String) -> (before: String, next: String) {
+        let had = before.split(whereSeparator: \.isWhitespace)
+        let words = next.split(whereSeparator: \.isWhitespace)
+        guard let end = had.last?.last, !",;:،".contains(end), !endsSentence(String(had.last ?? "")) else { return (before, next) }
+        if let k = words.prefix(4).firstIndex(where: { word in word.last.map { ",;:،".contains($0) } == true || endsSentence(String(word)) }),
+           words.count - (k + 1) >= 3 {
+            return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
+        }
+        let open = openEnd(before)
+        if open > 0, had.count - open >= 3 {
+            return (had.dropLast(open).joined(separator: " "), (had.suffix(open) + words).joined(separator: " "))
+        }
+        return (before, next)
+    }
+
     /// A caption joined onto the one before, without the words it starts with that the one
     /// before ended with: a word-by-word caption wrapping to a new line can show its last
     /// word again first ("…say next: \"Ulaika" | "Ulaika hadahumullah…" read "Ulaika Ulaika").
