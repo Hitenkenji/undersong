@@ -12,6 +12,9 @@ public enum TranslationCheck {
         /// Letters of a script neither language is written in: the open model slipped into
         /// another language mid-word ("ایسے لوگ нагر انعام پاتے ہیں").
         case strayScript
+        /// Far shorter than its line: part of it left out (the open model, given a line that
+        /// runs on from the one before, translated only its last sentence).
+        case tooShort
     }
 
     public static func problem(meaning: String, source: String, target: SongLanguage, hadContext: Bool) -> Problem? {
@@ -19,16 +22,38 @@ public enum TranslationCheck {
         if target.script != .latin, words.count >= 2, Script.detect(in: meaning) == .latin { return .romanised }
         if !strayWords(in: meaning, source: source, target: target).isEmpty { return .strayScript }
         if hadContext, meaning.count > source.count * 3 + 40 { return .overlong }
+        if source.split(whereSeparator: \.isWhitespace).count >= 8, Double(meaning.count) < Double(source.count) * shortest(target) { return .tooShort }
         return nil
     }
 
+    /// How short a meaning can rightly be, as a share of its line's letters: Chinese and
+    /// Japanese say in a few characters what takes a sentence in letters.
+    private static func shortest(_ target: SongLanguage) -> Double {
+        switch target.script {
+        case .han, .japanese: 0.15
+        case .hangul: 0.25
+        default: 0.4
+        }
+    }
+
     /// The words of `meaning` with letters of a script it shouldn't have: not the target's,
-    /// the line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah).
+    /// the line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah). And, in
+    /// a meaning written in other letters, an English word the line doesn't have ("کسی
+    /// Daniels خاتب" for "a wise Khateeb"): a name or a word kept from the line is at home.
     public static func strayWords(in meaning: String, source: String, target: SongLanguage) -> [Substring] {
         var allowed: Set<Family> = [.latin, .arabic, family(of: target.script), family(of: Script.detect(in: source))]
         if target == .uzbek { allowed.insert(.cyrillic) }
+        let said = target.script == .latin ? nil : source.split(whereSeparator: { !$0.isLetter }).map { $0.lowercased() }
         return meaning.split(whereSeparator: \.isWhitespace).filter { word in
-            word.unicodeScalars.contains { scalar in Self.family(of: scalar).map { !allowed.contains($0) } ?? false }
+            if word.unicodeScalars.contains(where: { scalar in Self.family(of: scalar).map { !allowed.contains($0) } ?? false }) { return true }
+            guard let said else { return false }
+            return word.split(whereSeparator: { !$0.isLetter }).contains { part in
+                part.count >= 2 && part.unicodeScalars.allSatisfy { Self.family(of: $0) == .latin }
+                    && !said.contains { known in
+                        let word = part.lowercased()
+                        return known == word || (min(known.count, word.count) >= 4 && (known.hasPrefix(word) || word.hasPrefix(known)))
+                    }
+            }
         }
     }
 

@@ -75,7 +75,16 @@ test("translations: English letters, a paragraph for one line, a stray script", 
   assert.equal(TextKit.withoutStrayWords(meaning, source, "ur"), "قران کہتا ہے کہ ایسے لوگ انعام پاتے ہیں");
   assert.equal(TextKit.withoutStrayWords("нагр слово انعام", source, "ur"), null, "most of it stray: asked again, not cut");
   // A name, a reference, ﷺ and the line's own script are all at home.
-  assert.equal(P("نبی ﷺ نے TED پر کہا (Quran 39:18)", "The Prophet ﷺ said on TED", "ur", false), null);
+  assert.equal(P("نبی ﷺ نے TED پر کہا (Quran 39:18)", "The Prophet ﷺ said on TED (Quran 39:18)", "ur", false), null);
+  // English the line doesn't have, in a meaning in Urdu letters.
+  assert.equal(P("اگر ان کا کسی Daniels خاتب جیسے مجھ سے اچھا رشتہ ہے", "he has a good relationship with a wise Khateeb like me, then still he will say", "ur", false), "strayScript");
+  assert.equal(P("جمعہ کے خطبے (sermon) میں فون", "when you come to Friday sermons with phones", "ur", false), null);
+  assert.equal(P("Daniels was here", "Daniels yahan tha", "en", false), null);
+  // Most of the line left out.
+  const line = "from their Lord comes to them, they listen to it while playing around Even today, what happens?";
+  assert.equal(P("آج بھی کیا ہوتا ہے؟", line, "ur", true), "tooShort");
+  assert.equal(P("ان کے رب کی طرف سے جو بھی نصیحت ان کے پاس آتی ہے، وہ اسے کھیلتے ہوئے سنتے ہیں۔ آج بھی کیا ہوتا ہے؟", line, "ur", true), null);
+  assert.equal(P("今天也一样，会发生什么？他们边玩边听。", line, "zh", false), null);
   assert.equal(P("He said नमस्ते to them", "उसने उनसे नमस्ते कहा", "en", false), null);
   assert.equal(P("He said 你好 to them", "Unse kaha salam", "en", false), "strayScript");
   assert.equal(P("Мен сени севаман", "I love you", "uz", false), null);

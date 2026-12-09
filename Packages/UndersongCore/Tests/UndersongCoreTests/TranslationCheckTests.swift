@@ -57,13 +57,28 @@ final class TranslationCheckTests: XCTestCase {
                                                      earlier: [(source: "Yes.", meaning: "Sí.")]))
     }
 
+    func testAMeaningThatLeavesMostOfItsLineOutIsCaught() {
+        let line = "from their Lord comes to them, they listen to it while playing around Even today, what happens?"
+        XCTAssertEqual(TranslationCheck.problem(meaning: "آج بھی کیا ہوتا ہے؟", source: line, target: .urdu, hadContext: true), .tooShort)
+        XCTAssertNil(TranslationCheck.problem(meaning: "ان کے رب کی طرف سے جو بھی نصیحت ان کے پاس آتی ہے، وہ اسے کھیلتے ہوئے سنتے ہیں۔ آج بھی کیا ہوتا ہے؟",
+                                              source: line, target: .urdu, hadContext: true))
+        // Chinese says it in a few characters; a short line can rightly come back short.
+        XCTAssertNil(TranslationCheck.problem(meaning: "今天也一样，会发生什么？他们边玩边听。", source: line, target: .chinese, hadContext: false))
+        XCTAssertNil(TranslationCheck.problem(meaning: "نعم", source: "Yes, yes, yes, of course", target: .arabic, hadContext: false))
+    }
+
     func testAWordInAnotherScriptIsCaught() {
         let source = "focus and try to act upon it; because the Quran says that such people receive"
         let meaning = "قران کہتا ہے کہ ایسے لوگ нагر انعام پاتے ہیں"
         XCTAssertEqual(TranslationCheck.problem(meaning: meaning, source: source, target: .urdu, hadContext: false), .strayScript)
         XCTAssertEqual(TranslationCheck.withoutStrayWords(meaning, source: source, target: .urdu), "قران کہتا ہے کہ ایسے لوگ انعام پاتے ہیں")
         // A name, a reference, ﷺ and the line's own script are all at home.
-        XCTAssertNil(TranslationCheck.problem(meaning: "نبی ﷺ نے TED پر کہا (Quran 39:18)", source: "The Prophet ﷺ said on TED", target: .urdu, hadContext: false))
+        XCTAssertNil(TranslationCheck.problem(meaning: "نبی ﷺ نے TED پر کہا (Quran 39:18)", source: "The Prophet ﷺ said on TED (Quran 39:18)", target: .urdu, hadContext: false))
+        // English the line doesn't have, in a meaning in Urdu letters.
+        let khateeb = "he has a good relationship with a wise Khateeb like me, then still he will say"
+        XCTAssertEqual(TranslationCheck.problem(meaning: "اگر ان کا کسی Daniels خاتب جیسے مجھ سے اچھا رشتہ ہے", source: khateeb, target: .urdu, hadContext: false), .strayScript)
+        XCTAssertNil(TranslationCheck.problem(meaning: "جمعہ کے خطبے (sermon) میں فون", source: "when you come to Friday sermons with phones", target: .urdu, hadContext: false))
+        XCTAssertNil(TranslationCheck.problem(meaning: "Daniels was here", source: "Daniels yahan tha", target: .english, hadContext: false))
         XCTAssertNil(TranslationCheck.problem(meaning: "He said नमस्ते to them", source: "उसने उनसे नमस्ते कहा", target: .english, hadContext: false))
         XCTAssertEqual(TranslationCheck.problem(meaning: "He said 你好 to them", source: "Unse kaha salam", target: .english, hadContext: false), .strayScript)
         XCTAssertNil(TranslationCheck.problem(meaning: "Мен сени севаман", source: "I love you", target: .uzbek, hadContext: false))

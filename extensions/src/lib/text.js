@@ -236,10 +236,15 @@
     const own = script(source);
     const allowed = new Set(["latin", "arabic", TARGET_FAMILY[target] || "latin", SCRIPT_FAMILY[own] || own]);
     if (target === "uz") allowed.add("cyrillic");
+    // In a meaning written in other letters, an English word the line doesn't have ("کسی
+    // Daniels خاتب" for "a wise Khateeb"): a name or a word kept from the line is at home.
+    const said = TARGET_FAMILY[target] ? String(source || "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean) : null;
+    const unsaid = (part) => part.length >= 2 && [...part].every((c) => family(c.codePointAt(0)) === "latin")
+      && !said.some((k) => k === part || (Math.min(k.length, part.length) >= 4 && (k.startsWith(part) || part.startsWith(k))));
     return words(meaning).filter((w) => [...w].some((c) => {
       const f = family(c.codePointAt(0));
       return f !== null && !allowed.has(f);
-    }));
+    }) || (said !== null && w.toLowerCase().split(/[^\p{L}]+/u).some(unsaid)));
   }
 
   /** The meaning without its words in a stray script, when what's left is most of it; null otherwise. */
@@ -252,14 +257,18 @@
 
   /**
    * What's wrong with a line's meaning, or null: "romanised" (in English letters, for a language
-   * written in its own), "strayScript" (see strayWords) or "overlong" (far longer than its line:
-   * the lines given as context translated with it).
+   * written in its own), "strayScript" (see strayWords), "overlong" (far longer than its line:
+   * the lines given as context translated with it) or "tooShort" (part of it left out).
    */
   function translationProblem(meaning, source, target, hadContext) {
     const text = String(meaning || "");
     if (TARGET_FAMILY[target] && words(text).length >= 2 && script(text) === "latin") return "romanised";
     if (strayWords(text, source, target).length) return "strayScript";
     if (hadContext && text.length > String(source || "").length * 3 + 40) return "overlong";
+    // Far shorter than its line: part of it left out. (Chinese and Japanese say in a few
+    // characters what takes a sentence in letters.)
+    const shortest = TARGET_FAMILY[target] === "cjk" ? 0.15 : TARGET_FAMILY[target] === "hangul" ? 0.25 : 0.4;
+    if (words(source).length >= 8 && text.length < String(source).length * shortest) return "tooShort";
     return null;
   }
 
