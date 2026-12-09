@@ -37,4 +37,15 @@ final class NewLanguageTests: XCTestCase {
         XCTAssertNil(Script.other(in: "He said shukriya, شکریہ and left"))
         XCTAssertNil(Script.other(in: "Ça va très bien, merci beaucoup"))
     }
+
+    func testUzbekTaggedAsTurkishIsKnown() {
+        XCTAssertTrue(SongLanguage.looksUzbek("Nima, nima oqarib ketibdi?"))
+        XCTAssertTrue(SongLanguage.looksUzbek("Mana ikkita musorga"))
+        XCTAssertTrue(SongLanguage.looksUzbek("Farrux, kechir meni iltimos"))
+        XCTAssertTrue(SongLanguage.looksUzbek("Bu yerda hech narsa yoʻq ekan"))
+        // Turkish, and Uzbek written out as Turkish.
+        XCTAssertFalse(SongLanguage.looksUzbek("Ama benim gözümde öyle bir şey yok"))
+        XCTAssertFalse(SongLanguage.looksUzbek("Bu ne demek acaba"))
+        XCTAssertFalse(SongLanguage.looksUzbek("Bugün hava çok güzel"))
+    }
 }

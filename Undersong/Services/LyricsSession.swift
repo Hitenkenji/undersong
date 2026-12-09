@@ -6180,7 +6180,9 @@ final class LyricsSession {
         // phrase of the deen cut in two ("…صلی" | "اللہ علیہ وسلم نے…") always joins, or its
         // second half reads as a sentence about someone else. After a pause it's a new line.
         if isCaptions, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
-           (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110
+           // (Chinese and Japanese, with no spaces and a word in a letter or two: 40 letters.)
+           (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text)
+            && lyrics.lines[last].text.count + text.count < ([.han, .japanese].contains(Script.detect(in: text)) ? 40 : 110)
             // And 20 words at most: Hindi captions have few full stops and short letters, and
             // joined to 110 they made lines of 25 to 30 words, slow to translate and to read.
             // Up to 28 when the line before ends mid-clause ("…Ek lamhe ka" | "gussa…"): cut
@@ -6349,6 +6351,8 @@ final class LyricsSession {
             recognizer.processString(text)
             if let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.8,
                let found = SongLanguage(rawValue: String(best.key.rawValue.prefix(while: { $0 != "-" }))), found != target {
+                // The recogniser has no Uzbek: it calls it Turkish or Indonesian.
+                if found == .turkish || found == .indonesian, SongLanguage.looksUzbek(text), target != .uzbek { return .uzbek }
                 return found
             }
         }
@@ -6369,6 +6373,11 @@ final class LyricsSession {
         guard let said, said == target else { return said }
         // Written in other letters than the language translated into, or with a clause in them.
         let mixed = target.script == .latin ? Script.other(in: text) : nil
+        // Or Urdu or Hindi in English letters amid English ("…bas phir baatein vaatein karna
+        // shuru kar di humne"): in the one the listener reads.
+        if target.script == .latin, mixed == nil, Script.detect(in: text) == .latin, Self.romanHindustaniClause(text) {
+            return SongLanguage.written(.hindi, for: settings.listeningLanguages)
+        }
         guard Script.detect(in: text) != target.script || mixed != nil else { return said }
         if mixed == .devanagari { return .hindi }
         if said.isHindustani {
@@ -6380,6 +6389,12 @@ final class LyricsSession {
         }
         if target != .english, ScreenTextInterpreter.looksEnglish(text) { return .english }
         return settings.listeningLanguages.first { $0 != target }
+    }
+
+    /// A line mostly of Urdu or Hindi words in English letters, not English with a few.
+    static func romanHindustaniClause(_ text: String) -> Bool {
+        text.split(whereSeparator: \.isWhitespace).count >= 5 && SongLanguage.romanHindustaniShare([text]) >= 0.4
+            && !ScreenTextInterpreter.looksEnglish(text)
     }
 
     /// The live words' phone translation, when it was made for `text` (the words written out).
@@ -6556,6 +6571,11 @@ final class LyricsSession {
         // Urdu and Hindi sound alike: the one the listener reads.
         let listens = settings.listeningLanguages
         heard = SongLanguage.written(heard, for: listens)
+        // Uzbek, tagged as Turkish (or Indonesian): it's the letters that tell.
+        if heard == .turkish || heard == .indonesian, SongLanguage.looksUzbek(text), !SongLanguage.looksLikeRomanHindustani([text]) {
+            print("[Undersong] captions: a clip said to be \(heard.rawValue) is written as Uzbek")
+            heard = .uzbek
+        }
         // What the clip came back as tells too: one "in English" written in Devanagari or
         // Urdu letters wasn't English (Scribe, asked for English, wrote an Urdu talk in them
         // for two minutes, all of it left untranslated), nor one "in Urdu" in English letters.
@@ -6634,7 +6654,7 @@ final class LyricsSession {
     /// The text ends a sentence (a full stop in any of the scripts heard, or a question).
     static func endsSentence(_ text: String) -> Bool {
         guard let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last else { return true }
-        return ".?!۔؟।…".contains(last)
+        return ".?!۔؟।…。？！".contains(last)
     }
 
     /// Translates what's being sung now first (the next dozen lines), then the rest, so a
@@ -6744,7 +6764,7 @@ final class LyricsSession {
             // Or with a clause in other letters (an Urdu question amid English talk, written
             // in Devanagari, was left untranslated).
             indices = indices.filter { Script.detect(in: lyrics.lines[$0].text) != target.script
-                || target.script == .latin && Script.other(in: lyrics.lines[$0].text) != nil }
+                || target.script == .latin && (Script.other(in: lyrics.lines[$0].text) != nil || Self.romanHindustaniClause(lyrics.lines[$0].text)) }
             guard !indices.isEmpty else { return }
         }
         let key = song.stableKey
