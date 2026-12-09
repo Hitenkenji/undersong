@@ -58,6 +58,79 @@ test("caption pieces become sentences", () => {
   assert.equal(out[1].time, 4);
 });
 
+test("translations: English letters, a paragraph for one line, a stray script", () => {
+  const P = TextKit.translationProblem;
+  assert.equal(P("Unke liye sirf chaar ya paanch naare", "Only four or five slogans for them", "ur", false), "romanised");
+  assert.equal(P("ان کے لیے صرف چار یا پانچ نعرے", "Only four or five slogans for them", "ur", false), null);
+  assert.equal(P("Solo cuatro o cinco lemas", "Only four or five slogans", "es", false), null);
+  assert.equal(P("Jannah", "Jannah", "ur", false), null, "a name alone is the same in any letters");
+  const paragraph = "یہ ایک لمبا جملہ ہے جو پچھلی سطروں کا ترجمہ بھی کرتا ہے۔ ".repeat(4);
+  assert.equal(P(paragraph, "He said yes", "ur", true), "overlong");
+  assert.equal(P(paragraph, "He said yes", "ur", false), null);
+  assert.equal(P("اس نے ہاں کہا", "He said yes", "ur", true), null);
+
+  const source = "focus and try to act upon it; because the Quran says that such people receive";
+  const meaning = "قران کہتا ہے کہ ایسے لوگ нагر انعام پاتے ہیں";
+  assert.equal(P(meaning, source, "ur", false), "strayScript");
+  assert.equal(TextKit.withoutStrayWords(meaning, source, "ur"), "قران کہتا ہے کہ ایسے لوگ انعام پاتے ہیں");
+  assert.equal(TextKit.withoutStrayWords("нагр слово انعام", source, "ur"), null, "most of it stray: asked again, not cut");
+  // A name, a reference, ﷺ and the line's own script are all at home.
+  assert.equal(P("نبی ﷺ نے TED پر کہا (Quran 39:18)", "The Prophet ﷺ said on TED (Quran 39:18)", "ur", false), null);
+  // English the line doesn't have, in a meaning in Urdu letters.
+  assert.equal(P("اگر ان کا کسی Daniels خاتب جیسے مجھ سے اچھا رشتہ ہے", "he has a good relationship with a wise Khateeb like me, then still he will say", "ur", false), "strayScript");
+  assert.equal(P("جمعہ کے خطبے (sermon) میں فون", "when you come to Friday sermons with phones", "ur", false), null);
+  assert.equal(P("Daniels was here", "Daniels yahan tha", "en", false), null);
+  assert.equal(P("وہ اسے کھیلtamashi کرتے ہوئے سنتے ہیں", "they listen to it while playing around", "ur", false), "strayScript");
+  assert.equal(P("میرے بھائیو اور بہโนں", "Mere bhaiyon aur behnon", "ur", false), "strayScript");
+  assert.equal(P("Oʻzbekcha gapiring", "Speak Uzbek", "uz", false), null);
+  // Most of the line left out.
+  const line = "from their Lord comes to them, they listen to it while playing around Even today, what happens?";
+  assert.equal(P("آج بھی کیا ہوتا ہے؟", line, "ur", true), "tooShort");
+  assert.equal(P("ان کے رب کی طرف سے جو بھی نصیحت ان کے پاس آتی ہے، وہ اسے کھیلتے ہوئے سنتے ہیں۔ آج بھی کیا ہوتا ہے؟", line, "ur", true), null);
+  assert.equal(P("今天也一样，会发生什么？他们边玩边听。", line, "zh", false), null);
+  assert.deepEqual(TextKit.pieces("make a mockery of it, and would not focus on it. The Quran says: \"Ma Rabbim min dhikrin any reminder"),
+    ["make a mockery of it, and would not focus on it.", "The Quran says: \"Ma Rabbim min dhikrin any reminder"]);
+  assert.deepEqual(TextKit.pieces(line), ["from their Lord comes to them,", "they listen to it while playing around Even today, what happens?"]);
+  assert.deepEqual(TextKit.pieces("Yes. He said that we should go now. Okay."), ["Yes. He said that we should go now. Okay."]);
+  assert.equal(P("He said नमस्ते to them", "उसने उनसे नमस्ते कहा", "en", false), null);
+  assert.equal(P("He said 你好 to them", "Unse kaha salam", "en", false), "strayScript");
+  assert.equal(P("Мен сени севаман", "I love you", "uz", false), null);
+});
+
+test("talk: a meaning that carries an earlier line's again", () => {
+  // From a talk's captions: the line's meaning said line 0's again, in other words.
+  const earlier = [
+    { source: "Then what does the Quran say next Ulaika hadahumullah", meaning: "پھر قرآن کے اگلے کیا کہتے ہیں، اُلاِکَ ہَدَہُمُ اللہُ…" },
+    { source: "the Quran says that such people receive guidance and they are the wise ones Now, what about",
+      meaning: "اب یہ قرآن کیا فرماتا ہے کہ ایسے لوگ ہدایت یافتہ ہیں اور وہ سمجھدار ہیں۔ اب کفار کے بارے میں بتلائیے" },
+  ];
+  const source = "has guided and they are the wise ones So, MashaAllah, when you come to Friday";
+  assert.equal(TextKit.repeatsEarlier("تو قرآن کے اگلے الفاظ ہیں، اُلاِکَ ہَدَہُمُ اللہُ… یہ وہ لوگ ہیں جنہیں اللہ نے ہدایت دی ہے اور یہی سمجھدار ہیں۔ تو", source, earlier), 0);
+  assert.equal(TextKit.repeatsEarlier("جنہیں اللہ نے ہدایت دی ہے اور یہی عقل والے ہیں۔ تو ماشاءاللہ، جب آپ جمعہ کو آتے ہیں", source, earlier), null, "its own meaning only");
+  assert.equal(TextKit.repeatsEarlier("پھر قرآن کے اگلے کیا کہتے ہیں، سنو", "Then what does the Quran say next, listen", earlier), null,
+    "a line that says the earlier one's words again rightly means the same");
+  assert.equal(TextKit.repeatsEarlier(
+    "کچھ لوگ قالین کے ساتھ کھیلتے ہیں، یا اگر مسجد میں چٹائیاں ہوتی ہیں، تو وہ اس کے دھاگے کھینچتے ہیں",
+    "phones, some play with the carpet, or if there are mats in the mosque, they",
+    [{ source: "listen to it while playing around Even today, what happens? A lecture is going on",
+       meaning: "آج بھی جو ہوتا ہے، کوئی تقریر ہو رہی ہوتی ہے، لوگ اپنے فون میں مشغول ہوتے ہیں" }]), null, "unrelated lines share little");
+});
+
+test("caption pieces cut for length don't end on words that leave them open", () => {
+  assert.equal(TextKit.openEnd("they would ignore it, make a mockery of it and would not".split(" ")), 3);
+  assert.equal(TextKit.openEnd("we should be very afraid, we".split(" ")), 1);
+  assert.equal(TextKit.openEnd("that's what it is".split(" ")), 0);
+  assert.equal(TextKit.openEnd("ہم مسجد گئے اور".split(" ")), 1);
+  const out = TextKit.sentences([
+    { time: 0, text: "some of them would ignore it make a mockery of it and would not" },
+    { time: 4, text: "listen to it while playing around." },
+  ], { maxWords: 12 });
+  assert.deepEqual(out.map((s) => s.text), ["some of them would ignore it make a mockery of it", "and would not listen to it while playing around."]);
+  assert.equal(TextKit.carryOver("and would not focus on it. The Quran says".split(" ")), 3);
+  assert.equal(TextKit.carryOver("he went to see Dr. Ahmad about".split(" ")), 0);
+  assert.equal(TextKit.carryOver("and they are the wise ones.".split(" ")), 0);
+});
+
 test("LRC: times, offsets and the line playing", () => {
   const lines = LRC.parse("[ar:x]\n[offset:500]\n[00:01.00]one\n[00:05.50][00:20.00]two\n[00:10.00]three");
   assert.deepEqual(lines.map((l) => l.text), ["one", "two", "three", "two"]);

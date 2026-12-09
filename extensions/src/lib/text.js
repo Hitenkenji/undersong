@@ -127,6 +127,48 @@
 
   const SENTENCE_END = /[.!?।۔؟。！？]["'”’)\]]*$/;
 
+  /** Words a line can't end on without leaving its clause open (as UndersongCore's
+   *  CaptionBreaks.openWords): translated as it came, "…of it and would not" gets an ending
+   *  made up, and the next line loses its start. */
+  const OPEN_WORDS = new Set([
+    "and", "or", "but", "nor", "if", "which", "who", "whom", "whose", "where", "when", "because", "as", "than",
+    "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
+    "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
+    "would", "should", "must", "shall", "not", "very",
+    "aur", "agar", "lekin", "magar", "kyunki", "taake",
+    "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب",
+    "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
+  ]);
+
+  /**
+   * How many of a sentence's last words, cut for length, go to the next one instead: the
+   * start of a sentence it ends on ("…focus on it. The Quran says"), or else the words that
+   * leave it open ("…of it and would not"). Leaves at least `minWords`.
+   */
+  function carryOver(words, minWords = 3) {
+    const last = String(words[words.length - 1] || "");
+    if (!last || /[,;:،]$/.test(last) || SENTENCE_END.test(last)) return 0;
+    for (let i = words.length - 2; i >= 0; i--) {
+      if (!SENTENCE_END.test(words[i]) || /^(mr|mrs|ms|dr|st|sr|jr|vs|etc|no|prof)\.$/i.test(words[i])) continue;
+      if (words.length - (i + 1) <= 5 && i + 1 >= minWords) return words.length - (i + 1);
+      break;
+    }
+    const open = openEnd(words);
+    return open && words.length - open >= minWords ? open : 0;
+  }
+
+  /** How many of the last words (up to three) leave the clause open ("…of it and would not"). */
+  function openEnd(words) {
+    let n = 0;
+    for (let i = words.length - 1; i >= 0 && n < 3; i--) {
+      const w = String(words[i]);
+      if (/[,;:،]$/.test(w) || SENTENCE_END.test(w)) break;
+      if (!OPEN_WORDS.has(w.toLowerCase().replace(/[^\p{L}\p{N}\p{M}']/gu, ""))) break;
+      n++;
+    }
+    return n;
+  }
+
   /**
    * Caption fragments ([{ time, end?, text }], in order) joined into sentences a translator
    * can work with: a fragment ending in a full stop ends one, so does a pause of over
@@ -150,11 +192,174 @@
       const said = f.time + Math.max(1, text.split(" ").length * 0.45);
       cur.end = f.end ?? Math.min(fragments[i + 1]?.time ?? said, said);
       if (SENTENCE_END.test(text) && cur.words >= minWords) push();
-      else if (cur.words >= maxWords) push();
+      else if (cur.words >= maxWords) {
+        // Cut for length: the start of the next sentence, or words that leave this one open,
+        // go to the next.
+        const all = cur.text.split(" ");
+        const open = carryOver(all, minWords);
+        if (open) {
+          const end = cur.end;
+          cur.text = all.slice(0, -open).join(" ");
+          push();
+          cur = { time: f.time, end, text: all.slice(-open).join(" "), words: open };
+        } else push();
+      }
     }
     push();
     return out.map(({ time, end, text }) => ({ time, end, text }));
   }
 
-  globalThis.TextKit = { RTL, isRTL: (t) => RTL.test(t || ""), script, languageFromScript, parseTitle, normalize, similarity, containment, sentences };
+  // ---------- Checking a translation (as UndersongCore's TranslationCheck does in the apps) ----------
+
+  /** The script family each target language is written in; Latin when it isn't listed. */
+  const TARGET_FAMILY = { ur: "arabic", ar: "arabic", fa: "arabic", hi: "devanagari", pa: "gurmukhi", ru: "cyrillic", ko: "hangul", ja: "cjk", zh: "cjk" };
+
+  /** The script family of one letter, or null (digits, punctuation, marks). */
+  function family(u) {
+    if ((u >= 0x41 && u <= 0x5a) || (u >= 0x61 && u <= 0x7a) || u === 0xaa || u === 0xb5 || u === 0xba || (u >= 0xc0 && u <= 0x2ff)
+      || (u >= 0x1e00 && u <= 0x1eff) || (u >= 0xff21 && u <= 0xff3a) || (u >= 0xff41 && u <= 0xff5a)) return "latin";
+    if ((u >= 0x600 && u <= 0x6ff) || (u >= 0x750 && u <= 0x77f) || (u >= 0x8a0 && u <= 0x8ff) || (u >= 0xfb50 && u <= 0xfdff) || (u >= 0xfe70 && u <= 0xfeff)) return "arabic";
+    if (u >= 0x900 && u <= 0x97f) return "devanagari";
+    if (u >= 0xa00 && u <= 0xa7f) return "gurmukhi";
+    if ((u >= 0xac00 && u <= 0xd7af) || (u >= 0x1100 && u <= 0x11ff) || (u >= 0x3130 && u <= 0x318f)) return "hangul";
+    if (u >= 0x400 && u <= 0x4ff) return "cyrillic";
+    if ((u >= 0x3040 && u <= 0x30ff) || (u >= 0x31f0 && u <= 0x31ff) || (u >= 0xff66 && u <= 0xff9d) || (u >= 0x4e00 && u <= 0x9fff) || (u >= 0x3400 && u <= 0x4dbf) || (u >= 0xf900 && u <= 0xfaff)) return "cjk";
+    return null;
+  }
+
+  const SCRIPT_FAMILY = { han: "cjk", kana: "cjk", unknown: "latin" };
+  const words = (text) => String(text || "").split(/\s+/).filter(Boolean);
+
+  /** The words of a meaning with letters of a script it shouldn't have: not the target's, the
+   *  line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah). The open model
+   *  now and then slips into another language mid-word ("ایسے لوگ нагر انعام پاتے ہیں"). */
+  function strayWords(meaning, source, target) {
+    const own = script(source);
+    const allowed = new Set(["latin", "arabic", TARGET_FAMILY[target] || "latin", SCRIPT_FAMILY[own] || own]);
+    if (target === "uz") allowed.add("cyrillic");
+    // In a meaning written in other letters, English the line doesn't have, alone or inside a
+    // word ("کسی Daniels خاتب" for "a wise Khateeb", "کھیلtamashi"): a name or a word kept
+    // from the line is at home. And letters of a script none of the languages is written in.
+    const said = TARGET_FAMILY[target] ? String(source || "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean) : null;
+    const unsaid = (run) => {
+      const w = run.toLowerCase();
+      return said !== null && w.length >= 2
+        && !said.some((k) => k === w || (Math.min(k.length, w.length) >= 4 && (k.startsWith(w) || w.startsWith(k))));
+    };
+    return words(meaning).filter((word) => {
+      const runs = [];
+      let run = "";
+      for (const c of word) {
+        const f = family(c.codePointAt(0));
+        const letter = /\p{L}/u.test(c);
+        if (f === null && letter) return true;
+        if (f !== null && !allowed.has(f)) return true;
+        if (f === "latin" && letter) run += c;
+        else if (run) { runs.push(run); run = ""; }
+      }
+      if (run) runs.push(run);
+      return runs.some(unsaid);
+    });
+  }
+
+  /** The meaning without its words in a stray script, when what's left is most of it; null otherwise. */
+  function withoutStrayWords(meaning, source, target) {
+    const all = words(meaning);
+    const stray = new Set(strayWords(meaning, source, target));
+    const kept = all.filter((w) => !stray.has(w));
+    return stray.size && (all.length - kept.length) * 5 <= all.length ? kept.join(" ") : null;
+  }
+
+  /**
+   * What's wrong with a line's meaning, or null: "romanised" (in English letters, for a language
+   * written in its own), "strayScript" (see strayWords), "overlong" (far longer than its line:
+   * the lines given as context translated with it) or "tooShort" (part of it left out).
+   */
+  function translationProblem(meaning, source, target, hadContext) {
+    const text = String(meaning || "");
+    if (TARGET_FAMILY[target] && words(text).length >= 2 && script(text) === "latin") return "romanised";
+    if (strayWords(text, source, target).length) return "strayScript";
+    if (hadContext && text.length > String(source || "").length * 3 + 40) return "overlong";
+    // Far shorter than its line: part of it left out. (Chinese and Japanese say in a few
+    // characters what takes a sentence in letters.)
+    const shortest = TARGET_FAMILY[target] === "cjk" ? 0.15 : TARGET_FAMILY[target] === "hangul" ? 0.25 : 0.4;
+    if (words(source).length >= 8 && text.length < String(source).length * shortest) return "tooShort";
+    return null;
+  }
+
+  /** A line in pieces to translate one at a time, when its meaning keeps coming back too
+   *  short (as UndersongCore's TranslationCheck.pieces): its sentences (up to three), or, for
+   *  one long sentence, its halves at the comma nearest the middle. */
+  function pieces(line) {
+    const all = words(line);
+    const ends = (w) => /[.?!۔؟।]$/.test(w);
+    const parts = [[]];
+    all.forEach((w, k) => {
+      parts[parts.length - 1].push(w);
+      if (ends(w) && k < all.length - 1) parts.push([]);
+    });
+    const merged = [];
+    for (const p of parts) {
+      const last = merged[merged.length - 1];
+      if (last && (last.length < 3 || p.length < 3)) merged[merged.length - 1] = last.concat(p);
+      else merged.push(p);
+    }
+    while (merged.length > 3) {
+      let k = 0;
+      for (let i = 1; i < merged.length - 1; i++) if (merged[i].length + merged[i + 1].length < merged[k].length + merged[k + 1].length) k = i;
+      merged.splice(k, 2, merged[k].concat(merged[k + 1]));
+    }
+    if (merged.length === 1 && all.length >= 8) {
+      const middle = Math.floor(all.length / 2);
+      let cut = -1;
+      all.forEach((w, k) => {
+        if (k >= 2 && k < all.length - 3 && /[,،;]$/.test(w) && (cut < 0 || Math.abs(k - middle) < Math.abs(cut - middle))) cut = k;
+      });
+      if (cut >= 0) return [all.slice(0, cut + 1).join(" "), all.slice(cut + 1).join(" ")];
+    }
+    return merged.map((p) => p.join(" "));
+  }
+
+  /** Runs of four letters (a space between words counts as one), without marks, case or
+   *  punctuation: what two wordings of the same words share. */
+  function runs(text) {
+    const plain = String(text || "").normalize("NFKD").replace(/\p{Mn}/gu, "").normalize("NFKC").toLowerCase();
+    const letters = [];
+    for (const c of plain) {
+      if (/[\p{L}\p{N}\p{M}]/u.test(c)) letters.push(c);
+      else if (letters.length && letters[letters.length - 1] !== " ") letters.push(" ");
+    }
+    if (letters[letters.length - 1] === " ") letters.pop();
+    const out = new Set();
+    for (let i = 0; i + 4 <= letters.length; i++) out.add(letters.slice(i, i + 4).join(""));
+    return out;
+  }
+
+  const shared = (a, b) => { let n = 0; for (const r of a) if (b.has(r)) n++; return n; };
+
+  /**
+   * A talk line's meaning that carries an earlier line's meaning again, though the line doesn't
+   * say that line's words again: the model, given the lines before as context, translated one
+   * of them too. `earlier` is [{ source, meaning }]; the index of the line it repeats, or null.
+   */
+  function repeatsEarlier(meaning, source, earlier) {
+    const mine = runs(meaning);
+    if (!mine.size) return null;
+    const heard = runs(source);
+    for (let k = 0; k < earlier.length; k++) {
+      const theirs = runs(earlier[k].meaning);
+      // A short meaning ("Yes.", "اللہ اکبر") can rightly come again.
+      if (theirs.size < 16 || shared(theirs, mine) / theirs.size < 0.5) continue;
+      // The line says those words again itself: its meaning rightly does too.
+      const said = runs(earlier[k].source);
+      if (said.size && shared(said, heard) / said.size >= 0.3) continue;
+      return k;
+    }
+    return null;
+  }
+
+  globalThis.TextKit = {
+    RTL, isRTL: (t) => RTL.test(t || ""), script, languageFromScript, parseTitle, normalize, similarity, containment, sentences,
+    strayWords, withoutStrayWords, translationProblem, repeatsEarlier, openEnd, carryOver, pieces,
+  };
 })();

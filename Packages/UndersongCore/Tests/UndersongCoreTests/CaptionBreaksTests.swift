@@ -59,4 +59,56 @@ final class CaptionBreaksTests: XCTestCase {
     func testNothingHeard() {
         XCTAssertTrue(CaptionBreaks.split([]).isEmpty)
     }
+
+    func testALineLeftMidClauseBreaksWhereTheClauseDoes() {
+        // A short clause the next caption starts with ends the line before.
+        XCTAssertTrue(CaptionBreaks.rebreak("Allah Taala has created heaven with difficulty and hell", "with desire, those who follow the desire")
+            == ("Allah Taala has created heaven with difficulty and hell with desire,", "those who follow the desire"))
+        // Words that leave the line before open start the next instead.
+        XCTAssertTrue(CaptionBreaks.rebreak("they would ignore it, make a mockery of it and would not", "listen to it while playing around")
+            == ("they would ignore it, make a mockery of it", "and would not listen to it while playing around"))
+        XCTAssertTrue(CaptionBreaks.rebreak("then heaven is very easy in the same way and if", "he has a good relationship with a wise Khateeb")
+            == ("then heaven is very easy in the same way", "and if he has a good relationship with a wise Khateeb"))
+        XCTAssertTrue(CaptionBreaks.rebreak("we should be very afraid, we", "should keep the fear of Allah in our heart")
+            == ("we should be very afraid,", "we should keep the fear of Allah in our heart"))
+        // A line that ends a sentence or a clause, or ends on a word that can end one: as they came.
+        XCTAssertTrue(CaptionBreaks.rebreak("then still he will say,", "Sir, it is a big thing") == ("then still he will say,", "Sir, it is a big thing"))
+        XCTAssertTrue(CaptionBreaks.rebreak("and they are the wise ones.", "Now, what about the disbelievers") == ("and they are the wise ones.", "Now, what about the disbelievers"))
+        XCTAssertTrue(CaptionBreaks.rebreak("you should understand this very well that Prophet", "Pak al-Salam said that Allah Taala")
+            == ("you should understand this very well that Prophet", "Pak al-Salam said that Allah Taala"))
+        // Too few words left on either side: as they came.
+        XCTAssertTrue(CaptionBreaks.rebreak("and if", "he comes, then") == ("and if", "he comes, then"))
+        // The start of a sentence the line before ends on opens the new line.
+        XCTAssertTrue(CaptionBreaks.rebreak("make a mockery of it, and would not focus on it. The Quran says", "Ma Rabbim min dhikrin any reminder")
+            == ("make a mockery of it, and would not focus on it.", "The Quran says Ma Rabbim min dhikrin any reminder"))
+        XCTAssertTrue(CaptionBreaks.rebreak("and he went to see Dr. Ahmad about", "his health, as he was ill")
+            == ("and he went to see Dr. Ahmad about his health,", "as he was ill"))
+        // A short sentence the caption starts with is as likely to open what follows.
+        XCTAssertTrue(CaptionBreaks.rebreak("with desire, those who follow the desire", "believe this. That God is walking on the path")
+            == ("with desire, those who follow the desire", "believe this. That God is walking on the path"))
+        XCTAssertTrue(CaptionBreaks.rebreak("some would ignore it and would not", "listen. Then they would go home")
+            == ("some would ignore it and would not listen.", "Then they would go home"))
+        XCTAssertTrue(CaptionBreaks.rebreak("and His Messenger were being spoken There were hypocrites who would ignore", "it, make a mockery of it, and would not")
+            == ("and His Messenger were being spoken There were hypocrites who would ignore it,", "make a mockery of it, and would not"))
+        // A single word ("So,", "Now,") opens what follows.
+        XCTAssertTrue(CaptionBreaks.rebreak("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons")
+            == ("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons"))
+        // Hindustani: a verb the line before's clause ends on, and a clause still to finish.
+        XCTAssertTrue(CaptionBreaks.rebreak("kyunki pani aankh ko thanda karta hai yaad", "rakhen Agar AAP khade Hain toh baith jayen")
+            == ("kyunki pani aankh ko thanda karta hai yaad rakhen", "Agar AAP khade Hain toh baith jayen"))
+        XCTAssertTrue(CaptionBreaks.rebreak("number do apne zindagi ke doosre pahluon Mein bhee", "nazm U jabt kayam kar sakta hai. Number teen apne aamaal")
+            == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", "Number teen apne aamaal"))
+        XCTAssertTrue(CaptionBreaks.rebreak("aur unhone kaha ki", "Ho sakta hai ki woh aaye") == ("aur unhone kaha ki", "Ho sakta hai ki woh aaye"))
+        XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
+        XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
+    }
+
+    func testAWordShownAgainWhereACaptionWrapsIsLeftOut() {
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "Then what does the Quran say next: \"Ulaika", in: "Ulaika hadahumullah wa ulaika"),
+                       "hadahumullah wa ulaika")
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "and the people of the", in: "of the book said"), "book said")
+        // Nothing repeated, or the whole of it: as it came.
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "so today we are", in: "going to talk"), "going to talk")
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "he said no", in: "no"), "no")
+    }
 }

@@ -64,10 +64,40 @@ final class TranslationCoordinator {
                 let original = out[at].index
                 var fixed = redo
                 fixed.index = original
-                if problem(fixed) == nil { out[at] = fixed }
+                // Still too short, but less so: the more of the line, the better.
+                if problem(fixed) == nil || (problem(fixed) == .tooShort && problem(out[at]) == .tooShort && fixed.meaning.count > out[at].meaning.count) {
+                    out[at] = fixed
+                }
+            }
+        }
+        // Still too short: the line asked for a sentence (or half) at a time, the meanings
+        // put together. Given "…would not focus on it. The Quran says: \"Ma Rabbim…", the open
+        // model kept answering the quote alone.
+        for at in out.indices where problem(out[at]) == .tooShort {
+            let pieces = TranslationCheck.pieces(of: request.lines[out[at].index])
+            guard pieces.count > 1 else { continue }
+            var split = request
+            split.context = nil
+            split.lines = pieces
+            guard let reply = try? await cloud.translate(split) else { continue }
+            let parts = reply.lines.filter { pieces.indices.contains($0.index) }.sorted { $0.index < $1.index }
+            guard parts.count == pieces.count else { continue }
+            var fixed = out[at]
+            fixed.meaning = parts.map(\.meaning).joined(separator: " ")
+            let spellings = parts.compactMap(\.transliteration)
+            if spellings.count == parts.count { fixed.transliteration = spellings.joined(separator: " ") }
+            if problem(fixed) == nil || fixed.meaning.count > out[at].meaning.count {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces")
+                out[at] = fixed
             }
         }
         var lettered = 0, left = 0
+        // A word that slipped into another script, still: left out.
+        for at in out.indices where problem(out[at]) == .strayScript {
+            if let kept = TranslationCheck.withoutStrayWords(out[at].meaning, source: request.lines[out[at].index], target: request.target) {
+                out[at].meaning = kept
+            }
+        }
         for at in out.indices where problem(out[at]) == .romanised {
             if let native = TranslationCheck.inTargetLetters(out[at].meaning, target: request.target) {
                 out[at].meaning = native

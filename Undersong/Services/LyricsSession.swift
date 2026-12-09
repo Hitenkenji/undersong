@@ -1794,21 +1794,84 @@ final class LyricsSession {
             return
         }
         // A quote can start on the line before (its last few words).
-        let before = lines.dropLast().last.flatMap { $0.note == nil ? $0.text.split(separator: " ").suffix(8).joined(separator: " ") : nil }
+        let previous = lines.dropLast().last.flatMap { $0.note == nil ? $0 : nil }
+        let before = previous.map { $0.text.split(separator: " ").suffix(8).joined(separator: " ") }
         let text = [before, last.text].compactMap { $0 }.joined(separator: " ")
+        let line = QuoteLine(id: last.id, text: last.text, from: before.map { QuranLatinIndex.words($0).count } ?? 0,
+                             previous: previous.map { ($0.id, $0.text, QuranLatinIndex.words($0.text).count) })
         // Lined up off the main thread (a few milliseconds, every caption line).
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let hit = index.match(text) else { return }
-            await self?.showLatinQuote(hit)
+            await self?.showLatinQuote(hit, in: line)
         }
     }
 
-    private func showLatinQuote(_ hit: QuranLatinIndex.Hit) {
+    /// Caption lines quoting the Quran in Latin letters, by id: the line as written, and as
+    /// it's translated, the quote as a reference ("…the Quran says next (Quran 39:18)"). The
+    /// ayah shows under it with its trusted translation; the translator would only spell it
+    /// out in the target's letters, or carry it into the next lines' meanings.
+    private var quotedLines: [Int: (text: String, translated: String)] = [:]
+
+    /// The caption line a quote was looked for in, its words counted from `from` in the text
+    /// lined up, after the end of the line before (`previous`, with its words).
+    private struct QuoteLine: Sendable {
+        let id: Int
+        let text: String
+        let from: Int
+        let previous: (id: Int, text: String, words: Int)?
+    }
+
+    private func showLatinQuote(_ hit: QuranLatinIndex.Hit, in line: QuoteLine) {
         guard isCaptions, quranFollow == nil, inTalk else { return }
         let now = SessionClock.now
         print("[Undersong] quran: a quote in Latin letters: \(hit.surah):\(hit.ayah) (\(hit.letters) letters, \(Int(hit.identity * 100))% alike)")
+        // The quote's words as its reference, in the line it begins in; in the line it ends
+        // in, if another, left out (a talk's "…next Ulaika hadahumullah wa ulaika hum ulul" |
+        // "albab, these are the ones…": found once "albab" came, in the line after).
+        let reference = "(\(Self.quoteNote(surah: hit.surah, ayah: hit.ayah)))"
+        let start = hit.words.lowerBound, end = hit.words.upperBound
+        if start < line.from, let previous = line.previous {
+            let offset = previous.words - line.from
+            quote(previous.id, previous.text, words: (offset + max(0, start))...(offset + min(end, line.from - 1)), as: reference)
+            if end >= line.from { quote(line.id, line.text, words: 0...(end - line.from), as: "") }
+        } else if end >= line.from {
+            quote(line.id, line.text, words: (start - line.from)...(end - line.from), as: reference)
+        }
         showQuote(QuranIndex.Match(surah: hit.surah, ayah: hit.ayah, confidence: hit.identity, matchedWords: max(1, hit.letters / 4),
                                    firstAyah: hit.ayah, heardAt: now), at: now)
+    }
+
+    /// A line's quote, to be translated as `replacement`; translated again if it was already,
+    /// with the quote spelled out.
+    private func quote(_ id: Int, _ text: String, words: ClosedRange<Int>, as replacement: String) {
+        guard words.lowerBound >= 0 else { return }
+        var translated = QuranLatinIndex.replacing(words, in: text, with: replacement)
+        if replacement.isEmpty {
+            translated = String(translated.trimmingCharacters(in: .whitespaces).drop { $0.isWhitespace || $0.isPunctuation })
+        }
+        quotedLines[id] = (text, translated)
+        // Asked again with the reference (an answer on its way for the quote spelled out is
+        // no longer taken).
+        if let i = lyrics?.lines.firstIndex(where: { $0.id == id && $0.text == text }) {
+            Task { await translate(lines: [i]) }
+        }
+    }
+
+    /// A line as it's sent to be translated: a quote in it as its reference, and, as context,
+    /// a quoted ayah (the mushaf's text, translated already) as just its reference.
+    /// A meaning worse than another for the same words: with something wrong the other
+    /// hasn't, or well under two thirds as long (a clause left out), unless the other ran on
+    /// far past its line.
+    static func worse(_ meaning: String, than other: String, for line: String, target: SongLanguage) -> Bool {
+        func problem(_ m: String) -> TranslationCheck.Problem? { TranslationCheck.problem(meaning: m, source: line, target: target, hadContext: false) }
+        if problem(meaning) != nil, problem(other) == nil { return true }
+        return problem(other) == nil && Double(meaning.count) < Double(other.count) * 0.6 && other.count <= line.count * 2
+    }
+
+    private func textForTranslating(_ line: LyricLine, context: Bool = false) -> String {
+        if let quoted = quotedLines[line.id], quoted.text == line.text { return quoted.translated }
+        if context, let note = line.note, note.hasPrefix("Quran ") { return "(" + (note.components(separatedBy: " · ").first ?? note) + ")" }
+        return line.text
     }
 
     static func isQuote(_ line: LyricLine, surah: Int, ayah: Int) -> Bool {
@@ -4455,8 +4518,10 @@ final class LyricsSession {
         #endif
         // The caption written out last, read further after it settled (a word-by-word
         // caption that paused: "so today we are", then "so today we are going to talk"):
-        // its line grows, instead of the caption's start showing twice.
-        if let last = lastFlushedCaption, now - last.at < 15, pending.key.hasPrefix(last.key + " "),
+        // its line grows, instead of the caption's start showing twice. Timed from when the
+        // caption first showed, not when it settled: a video that stalls buffering holds the
+        // caption on screen ("…The Quran says: \"Ma" for 22 s), and its new words were lost.
+        if let last = lastFlushedCaption, pendingCaptionSince - last.at < 15, pending.key.hasPrefix(last.key + " "),
            phase == .transcribing, growCaptionLine(last.lineID, from: last.text, to: pending.text) {
             lastFlushedCaption = (pending.key, pending.text, last.lineID, now)
             shownCaptions.append((pending.key, now))
@@ -6060,7 +6125,9 @@ final class LyricsSession {
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
                                          || IslamicVocabulary.continuesHonorific(text))) {
             let before = lyrics.lines[last]
-            var line = LyricLine(id: before.id, start: nil, text: before.text + " " + text, translation: before.translation, source: .audio)
+            // The video's own captions: a word shown again where the caption wrapped, once.
+            let added = exact ? CaptionBreaks.withoutRepeat(of: before.text, in: text) : text
+            var line = LyricLine(id: before.id, start: nil, text: before.text + " " + added, translation: before.translation, source: .audio)
             line.transliteration = romanized(line.text)
             lyrics.lines[last] = line
             self.lyrics = lyrics
@@ -6070,13 +6137,32 @@ final class LyricsSession {
             Task { await translate(lines: [line.id]) }
             return
         }
-        var line = LyricLine(id: lyrics.lines.count, start: nil, text: text, source: .audio)
-        line.transliteration = romanized(text)
+        // Captions: a new line after one it didn't fit on, left mid-clause, starts where the
+        // clause does ("…and hell" | "with desire, those who…" → "…and hell with desire," |
+        // "those who…"; "…of it and would not" | "listen…" → "…of it" | "and would not
+        // listen…"), and the line before is translated again. Translated as they came, the
+        // first gets an ending made up and the second loses its start.
+        var fresh = text
+        if isCaptions, !startsNewLine, let last = lyrics.lines.indices.last, let joined = lastCaptionLine, joined.id == last,
+           now - joined.at < 20, lyrics.lines[last].note == nil, quotedLines[lyrics.lines[last].id] == nil {
+            let before = lyrics.lines[last]
+            let parts = CaptionBreaks.rebreak(before.text, exact ? CaptionBreaks.withoutRepeat(of: before.text, in: text) : text)
+            if parts.before != before.text {
+                print("[Undersong] captions: the line before was left mid-clause, so the lines break where the clause does")
+                var line = LyricLine(id: before.id, start: before.start, text: parts.before, translation: before.translation, source: before.source)
+                line.transliteration = romanized(line.text)
+                lyrics.lines[last] = line
+                fresh = parts.next
+                Task { await translate(lines: [line.id]) }
+            }
+        }
+        var line = LyricLine(id: lyrics.lines.count, start: nil, text: fresh, source: .audio)
+        line.transliteration = romanized(fresh)
         lyrics.lines.append(line)
         self.lyrics = lyrics
         lastCaptionLine = (line.id, now)
         position = .init(lineIndex: line.id, lineProgress: 1, wordIndex: line.words.count - 1)
-        translateAtOnce(line.id, added: heard)
+        translateAtOnce(line.id, added: fresh == text ? heard : fresh)
         Task { await translate(lines: [line.id]) }
     }
 
@@ -6120,6 +6206,9 @@ final class LyricsSession {
     /// Lines whose translation is the full translator's for the words they have now (by
     /// line id): an instant translation never takes its place.
     private var refinedLineTexts: [Int: String] = [:]
+    /// Heard lines: the text each line's translation answered and the meaning shown (by song,
+    /// line id and language), so a worse answer for the same words doesn't take its place.
+    private var translationShown: [String: (sent: String, meaning: String)] = [:]
 
     /// Translates the live words on the phone as they come (one at a time: the words said
     /// meanwhile go as soon as it's back), so the translation keeps up with the speaker.
@@ -6563,7 +6652,8 @@ final class LyricsSession {
         defer { isTranslating = false }
         let originalTexts = indices.map { lyrics.lines[$0].text }
         var sourceLanguage = languageForTranslating(originalTexts.joined(separator: " "), said: lyrics.language, target: target)
-        var texts = originalTexts
+        var texts = indices.map { textForTranslating(lyrics.lines[$0]) }
+        let sent = texts
         // Apple's on-device translator knows Hindi but not Urdu or Punjabi, nor Hindi written
         // in English letters. They're the same spoken language, so without the online service
         // rewrite the lines in Devanagari and translate them as Hindi.
@@ -6575,7 +6665,7 @@ final class LyricsSession {
         if source == .audio, !plain, let first = indices.min() {
             // Lines heard as the song plays: the lines before them help the translator make
             // sense of a misheard word.
-            request.context = lyrics.lines[max(0, first - 4)..<first].map(\.text).filter { !$0.isEmpty }
+            request.context = lyrics.lines[max(0, first - 4)..<first].map { textForTranslating($0, context: true) }.filter { !$0.isEmpty }
             request.heard = true
             // Captions: what was said but not shown just before (a half-heard line) still
             // tells the translator who's being spoken of.
@@ -6585,7 +6675,12 @@ final class LyricsSession {
                 request.context = Array(((request.context ?? []) + unshownHeard.suffix(2).map(\.text)).suffix(6))
             }
         }
-        if isCaptions, source == .audio { request.speech = true }
+        if isCaptions, source == .audio {
+            request.speech = true
+            // No notes on a talk: the open model made one up for a line quoting the Quran
+            // ("آیت کا مفہوم: …"), which read as an ayah's meaning. Ayahs get theirs from the mushaf.
+            request.includeNotes = false
+        }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         let askedAt = SessionClock.now
         do {
@@ -6610,6 +6705,22 @@ final class LyricsSession {
             for t in translated where t.index < indices.count {
                 let i = indices[t.index]
                 guard current.lines.indices.contains(i), current.lines[i].text == originalTexts[t.index] else { continue }
+                // Heard lines are asked for again as they change (a quote found in one, its
+                // words grown), and answers come back in any order: one for what's no longer
+                // sent is left out ("…: \"اولائک…\"" came after "…: (قرآن ۳۹:۱۸)" and took its
+                // place), and so is one worse than the meaning shown for the same words.
+                if source == .audio {
+                    guard textForTranslating(current.lines[i]) == sent[t.index] else {
+                        print("[Undersong] translation for line \(i) answers an earlier request: not shown")
+                        continue
+                    }
+                    if let shown = translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"], shown.sent == sent[t.index],
+                       current.lines[i].translation == shown.meaning,
+                       Self.worse(t.meaning, than: shown.meaning, for: sent[t.index], target: target) {
+                        print("[Undersong] translation for line \(i) is worse than the one shown for the same words: not shown")
+                        continue
+                    }
+                }
                 // Heard lines go with the lines before them as context, and now and then the
                 // reply is a context line's translation again ("Actually, what I find is…" for
                 // "…actually, you're not often at dinner parties"): kept out.
@@ -6628,7 +6739,18 @@ final class LyricsSession {
                     print("[Undersong] translation for line \(i) began with an earlier line's: only its own part kept")
                     meaning = trimmed
                 }
+                // Or an earlier line's meaning again in other words, with this one's: asked
+                // again on its own (no lines before it to carry over).
+                let earlier = (max(0, i - 3)..<i).reversed().filter { current.lines[$0].note?.hasPrefix("Quran ") != true }
+                    .compactMap { k in current.lines[k].translation.map { (source: current.lines[k].text, meaning: $0) } }
+                if spoken, !plain, current.lines[i].note?.hasPrefix("Quran ") != true,
+                   let k = TranslationCheck.repeatsEarlier(meaning: meaning, source: current.lines[i].text, earlier: earlier) {
+                    print("[Undersong] translation for line \(i) carries an earlier line's meaning again (\(earlier[k].source.prefix(30))…): asked again on its own")
+                    askedAgain.append(i)
+                    continue
+                }
                 current.lines[i].translation = meaning
+                if source == .audio { translationShown["\(key)#\(current.lines[i].id)#\(target.rawValue)"] = (sent[t.index], meaning) }
                 if onScreen { refinedLineTexts[current.lines[i].id] = current.lines[i].text }
                 // A note goes with its translation (one in the language chosen before goes with it).
                 let note = t.note?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -7133,7 +7255,9 @@ final class LyricsSession {
         previewMeaning = nil
         previewTranslatingSince = nil
         refinedLineTexts = [:]
+        translationShown = [:]
         quotedAyahs = []
+        quotedLines = [:]
         quoteRun = (0, 0)
         quranFollow = nil
         quranHeard = []
