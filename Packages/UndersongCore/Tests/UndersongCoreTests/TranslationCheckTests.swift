@@ -65,6 +65,11 @@ final class TranslationCheckTests: XCTestCase {
         // Chinese says it in a few characters; a short line can rightly come back short.
         XCTAssertNil(TranslationCheck.problem(meaning: "今天也一样，会发生什么？他们边玩边听。", source: line, target: .chinese, hadContext: false))
         XCTAssertNil(TranslationCheck.problem(meaning: "نعم", source: "Yes, yes, yes, of course", target: .arabic, hadContext: false))
+        // A few long words for a long line: its letters pass, its words don't.
+        let long = "aur woh log har jummah ko masjid mein ikatthe hote the aur khutbah sun kar phir apne ghar chale jaate"
+        XCTAssertEqual(TranslationCheck.problem(meaning: "Congregations gathered weekly, listening attentively afterwards.", source: long, target: .english, hadContext: false), .tooShort)
+        XCTAssertNil(TranslationCheck.problem(meaning: "And those people would gather in the mosque every Friday, listen to the sermon and then go home.",
+                                              source: long, target: .english, hadContext: false))
     }
 
     func testALineComesApartIntoSentencesOrHalves() {

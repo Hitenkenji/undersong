@@ -42,9 +42,19 @@ public enum CaptionBreaks {
         "the", "a", "an", "of", "to", "for", "from", "with", "into", "upon", "by",
         "we", "they", "he", "she", "i", "my", "our", "your", "their", "its",
         "would", "should", "must", "shall", "not", "very",
-        "aur", "agar", "lekin", "magar", "kyunki", "taake",
-        "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب",
-        "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब",
+        "aur", "agar", "lekin", "magar", "kyunki", "taake", "phir",
+        "اور", "کہ", "اگر", "لیکن", "مگر", "کیونکہ", "تاکہ", "یا", "جو", "جب", "پھر",
+        "और", "कि", "अगर", "लेकिन", "मगर", "क्योंकि", "ताकि", "या", "जो", "जब", "फिर",
+    ]
+
+    /// A title's first word and the words that finish it: captions punctuated by a machine
+    /// put a full stop between them ("…sabr ikhtiyar kare Nabi." | "Kareem ne…"), and the
+    /// first word then hangs off the end of the sentence before.
+    static let titles: [String: Set<String>] = [
+        "nabi": ["kareem", "karim", "pak", "paak", "akram"], "allah": ["taala", "tala", "ta'ala", "pak", "paak"],
+        "rasool": ["allah", "ullah", "kareem", "pak", "akram"], "rasul": ["allah", "ullah", "kareem", "pak"], "huzoor": ["pak", "akram"],
+        "نبی": ["کریم", "پاک", "اکرم"], "اللہ": ["تعالیٰ", "تعالی", "پاک"], "رسول": ["اللہ", "کریم", "پاک", "اکرم"], "حضور": ["پاک", "اکرم"],
+        "नबी": ["करीम", "पाक"], "अल्लाह": ["तआला", "ताला", "पाक"], "रसूल": ["अल्लाह", "करीम", "पाक"], "हुज़ूर": ["पाक"],
     ]
 
     /// Hindustani words a line can end on with its verb still to come ("…doosre pahluon mein
@@ -95,10 +105,21 @@ public enum CaptionBreaks {
     /// - Else the words the line before ends on that leave it open ("…of it and would not")
     ///   go onto the new one.
     /// A caption that's all the end of the line before's clause ("nazm U jabt kayam kar
-    /// sakta hai.") goes onto it whole: the new line is empty.
+    /// sakta hai.") goes onto it whole: the new line is empty. One or two words after that
+    /// clause's full stop ("…sakta hai. Number") start the new line, which grows as the
+    /// caption does.
+    /// A title cut by a full stop ("…kare Nabi." | "Kareem ne…") is put back together on the
+    /// new line.
     public static func rebreak(_ before: String, _ next: String) -> (before: String, next: String) {
         let had = before.split(whereSeparator: \.isWhitespace)
         let words = next.split(whereSeparator: \.isWhitespace)
+        // A title cut by a full stop: its first word goes onto the new line, and the stop to
+        // the word before it ("…kare Nabi." | "Kareem ne…" → "…kare." | "Nabi Kareem ne…").
+        if had.count >= 4, let lastWord = had.last, let stop = lastWord.last, ".۔।".contains(stop), let first = words.first,
+           titles[key(lastWord)]?.contains(key(first)) == true, let previous = had.dropLast().last,
+           let end = previous.last, !",;:،.?!۔؟।".contains(end) {
+            return ((had.dropLast(2) + [Substring(previous + String(stop))]).joined(separator: " "), ([lastWord.dropLast()] + words).joined(separator: " "))
+        }
         guard let lastWord = had.last, let end = lastWord.last, !",;:،".contains(end), !endsSentence(String(lastWord)) else { return (before, next) }
         if let stop = had.dropLast().lastIndex(where: { endsSentence(String($0)) && !isAbbreviation($0) }),
            had.count - (stop + 1) <= 5, stop + 1 >= 3 {
@@ -113,7 +134,8 @@ public enum CaptionBreaks {
         let hangs = open > 0 || postpositions.contains(key(lastWord))
         if let k = words.indices.prefix(hangs ? 8 : 4).first(where: { k in
             (k < 4 && words[k].last.map { ",;:،".contains($0) } == true) || (hangs && endsSentence(String(words[k])))
-        }), k >= 1 || hangs || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 || (hangs && k == words.count - 1) {
+        }), k >= 1 || hangs || words[0].first?.isLowercase == true,
+           words.count - (k + 1) >= 3 || hangs && (k == words.count - 1 || endsSentence(String(words[k])) && words.count - (k + 1) <= 2) {
             return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
         }
         if open > 0, had.count - open >= 3 {

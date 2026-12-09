@@ -4536,7 +4536,7 @@ final class LyricsSession {
         let writtenBefore = lastCaptionLine?.at
         // YouTube's captions in the app's own player are exact: a short line ("In fact, I'm
         // leaving.") isn't dropped as unclear, as a short heard one is in a song.
-        appendHeardLine(pending.text, exact: now - lastPlayerCaptionAt < 5)
+        appendHeardLine(pending.text, exact: now - lastPlayerCaptionAt < 5, written: true)
         // Where it went: a line of its own, or (captions) the end of the sentence before it.
         if isCaptions, let line = lastCaptionLine, line.at != writtenBefore {
             lastFlushedCaption = (pending.key, pending.text, line.id, now)
@@ -4557,7 +4557,8 @@ final class LyricsSession {
         guard !more.isEmpty else { return false }
         let language = songLanguage ?? .english
         let before = lyrics.lines[i]
-        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + Self.inSpokenScript(more, language: language),
+        // A video's captions, kept as they're written (as when the line was written out).
+        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + (isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(more, for: language), language: language) : more),
                              translation: before.translation, source: before.source)
         line.transliteration = Self.romanizedLine(line.text, language: language, style: settings.romanizationStyle)
         lyrics.lines[i] = line
@@ -4631,8 +4632,12 @@ final class LyricsSession {
         if now - lastPlayerCaptionAt > 30 { print(String(format: "[Undersong] the player's own captions: flowing from %.1f s", videoTime)) }
         // The video jumped (a seek): the caption from before isn't joined to what comes
         // after ("…what does the Quran say next" at 0 s was joined to "albab, these are…"
-        // at 183.6 s, the words between never shown).
-        if let last = lastPlayerCaptionVideoTime, isCaptions, phase == .transcribing,
+        // at 183.6 s, the words between never shown). Not when it's the same caption shown
+        // again: the player gave 0 s for the caption at 180 s, then showed it again at 180 s,
+        // and the line was cut there, mid-clause.
+        let freshKey = TextNormalizer.normalize(fresh.joined(separator: " "))
+        let shownAgain = [pendingCaption?.key, lastFlushedCaption?.key].contains { $0.map { $0 == freshKey || freshKey.count >= 10 && $0.hasPrefix(freshKey) } ?? false }
+        if let last = lastPlayerCaptionVideoTime, isCaptions, phase == .transcribing, !shownAgain,
            abs(videoTime - (last + (now - lastPlayerCaptionAt))) > 10 + 0.5 * (now - lastPlayerCaptionAt) {
             print(String(format: "[Undersong] the video jumped from %.1f s to %.1f s: what comes next starts a line of its own", last, videoTime))
             flushCaption()
@@ -6067,8 +6072,11 @@ final class LyricsSession {
     }
 
     /// `exact`: the words as the video's own captions in the app's own player spell them
-    /// (not heard, nor read off the screen), so no clarity check.
-    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false) {
+    /// (not heard, nor read off the screen), so no clarity check. `written`: a video's
+    /// captions (in the player or on screen), kept in the script they're written in: an Urdu
+    /// talk's Hindi captions turned letter by letter into Urdu letters were misspelled, and
+    /// then not translated into Urdu at all. Translated as Hindi, they read as Urdu should.
+    private func appendHeardLine(_ heard: String, startsNewLine: Bool = false, exact: Bool = false, written: Bool = false) {
         guard var lyrics, !heardBeforeArabic(heard) else { return }
         // The rest of a quote of the Quran just shown as its ayahs: not again as heard.
         if isCaptions, let quoted = quotedAyahs.last, SessionClock.now - quoted.at < 20, mostlyQuran(heard) {
@@ -6078,7 +6086,7 @@ final class LyricsSession {
         defer { keepCaptions() }
         let language = songLanguage ?? .english
         // Captions in Urdu, Arabic or Hindi with the script's own marks ("کیا؟", not "کیا?").
-        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
+        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(written ? heard : Self.inSpokenScript(heard, language: language), for: language), language: language) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
@@ -6281,8 +6289,17 @@ final class LyricsSession {
     /// in, unless that's the language translated into and they aren't written in its script
     /// (an Urdu talk taken for English for a while): then the listener's own, or English for
     /// lines plainly in English (an Urdu talk's English captions, translated into Urdu).
+    /// Urdu written in Devanagari (an Urdu talk's Hindi captions) is translated as Hindi, and
+    /// Hindi in Urdu letters as Urdu: into Urdu, Hindi captions come back in Urdu's own spelling.
     private func languageForTranslating(_ text: String, said: SongLanguage?, target: SongLanguage) -> SongLanguage? {
         guard let said, said == target, Script.detect(in: text) != target.script else { return said }
+        if said.isHindustani {
+            switch Script.detect(in: text) {
+            case .devanagari: return .hindi
+            case .nastaliq, .arabic: return .urdu
+            default: break
+            }
+        }
         if target != .english, ScreenTextInterpreter.looksEnglish(text) { return .english }
         return settings.listeningLanguages.first { $0 != target }
     }

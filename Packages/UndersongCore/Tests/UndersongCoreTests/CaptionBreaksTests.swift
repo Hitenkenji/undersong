@@ -104,6 +104,19 @@ final class CaptionBreaksTests: XCTestCase {
             == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", ""))
         XCTAssertTrue(CaptionBreaks.rebreak("kyunki pani aankh ko thanda karta hai yaad", "rakhen") == ("kyunki pani aankh ko thanda karta hai yaad rakhen", ""))
         XCTAssertTrue(CaptionBreaks.rebreak("those who follow the desire", "believe this.") == ("those who follow the desire", "believe this."))
+        // One or two words after the clause's full stop start the new line.
+        XCTAssertTrue(CaptionBreaks.rebreak("number do apne zindagi ke doosre pahluon Mein bhee", "nazm U jabt kayam kar sakta hai. Number")
+            == ("number do apne zindagi ke doosre pahluon Mein bhee nazm U jabt kayam kar sakta hai.", "Number"))
+        // A title cut by a machine's full stop is put back together on the new line.
+        XCTAssertTrue(CaptionBreaks.rebreak("gussa aaye to wazu kare aur sabr ikhtiyar kare Nabi.", "Kareem ne farmaya ki jab gussa aaye")
+            == ("gussa aaye to wazu kare aur sabr ikhtiyar kare.", "Nabi Kareem ne farmaya ki jab gussa aaye"))
+        XCTAssertTrue(CaptionBreaks.rebreak("غصہ آئے تو وضو کرے اور صبر کرے نبی۔", "کریم نے فرمایا کہ")
+            == ("غصہ آئے تو وضو کرے اور صبر کرے۔", "نبی کریم نے فرمایا کہ"))
+        XCTAssertTrue(CaptionBreaks.rebreak("gussa aaye to wazu kare aur sabr kare Nabi.", "Phir unhone farmaya ki")
+            == ("gussa aaye to wazu kare aur sabr kare Nabi.", "Phir unhone farmaya ki"))
+        // "Agar phir" | "bhi…": both open the clause that follows.
+        XCTAssertTrue(CaptionBreaks.rebreak("Agar AAP khade Hain toh baith jayen Agar phir", "bhi gussa Kam na ho toh let jayen")
+            == ("Agar AAP khade Hain toh baith jayen", "Agar phir bhi gussa Kam na ho toh let jayen"))
         XCTAssertEqual(CaptionBreaks.openEnd("ہم مسجد گئے اور"), 1)
         XCTAssertEqual(CaptionBreaks.openEnd("that's what it is"), 0)
     }

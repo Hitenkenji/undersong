@@ -22,7 +22,13 @@ public enum TranslationCheck {
         if target.script != .latin, words.count >= 2, Script.detect(in: meaning) == .latin { return .romanised }
         if !strayWords(in: meaning, source: source, target: target).isEmpty { return .strayScript }
         if hadContext, meaning.count > source.count * 3 + 40 { return .overlong }
-        if source.split(whereSeparator: \.isWhitespace).count >= 8, Double(meaning.count) < Double(source.count) * shortest(target) { return .tooShort }
+        let sourceWords = source.split(whereSeparator: \.isWhitespace).count
+        if sourceWords >= 8, Double(meaning.count) < Double(source.count) * shortest(target) { return .tooShort }
+        // Or a few words for a long line (six for twenty): its letters alone passed, the
+        // words kept being long ones. Not where words go unspaced (Chinese, Japanese).
+        let unspaced: Set<Script> = [.han, .japanese]
+        if sourceWords >= 12, !unspaced.contains(target.script), !unspaced.contains(Script.detect(in: source)),
+           Double(words.count) < Double(sourceWords) * 0.35 { return .tooShort }
         return nil
     }
 

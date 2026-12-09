@@ -88,6 +88,9 @@ test("translations: English letters, a paragraph for one line, a stray script", 
   assert.equal(P("آج بھی کیا ہوتا ہے؟", line, "ur", true), "tooShort");
   assert.equal(P("ان کے رب کی طرف سے جو بھی نصیحت ان کے پاس آتی ہے، وہ اسے کھیلتے ہوئے سنتے ہیں۔ آج بھی کیا ہوتا ہے؟", line, "ur", true), null);
   assert.equal(P("今天也一样，会发生什么？他们边玩边听。", line, "zh", false), null);
+  const long = "aur woh log har jummah ko masjid mein ikatthe hote the aur khutbah sun kar phir apne ghar chale jaate";
+  assert.equal(P("Congregations gathered weekly, listening attentively afterwards.", long, "en", false), "tooShort");
+  assert.equal(P("And those people would gather in the mosque every Friday, listen to the sermon and then go home.", long, "en", false), null);
   assert.deepEqual(TextKit.pieces("make a mockery of it, and would not focus on it. The Quran says: \"Ma Rabbim min dhikrin any reminder"),
     ["make a mockery of it, and would not focus on it.", "The Quran says: \"Ma Rabbim min dhikrin any reminder"]);
   assert.deepEqual(TextKit.pieces(line), ["from their Lord comes to them,", "they listen to it while playing around Even today, what happens?"]);
