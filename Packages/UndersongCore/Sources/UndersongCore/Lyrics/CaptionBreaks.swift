@@ -65,7 +65,8 @@ public enum CaptionBreaks {
     /// - The start of a sentence the line before ends on goes onto the new line ("…focus on
     ///   it. The Quran says" | "Ma Rabbim…").
     /// - Else a short clause the caption starts with, ended by a comma ("with desire, those
-    ///   who follow…"), goes onto the line before; ended by a full stop, only when the line
+    ///   who follow…", or one word in small letters: "…who would ignore" | "it, make a
+    ///   mockery…"), goes onto the line before; ended by a full stop, only when the line
     ///   before ends on a word that leaves it open ("…they would not" | "listen. Then…"), since
     ///   a short sentence ("Believe this.") is as likely to open what follows.
     /// - Else the words the line before ends on that leave it open ("…of it and would not")
@@ -81,7 +82,7 @@ public enum CaptionBreaks {
         let open = openEnd(before)
         if let k = words.prefix(4).firstIndex(where: { word in
             word.last.map { ",;:،".contains($0) } == true || (open > 0 && endsSentence(String(word)))
-        }), k >= 1 || open > 0, words.count - (k + 1) >= 3 {
+        }), k >= 1 || open > 0 || words[0].first?.isLowercase == true, words.count - (k + 1) >= 3 {
             return ((had + words[...k]).joined(separator: " "), words[(k + 1)...].joined(separator: " "))
         }
         if open > 0, had.count - open >= 3 {

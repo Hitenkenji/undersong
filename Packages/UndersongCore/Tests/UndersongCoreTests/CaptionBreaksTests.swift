@@ -88,6 +88,8 @@ final class CaptionBreaksTests: XCTestCase {
             == ("with desire, those who follow the desire", "believe this. That God is walking on the path"))
         XCTAssertTrue(CaptionBreaks.rebreak("some would ignore it and would not", "listen. Then they would go home")
             == ("some would ignore it and would not listen.", "Then they would go home"))
+        XCTAssertTrue(CaptionBreaks.rebreak("and His Messenger were being spoken There were hypocrites who would ignore", "it, make a mockery of it, and would not")
+            == ("and His Messenger were being spoken There were hypocrites who would ignore it,", "make a mockery of it, and would not"))
         // A single word ("So,", "Now,") opens what follows.
         XCTAssertTrue(CaptionBreaks.rebreak("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons")
             == ("whom Allah has guided and they are the wise ones", "So, MashaAllah, when you come to Friday sermons"))

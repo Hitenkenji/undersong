@@ -6660,7 +6660,12 @@ final class LyricsSession {
                 request.context = Array(((request.context ?? []) + unshownHeard.suffix(2).map(\.text)).suffix(6))
             }
         }
-        if isCaptions, source == .audio { request.speech = true }
+        if isCaptions, source == .audio {
+            request.speech = true
+            // No notes on a talk: the open model made one up for a line quoting the Quran
+            // ("آیت کا مفہوم: …"), which read as an ayah's meaning. Ayahs get theirs from the mushaf.
+            request.includeNotes = false
+        }
         print("[Undersong] translating \(texts.count) lines \(sourceLanguage?.rawValue ?? "?") → \(target.rawValue), first: \(texts.first ?? "")")
         let askedAt = SessionClock.now
         do {
