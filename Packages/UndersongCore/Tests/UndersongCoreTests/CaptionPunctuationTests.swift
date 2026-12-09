@@ -42,4 +42,14 @@ final class CaptionPunctuationTests: XCTestCase {
         XCTAssertFalse(urdu.contains("۔"))
         XCTAssertTrue(urdu.hasSuffix("."))
     }
+
+    func testChineseAndJapaneseLoseTheSpacesBetweenCharacters() {
+        XCTAssertEqual(CJKSpacing.closed("我 们 今 天 去 了 学 校 。"), "我们今天去了学校。")
+        XCTAssertEqual(CJKSpacing.closed("さ く ら も も こ の 本"), "さくらももこの本")
+        // A word in other letters keeps its spaces; Korean keeps its own.
+        XCTAssertEqual(CJKSpacing.closed("我 用 iPhone 很 好"), "我用 iPhone 很好")
+        XCTAssertEqual(CJKSpacing.closed("오늘 날씨가 좋아요"), "오늘 날씨가 좋아요")
+        XCTAssertEqual(CJKSpacing.joined("我们今天", "去了学校"), "我们今天去了学校")
+        XCTAssertEqual(CJKSpacing.joined("I went", "home"), "I went home")
+    }
 }

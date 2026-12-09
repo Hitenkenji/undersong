@@ -71,3 +71,37 @@ public enum ScriptLetters {
         return String(out)
     }
 }
+
+/// Chinese and Japanese are written without spaces, but a recogniser can put one between
+/// every character ("我 们 今 天"), and lines joined with a space get one too. Korean, which
+/// spaces its words, is left alone, as are the spaces around a word in other letters.
+public enum CJKSpacing {
+    static func isCJK(_ c: Character) -> Bool {
+        guard let v = c.unicodeScalars.first?.value else { return false }
+        return (0x3000...0x30FF).contains(v) || (0x3400...0x4DBF).contains(v) || (0x4E00...0x9FFF).contains(v)
+            || (0xF900...0xFAFF).contains(v) || (0xFF00...0xFF65).contains(v)
+    }
+
+    /// The text without spaces between two Chinese or Japanese characters.
+    public static func closed(_ text: String) -> String {
+        let chars = Array(text)
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            if chars[i].isWhitespace, let before = out.last, isCJK(before) {
+                var j = i
+                while j < chars.count, chars[j].isWhitespace { j += 1 }
+                if j < chars.count, isCJK(chars[j]) { i = j; continue }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// Two pieces of a line joined: with a space, unless both sides are Chinese or Japanese.
+    public static func joined(_ a: String, _ b: String) -> String {
+        guard let last = a.last, let first = b.first else { return a + b }
+        return isCJK(last) && isCJK(first) ? a + b : a + " " + b
+    }
+}

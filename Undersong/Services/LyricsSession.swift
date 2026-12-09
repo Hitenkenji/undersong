@@ -4593,7 +4593,7 @@ final class LyricsSession {
         let before = lyrics.lines[i]
         let letters = ScriptLetters.language(for: before.text + " " + more, said: language, settled: languageSettled)
         // A video's captions, kept as they're written (as when the line was written out).
-        var line = LyricLine(id: before.id, start: before.start, text: before.text + " " + (isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(more, for: letters), language: letters) : more),
+        var line = LyricLine(id: before.id, start: before.start, text: isCaptions ? CJKSpacing.joined(before.text, CJKSpacing.closed(CaptionPunctuation.native(ScriptLetters.standard(more, for: letters), language: letters))) : before.text + " " + more,
                              translation: before.translation, source: before.source)
         line.transliteration = Self.romanizedLine(line.text, language: language, style: settings.romanizationStyle)
         lyrics.lines[i] = line
@@ -6124,7 +6124,7 @@ final class LyricsSession {
         // and Urdu's letters only once it's known to be Urdu (see `ScriptLetters.language`).
         let spoken = written ? heard : Self.inSpokenScript(heard, language: language)
         let letters = ScriptLetters.language(for: spoken, said: language, settled: languageSettled)
-        let text = isCaptions ? CaptionPunctuation.native(ScriptLetters.standard(spoken, for: letters), language: letters) : heard
+        let text = isCaptions ? CJKSpacing.closed(CaptionPunctuation.native(ScriptLetters.standard(spoken, for: letters), language: letters)) : heard
         // A line the song really has (a remix singing the original's words): show it as the
         // lyrics spell it, with its translation, instead of the words as misheard.
         let copies = lyricsToSnapTo
@@ -6183,7 +6183,9 @@ final class LyricsSession {
            (!startsNewLine && now - joined.at < 12 && !Self.endsSentence(lyrics.lines[last].text) && lyrics.lines[last].text.count + text.count < 110
             // And 20 words at most: Hindi captions have few full stops and short letters, and
             // joined to 110 they made lines of 25 to 30 words, slow to translate and to read.
-            && (lyrics.lines[last].text + " " + text).split(whereSeparator: \.isWhitespace).count <= 20
+            // Up to 28 when the line before ends mid-clause ("…Ek lamhe ka" | "gussa…"): cut
+            // there, each half was translated with an ending or a start made up.
+            && (lyrics.lines[last].text + " " + text).split(whereSeparator: \.isWhitespace).count <= (CaptionBreaks.hangs(lyrics.lines[last].text) ? 28 : 20)
             // Someone answering, or asking ("I'm from Pakistan" | "Are you Pakistani?"): their own line.
             && !(CaptionBreaks.opensTurn(text) && lyrics.lines[last].text.split(whereSeparator: \.isWhitespace).count >= 3))
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
@@ -6191,7 +6193,7 @@ final class LyricsSession {
             let before = lyrics.lines[last]
             // The video's own captions: a word shown again where the caption wrapped, once.
             let added = exact ? CaptionBreaks.withoutRepeat(of: before.text, in: text) : text
-            var line = LyricLine(id: before.id, start: nil, text: before.text + " " + added, translation: before.translation, source: .audio)
+            var line = LyricLine(id: before.id, start: nil, text: CJKSpacing.joined(before.text, added), translation: before.translation, source: .audio)
             line.transliteration = romanized(line.text)
             lyrics.lines[last] = line
             self.lyrics = lyrics
@@ -6352,7 +6354,9 @@ final class LyricsSession {
         }
         // Arabic or Farsi said to be Urdu (or one taken for the other), in letters Urdu doesn't
         // have alone: an Arabic podcast's first line, asked for as "ur → en", came back garbled.
-        if isCaptions, let said, said == .urdu || said == .persian || said == .arabic,
+        // Only until the spoken language settles: after it, Farsi lines were sent as Urdu and
+        // Arabic by this.
+        if isCaptions, !languageSettled, let said, said == .urdu || said == .persian || said == .arabic,
            [.arabic, .persian].contains(Script.detect(in: text)), text.split(whereSeparator: \.isWhitespace).count >= 4 {
             let recognizer = NLLanguageRecognizer()
             recognizer.languageConstraints = [.arabic, .persian, .urdu]
@@ -6362,7 +6366,11 @@ final class LyricsSession {
                 return found
             }
         }
-        guard let said, said == target, Script.detect(in: text) != target.script else { return said }
+        guard let said, said == target else { return said }
+        // Written in other letters than the language translated into, or with a clause in them.
+        let mixed = target.script == .latin ? Script.other(in: text) : nil
+        guard Script.detect(in: text) != target.script || mixed != nil else { return said }
+        if mixed == .devanagari { return .hindi }
         if said.isHindustani {
             switch Script.detect(in: text) {
             case .devanagari: return .hindi
@@ -6733,7 +6741,10 @@ final class LyricsSession {
         // (an Urdu talk taken for English for a while) still need it.
         if lyrics.language == target {
             guard lyrics.source == .audio else { return }
-            indices = indices.filter { Script.detect(in: lyrics.lines[$0].text) != target.script }
+            // Or with a clause in other letters (an Urdu question amid English talk, written
+            // in Devanagari, was left untranslated).
+            indices = indices.filter { Script.detect(in: lyrics.lines[$0].text) != target.script
+                || target.script == .latin && Script.other(in: lyrics.lines[$0].text) != nil }
             guard !indices.isEmpty else { return }
         }
         let key = song.stableKey

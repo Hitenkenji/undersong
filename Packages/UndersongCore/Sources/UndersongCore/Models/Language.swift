@@ -141,6 +141,18 @@ public enum Script: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// A line mostly in English letters with a clause in others ("Did you do it? इसमें हाथ
+    /// तो नहीं था?"): the script of the others, when there are at least `atLeast` of them.
+    public static func other(in text: String, than latin: Script = .latin, atLeast: Int = 6) -> Script? {
+        guard latin == .latin else { return nil }
+        let rest = String(String.UnicodeScalarView(text.unicodeScalars.filter { v in
+            !(v.isASCII || (0x00C0...0x024F).contains(v.value)) && CharacterSet.letters.contains(v)
+        }))
+        guard rest.unicodeScalars.count >= atLeast else { return nil }
+        let script = detect(in: rest)
+        return script == .latin ? nil : script
+    }
+
     /// Detects the dominant script of a string by counting letters per Unicode block.
     public static func detect(in text: String) -> Script {
         var counts: [Script: Int] = [:]

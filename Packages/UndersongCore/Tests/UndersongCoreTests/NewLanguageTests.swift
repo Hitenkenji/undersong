@@ -29,4 +29,12 @@ final class NewLanguageTests: XCTestCase {
         XCTAssertFalse(Transliterator.romanize("君が好きだ", language: .japanese).text.isEmpty)
     }
     #endif
+
+    func testAnEnglishLineWithAClauseInOtherLetters() {
+        XCTAssertEqual(Script.other(in: "Did you have anything to do with it? इसमें हाथ तो नहीं था?"), .devanagari)
+        XCTAssertNil(Script.other(in: "Did you have anything to do with it?"))
+        // A word or two isn't a clause.
+        XCTAssertNil(Script.other(in: "He said shukriya, شکریہ and left"))
+        XCTAssertNil(Script.other(in: "Ça va très bien, merci beaucoup"))
+    }
 }
