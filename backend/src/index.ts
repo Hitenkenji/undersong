@@ -95,6 +95,24 @@ interface TranslateRequest {
 const MAX_LINES = 150;
 const MAX_LINE_CHARS = 300;
 
+/** Captions of speech all in Latin letters (a talk's English captions, Urdu written in English
+ *  letters): their "transliteration" would be the line again, which the apps don't show, and
+ *  writing it out took about a third of the reply's time. */
+function latinSpeech(req: TranslateRequest): boolean {
+  return req.speech === true && req.lines.every((l) => !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(l));
+}
+
+/** A reply schema without "transliteration" (see `latinSpeech`). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function withoutTransliteration<T>(schema: T): T {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const copy = JSON.parse(JSON.stringify(schema)) as any;
+  const items = copy.properties.lines.items;
+  items.required = items.required.filter((k: string) => k !== "transliteration");
+  delete items.properties.transliteration;
+  return copy as T;
+}
+
 const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -179,9 +197,11 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     `You translate live captions from ${from} into ${to}: speech (a talk, lecture, sermon, nasheed, recitation or video) ` +
       "written down by speech recognition as it was said. For each numbered line:",
     '- "meaning": a faithful, natural translation of everything that was said, every clause of it, leaving nothing out (not word-for-word).',
-    '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
-      "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
-      "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
+    latinSpeech(req)
+      ? 'Leave out "transliteration": the lines are in Latin letters already.'
+      : '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
+        "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
+        "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
     req.includeNotes
       ? '- "note": only when needed, one short sentence on a term or reference a listener would miss. Omit it otherwise.'
       : "",
@@ -428,7 +448,7 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
     model,
     max_tokens: 16000,
     // Users are waiting with the song playing: keep thinking light.
-    output_config: { effort: "low", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    output_config: { effort: "low", format: { type: "json_schema", schema: latinSpeech(req) ? withoutTransliteration(OUTPUT_SCHEMA) : OUTPUT_SCHEMA } },
     // If a line trips a safety classifier, let the API retry on a fallback model.
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -540,7 +560,7 @@ const GEMINI_TRANSLATION_SCHEMA = {
 
 async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
   const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
-  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], GEMINI_TRANSLATION_SCHEMA, 8192,
+  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], latinSpeech(req) ? withoutTransliteration(GEMINI_TRANSLATION_SCHEMA) : GEMINI_TRANSLATION_SCHEMA, 8192,
     req.heard ? 10_000 : 25_000);
   return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index) };
 }
@@ -636,6 +656,8 @@ const OPEN_SPEECH_GUIDE = [
   'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
 ].join("\n");
 
+const OPEN_LATIN_SPEECH_GUIDE = OPEN_SPEECH_GUIDE.replace(',"transliteration":"..."', "");
+
 const AI_SCHEMA = {
   type: "object",
   required: ["lines"],
@@ -662,7 +684,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
   const batches: number[][] = [];
   for (let i = 0; i < indices.length; i += 16) batches.push(indices.slice(i, i + 16));
 
-  const system = systemPrompt(req) + "\n" + (req.speech ? OPEN_SPEECH_GUIDE : OPEN_MODEL_GUIDE);
+  const system = systemPrompt(req) + "\n" + (req.speech ? (latinSpeech(req) ? OPEN_LATIN_SPEECH_GUIDE : OPEN_SPEECH_GUIDE) : OPEN_MODEL_GUIDE);
   let neurons = 0;
   const runBatch = async (batch: number[]): Promise<TranslatedLine[]> => {
     const user = numbered(req, batch);
@@ -672,7 +694,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      response_format: { type: "json_schema", json_schema: AI_SCHEMA },
+      response_format: { type: "json_schema", json_schema: latinSpeech(req) ? withoutTransliteration(AI_SCHEMA) : AI_SCHEMA },
       max_tokens: 2048,
       temperature: 0.2,
     })) as { response?: unknown };
