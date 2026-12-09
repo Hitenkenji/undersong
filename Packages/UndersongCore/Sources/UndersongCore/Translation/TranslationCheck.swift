@@ -37,23 +37,36 @@ public enum TranslationCheck {
     }
 
     /// The words of `meaning` with letters of a script it shouldn't have: not the target's,
-    /// the line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah). And, in
-    /// a meaning written in other letters, an English word the line doesn't have ("کسی
-    /// Daniels خاتب" for "a wise Khateeb"): a name or a word kept from the line is at home.
+    /// the line's own, Latin (a name, "(Quran 39:18)") or Arabic (ﷺ, a quoted ayah), nor any
+    /// script none of the languages is written in ("بہโนں"). And, in a meaning written in
+    /// other letters, English the line doesn't have, alone or inside a word ("کسی Daniels
+    /// خاتب" for "a wise Khateeb", "کھیلtamashi"): a name or a word kept from the line is at home.
     public static func strayWords(in meaning: String, source: String, target: SongLanguage) -> [Substring] {
         var allowed: Set<Family> = [.latin, .arabic, family(of: target.script), family(of: Script.detect(in: source))]
         if target == .uzbek { allowed.insert(.cyrillic) }
         let said = target.script == .latin ? nil : source.split(whereSeparator: { !$0.isLetter }).map { $0.lowercased() }
-        return meaning.split(whereSeparator: \.isWhitespace).filter { word in
-            if word.unicodeScalars.contains(where: { scalar in Self.family(of: scalar).map { !allowed.contains($0) } ?? false }) { return true }
-            guard let said else { return false }
-            return word.split(whereSeparator: { !$0.isLetter }).contains { part in
-                part.count >= 2 && part.unicodeScalars.allSatisfy { Self.family(of: $0) == .latin }
-                    && !said.contains { known in
-                        let word = part.lowercased()
-                        return known == word || (min(known.count, word.count) >= 4 && (known.hasPrefix(word) || word.hasPrefix(known)))
-                    }
+        func unsaid(_ run: String) -> Bool {
+            guard let said, run.count >= 2 else { return false }
+            let word = run.lowercased()
+            return !said.contains { known in
+                known == word || (min(known.count, word.count) >= 4 && (known.hasPrefix(word) || word.hasPrefix(known)))
             }
+        }
+        return meaning.split(whereSeparator: \.isWhitespace).filter { word in
+            var runs: [String] = [], run = String.UnicodeScalarView()
+            for scalar in word.unicodeScalars {
+                let letters = Self.family(of: scalar)
+                if letters == nil, scalar.properties.isAlphabetic { return true }
+                if let letters, !allowed.contains(letters) { return true }
+                if letters == .latin, scalar.properties.isAlphabetic {
+                    run.append(scalar)
+                } else if !run.isEmpty {
+                    runs.append(String(run))
+                    run = String.UnicodeScalarView()
+                }
+            }
+            if !run.isEmpty { runs.append(String(run)) }
+            return runs.contains(where: unsaid)
         }
     }
 
@@ -82,7 +95,7 @@ public enum TranslationCheck {
 
     private static func family(of scalar: Unicode.Scalar) -> Family? {
         switch scalar.value {
-        case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F: .latin
+        case 0x0041...0x005A, 0x0061...0x007A, 0x00AA, 0x00B5, 0x00BA, 0x00C0...0x02FF, 0x1E00...0x1EFF, 0xFF21...0xFF3A, 0xFF41...0xFF5A: .latin
         case 0x0600...0x06FF, 0x0750...0x077F, 0x08A0...0x08FF, 0xFB50...0xFDFF, 0xFE70...0xFEFF: .arabic
         case 0x0900...0x097F: .devanagari
         case 0x0A00...0x0A7F: .gurmukhi

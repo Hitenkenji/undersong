@@ -80,6 +80,9 @@ test("translations: English letters, a paragraph for one line, a stray script", 
   assert.equal(P("اگر ان کا کسی Daniels خاتب جیسے مجھ سے اچھا رشتہ ہے", "he has a good relationship with a wise Khateeb like me, then still he will say", "ur", false), "strayScript");
   assert.equal(P("جمعہ کے خطبے (sermon) میں فون", "when you come to Friday sermons with phones", "ur", false), null);
   assert.equal(P("Daniels was here", "Daniels yahan tha", "en", false), null);
+  assert.equal(P("وہ اسے کھیلtamashi کرتے ہوئے سنتے ہیں", "they listen to it while playing around", "ur", false), "strayScript");
+  assert.equal(P("میرے بھائیو اور بہโนں", "Mere bhaiyon aur behnon", "ur", false), "strayScript");
+  assert.equal(P("Oʻzbekcha gapiring", "Speak Uzbek", "uz", false), null);
   // Most of the line left out.
   const line = "from their Lord comes to them, they listen to it while playing around Even today, what happens?";
   assert.equal(P("آج بھی کیا ہوتا ہے؟", line, "ur", true), "tooShort");

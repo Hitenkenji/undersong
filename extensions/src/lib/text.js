@@ -216,7 +216,8 @@
 
   /** The script family of one letter, or null (digits, punctuation, marks). */
   function family(u) {
-    if ((u >= 0x41 && u <= 0x5a) || (u >= 0x61 && u <= 0x7a) || (u >= 0xc0 && u <= 0x24f)) return "latin";
+    if ((u >= 0x41 && u <= 0x5a) || (u >= 0x61 && u <= 0x7a) || u === 0xaa || u === 0xb5 || u === 0xba || (u >= 0xc0 && u <= 0x2ff)
+      || (u >= 0x1e00 && u <= 0x1eff) || (u >= 0xff21 && u <= 0xff3a) || (u >= 0xff41 && u <= 0xff5a)) return "latin";
     if ((u >= 0x600 && u <= 0x6ff) || (u >= 0x750 && u <= 0x77f) || (u >= 0x8a0 && u <= 0x8ff) || (u >= 0xfb50 && u <= 0xfdff) || (u >= 0xfe70 && u <= 0xfeff)) return "arabic";
     if (u >= 0x900 && u <= 0x97f) return "devanagari";
     if (u >= 0xa00 && u <= 0xa7f) return "gurmukhi";
@@ -236,15 +237,29 @@
     const own = script(source);
     const allowed = new Set(["latin", "arabic", TARGET_FAMILY[target] || "latin", SCRIPT_FAMILY[own] || own]);
     if (target === "uz") allowed.add("cyrillic");
-    // In a meaning written in other letters, an English word the line doesn't have ("کسی
-    // Daniels خاتب" for "a wise Khateeb"): a name or a word kept from the line is at home.
+    // In a meaning written in other letters, English the line doesn't have, alone or inside a
+    // word ("کسی Daniels خاتب" for "a wise Khateeb", "کھیلtamashi"): a name or a word kept
+    // from the line is at home. And letters of a script none of the languages is written in.
     const said = TARGET_FAMILY[target] ? String(source || "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean) : null;
-    const unsaid = (part) => part.length >= 2 && [...part].every((c) => family(c.codePointAt(0)) === "latin")
-      && !said.some((k) => k === part || (Math.min(k.length, part.length) >= 4 && (k.startsWith(part) || part.startsWith(k))));
-    return words(meaning).filter((w) => [...w].some((c) => {
-      const f = family(c.codePointAt(0));
-      return f !== null && !allowed.has(f);
-    }) || (said !== null && w.toLowerCase().split(/[^\p{L}]+/u).some(unsaid)));
+    const unsaid = (run) => {
+      const w = run.toLowerCase();
+      return said !== null && w.length >= 2
+        && !said.some((k) => k === w || (Math.min(k.length, w.length) >= 4 && (k.startsWith(w) || w.startsWith(k))));
+    };
+    return words(meaning).filter((word) => {
+      const runs = [];
+      let run = "";
+      for (const c of word) {
+        const f = family(c.codePointAt(0));
+        const letter = /\p{L}/u.test(c);
+        if (f === null && letter) return true;
+        if (f !== null && !allowed.has(f)) return true;
+        if (f === "latin" && letter) run += c;
+        else if (run) { runs.push(run); run = ""; }
+      }
+      if (run) runs.push(run);
+      return runs.some(unsaid);
+    });
   }
 
   /** The meaning without its words in a stray script, when what's left is most of it; null otherwise. */

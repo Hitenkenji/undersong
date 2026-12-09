@@ -79,6 +79,11 @@ final class TranslationCheckTests: XCTestCase {
         XCTAssertEqual(TranslationCheck.problem(meaning: "اگر ان کا کسی Daniels خاتب جیسے مجھ سے اچھا رشتہ ہے", source: khateeb, target: .urdu, hadContext: false), .strayScript)
         XCTAssertNil(TranslationCheck.problem(meaning: "جمعہ کے خطبے (sermon) میں فون", source: "when you come to Friday sermons with phones", target: .urdu, hadContext: false))
         XCTAssertNil(TranslationCheck.problem(meaning: "Daniels was here", source: "Daniels yahan tha", target: .english, hadContext: false))
+        // Inside a word, and letters of a script none of the languages is written in.
+        XCTAssertEqual(TranslationCheck.problem(meaning: "وہ اسے کھیلtamashi کرتے ہوئے سنتے ہیں", source: "they listen to it while playing around",
+                                                target: .urdu, hadContext: false), .strayScript)
+        XCTAssertEqual(TranslationCheck.problem(meaning: "میرے بھائیو اور بہโนں", source: "Mere bhaiyon aur behnon", target: .urdu, hadContext: false), .strayScript)
+        XCTAssertNil(TranslationCheck.problem(meaning: "Oʻzbekcha gapiring", source: "Speak Uzbek", target: .uzbek, hadContext: false))
         XCTAssertNil(TranslationCheck.problem(meaning: "He said नमस्ते to them", source: "उसने उनसे नमस्ते कहा", target: .english, hadContext: false))
         XCTAssertEqual(TranslationCheck.problem(meaning: "He said 你好 to them", source: "Unse kaha salam", target: .english, hadContext: false), .strayScript)
         XCTAssertNil(TranslationCheck.problem(meaning: "Мен сени севаман", source: "I love you", target: .uzbek, hadContext: false))

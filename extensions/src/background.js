@@ -72,7 +72,9 @@ async function checked(reply, request) {
     const at = wrong[l.index];
     if (at === undefined) continue;
     const fixed = { ...l, index: lines[at].index };
-    if (!problem(fixed)) lines[at] = fixed;
+    // Still too short, but less so: the more of the line, the better.
+    const short = problem(fixed) === "tooShort" && problem(lines[at]) === "tooShort" && String(fixed.meaning || "").length > String(lines[at].meaning || "").length;
+    if (!problem(fixed) || short) lines[at] = fixed;
   }
   for (const l of lines) {
     if (problem(l) !== "strayScript") continue;

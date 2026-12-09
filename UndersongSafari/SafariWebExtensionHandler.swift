@@ -95,7 +95,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 guard let k = line["index"] as? Int, wrong.indices.contains(k) else { continue }
                 var fixed = line
                 fixed["index"] = lines[wrong[k]]["index"]
-                if problem(fixed) == nil { lines[wrong[k]] = fixed }
+                // Still too short, but less so: the more of the line, the better.
+                let longer = ((fixed["meaning"] as? String)?.count ?? 0) > ((lines[wrong[k]]["meaning"] as? String)?.count ?? 0)
+                if problem(fixed) == nil || (problem(fixed) == .tooShort && problem(lines[wrong[k]]) == .tooShort && longer) { lines[wrong[k]] = fixed }
             }
         }
         for at in lines.indices {

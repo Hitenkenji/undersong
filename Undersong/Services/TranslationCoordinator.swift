@@ -64,7 +64,10 @@ final class TranslationCoordinator {
                 let original = out[at].index
                 var fixed = redo
                 fixed.index = original
-                if problem(fixed) == nil { out[at] = fixed }
+                // Still too short, but less so: the more of the line, the better.
+                if problem(fixed) == nil || (problem(fixed) == .tooShort && problem(out[at]) == .tooShort && fixed.meaning.count > out[at].meaning.count) {
+                    out[at] = fixed
+                }
             }
         }
         var lettered = 0, left = 0
