@@ -167,15 +167,21 @@ public struct QuranLatinIndex: Sendable {
         text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" })
     }
 
-    /// `text` with the words in `range` (as `words(_:)` counts them) replaced by `replacement`.
+    /// `text` with the words in `range` (as `words(_:)` counts them) replaced by `replacement`,
+    /// with the quote marks around them (`says: " ulaika … ulul` → `says: (Quran 39:18)`).
     public static func replacing(_ range: ClosedRange<Int>, in text: String, with replacement: String) -> String {
         let all = words(text)
         guard all.indices.contains(range.lowerBound) else { return text }
-        let last = all[min(range.upperBound, all.count - 1)]
+        var lower = all[range.lowerBound].startIndex
+        var upper = all[min(range.upperBound, all.count - 1)].endIndex
+        if let mark = text[..<lower].lastIndex(where: { !$0.isWhitespace }), quoteMarks.contains(text[mark]) { lower = mark }
+        if upper < text.endIndex, quoteMarks.contains(text[upper]) { upper = text.index(after: upper) }
         var out = text
-        out.replaceSubrange(all[range.lowerBound].startIndex..<last.endIndex, with: replacement)
+        out.replaceSubrange(lower..<upper, with: replacement)
         return out
     }
+
+    private static let quoteMarks: Set<Character> = ["\"", "“", "”", "„", "«", "»"]
 
     // MARK: Folding
 

@@ -57,6 +57,15 @@ final class QuranLatinIndexTests: XCTestCase {
                        "Then the Quran says (Quran 39:18), those are the wise")
     }
 
+    func testTheQuoteMarksAroundAQuoteGoWithIt() {
+        XCTAssertEqual(QuranLatinIndex.replacing(7...9, in: "Then what does the Quran say next: \" Ulaika hadahumullah wa", with: "(Quran 39:18)"),
+                       "Then what does the Quran say next: (Quran 39:18)")
+        XCTAssertEqual(QuranLatinIndex.replacing(2...4, in: "He said “ulaika hum ulul”, those are the wise", with: "(Quran 39:18)"),
+                       "He said (Quran 39:18), those are the wise")
+        XCTAssertEqual(QuranLatinIndex.replacing(0...0, in: "albab,\" these are the ones", with: ""), ",\" these are the ones")
+        XCTAssertEqual(QuranLatinIndex.replacing(1...2, in: "say ulaika hum", with: "(Quran 39:18)"), "say (Quran 39:18)")
+    }
+
     func testEnglishAndEverydayPhrasesAreNotQuotes() throws {
         guard let index = Self.index else { throw XCTSkip("Capiche's Quran text isn't next to the package") }
         for caption in [
