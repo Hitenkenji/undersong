@@ -6085,7 +6085,9 @@ final class LyricsSession {
             || (now - joined.at < 20 && (IslamicVocabulary.cutsPhrase(lyrics.lines[last].text, text)
                                          || IslamicVocabulary.continuesHonorific(text))) {
             let before = lyrics.lines[last]
-            var line = LyricLine(id: before.id, start: nil, text: before.text + " " + text, translation: before.translation, source: .audio)
+            // The video's own captions: a word shown again where the caption wrapped, once.
+            let added = exact ? CaptionBreaks.withoutRepeat(of: before.text, in: text) : text
+            var line = LyricLine(id: before.id, start: nil, text: before.text + " " + added, translation: before.translation, source: .audio)
             line.transliteration = romanized(line.text)
             lyrics.lines[last] = line
             self.lyrics = lyrics

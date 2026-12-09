@@ -59,4 +59,13 @@ final class CaptionBreaksTests: XCTestCase {
     func testNothingHeard() {
         XCTAssertTrue(CaptionBreaks.split([]).isEmpty)
     }
+
+    func testAWordShownAgainWhereACaptionWrapsIsLeftOut() {
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "Then what does the Quran say next: \"Ulaika", in: "Ulaika hadahumullah wa ulaika"),
+                       "hadahumullah wa ulaika")
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "and the people of the", in: "of the book said"), "book said")
+        // Nothing repeated, or the whole of it: as it came.
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "so today we are", in: "going to talk"), "going to talk")
+        XCTAssertEqual(CaptionBreaks.withoutRepeat(of: "he said no", in: "no"), "no")
+    }
 }
