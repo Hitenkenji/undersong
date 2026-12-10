@@ -6,6 +6,7 @@ import UndersongCore
 struct LibraryView: View {
     @Query(sort: \SavedSong.lastPlayed, order: .reverse) private var songs: [SavedSong]
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var favouritesOnly = false
 
@@ -20,7 +21,7 @@ struct LibraryView: View {
                         ForEach(filtered) { song in
                             NavigationLink { SongDetailView(song: song) } label: { row(song) }
                                 .swipeActions(edge: .leading) {
-                                    Button { song.isFavorite.toggle() } label: {
+                                    Button { withAnimation(Motion.snappy) { song.isFavorite.toggle() } } label: {
                                         Label("Favourite", systemImage: song.isFavorite ? "heart.slash" : "heart")
                                     }
                                     .tint(Theme.rose)
@@ -31,6 +32,9 @@ struct LibraryView: View {
                         }
                     }
                     .scrollContentBackground(.hidden)
+                    // Rows slide together as a search or the favourites filter narrows them.
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: search)
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: favouritesOnly)
                     .readableWidth()
                     .searchable(text: $search)
                 }
@@ -43,7 +47,9 @@ struct LibraryView: View {
                 if songs.contains(where: \.isFavorite) {
                     Button { favouritesOnly.toggle() } label: {
                         Image(systemName: favouritesOnly ? "heart.fill" : "heart")
+                            .contentTransition(.symbolEffect(.replace))
                     }
+                    .sensoryFeedback(.selection, trigger: favouritesOnly)
                     .accessibilityLabel(favouritesOnly ? "Show all songs" : "Show favourites only")
                 }
             }
@@ -63,8 +69,12 @@ struct LibraryView: View {
                 Text(song.artist).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            if song.isFavorite { Image(systemName: "heart.fill").foregroundStyle(Theme.rose) }
+            if song.isFavorite {
+                Image(systemName: "heart.fill").foregroundStyle(Theme.rose)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
         }
+        .animation(Motion.respecting(reduceMotion, .bouncy(duration: 0.35)), value: song.isFavorite)
     }
 }
 
@@ -115,7 +125,11 @@ struct SongDetailView: View {
         .toolbar {
             Button { song.isFavorite.toggle() } label: {
                 Image(systemName: song.isFavorite ? "heart.fill" : "heart").foregroundStyle(Theme.rose)
+                    .contentTransition(.symbolEffect(.replace))
+                    // A little beat as it's favourited.
+                    .symbolEffect(.bounce, value: song.isFavorite)
             }
+            .sensoryFeedback(trigger: song.isFavorite) { _, on in on ? SensoryFeedback.success : .selection }
             .accessibilityLabel(song.isFavorite ? "Remove from favourites" : "Add to favourites")
         }
     }

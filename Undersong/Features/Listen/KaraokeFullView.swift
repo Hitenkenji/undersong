@@ -8,6 +8,7 @@ struct KaraokeFullView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// When the listener last scrolled by hand: following pauses for a while after.
     @State private var scrolledAt: Date = .distantPast
     @State private var now = Date()
@@ -34,6 +35,8 @@ struct KaraokeFullView: View {
     }
 
     var body: some View {
+        // Read here, for the rows' scroll effect (which runs apart from the view).
+        let still = reduceMotion
         ZStack(alignment: .top) {
             GlowBackground()
             ScrollViewReader { proxy in
@@ -43,6 +46,13 @@ struct KaraokeFullView: View {
                         ForEach(session.lyrics?.lines ?? []) { line in
                             row(session.display(line)).id(line.id)
                                 .contentShape(Rectangle())
+                                // Lines ease out of view at the edges instead of being cut off.
+                                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                    content
+                                        .opacity(phase.isIdentity ? 1 : 0.35)
+                                        .scaleEffect(phase.isIdentity || still ? 1 : 0.97)
+                                        .blur(radius: phase.isIdentity || still ? 0 : 1.2)
+                                }
                                 // Out of sync? Tap the line being sung to jump there.
                                 .onTapGesture(count: 2) {
                                     session.placeAt(line: line.id)
@@ -66,7 +76,7 @@ struct KaraokeFullView: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .id(Self.liveID)
-                            .transition(.opacity)
+                            .transition(.reveal(reduceMotion: reduceMotion))
                         }
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
@@ -111,9 +121,11 @@ struct KaraokeFullView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .padding(.bottom, 30)
-                        .transition(.opacity)
+                        .transition(.card(reduceMotion: reduceMotion))
                     }
                 }
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: following)
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: session.livePreview == nil)
             }
             if !embedded { closeBar }
         }
@@ -135,13 +147,27 @@ struct KaraokeFullView: View {
                     UIPasteboard.general.string = wholeSong
                     copied = true
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.headline)
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(.tint)
+                        .padding(12).background(.ultraThinMaterial, in: Circle())
                 }
-                .accessibilityLabel("Copy the lyrics with their translation")
+                .buttonStyle(PressableStyle(scale: 0.9))
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+                // The tick stays a moment, then it's ready to copy again.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(Motion.snappy) { copied = false }
+                }
+                .animation(Motion.snappy, value: copied)
+                .accessibilityLabel(copied ? "Copied" : "Copy the lyrics with their translation")
                 Spacer()
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                    Image(systemName: "xmark").font(.headline).foregroundStyle(.tint).padding(12).background(.ultraThinMaterial, in: Circle())
                 }
+                .buttonStyle(PressableStyle(scale: 0.9))
                 .accessibilityLabel("Close")
             }
             .padding()
@@ -210,7 +236,7 @@ struct KaraokeFullView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .scaleEffect(current ? 1 : 0.96)
-        .animation(.spring(duration: 0.4), value: current)
+        .scaleEffect(current || reduceMotion ? 1 : 0.96)
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: current)
     }
 }

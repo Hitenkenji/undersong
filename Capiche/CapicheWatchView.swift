@@ -17,6 +17,7 @@ struct CapicheWatchView: View {
     @State private var results: [EmbeddedVideo] = []
     @State private var searching = false
     @State private var message: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(PlayerDock.self) private var dock
     private var playing: EmbeddedVideo? { dock.video }
     private var player: YouTubePlayer { dock.player }
@@ -126,7 +127,7 @@ struct CapicheWatchView: View {
                     .submitLabel(.search)
                     .onSubmit { Task { await search() } }
                 if searching {
-                    ProgressView()
+                    ProgressView().transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if query.isEmpty {
                     PasteButton(payloadType: String.self) { strings in
                         guard let pasted = strings.first else { return }
@@ -140,14 +141,17 @@ struct CapicheWatchView: View {
                     .tint(Theme.saffron)
                 }
             }
+            .animation(Motion.snappy, value: searching)
             .padding(12)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal)
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Theme.softInk).padding(.horizontal)
+                    .transition(.reveal(reduceMotion: reduceMotion))
             }
             if let onlyOnYouTube {
                 openInYouTube(onlyOnYouTube).padding(.horizontal)
+                    .transition(.card(reduceMotion: reduceMotion))
             }
             if results.isEmpty {
                 if message == nil {
@@ -159,6 +163,8 @@ struct CapicheWatchView: View {
                     }
                     .padding(.horizontal, 32)
                     .padding(.top, 48)
+                    .riseIn()
+                    .transition(.card(reduceMotion: reduceMotion))
                 }
                 Spacer()
             } else {
@@ -168,18 +174,26 @@ struct CapicheWatchView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .transition(.card(reduceMotion: reduceMotion))
             }
         }
+        // Results, a message and the empty state come and go softly, not in a jump.
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: results.map(\.id))
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: message)
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: onlyOnYouTube)
         .padding(.top, 8)
         .readableWidth()
     }
 
     private func row(_ video: EmbeddedVideo) -> some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: video.thumbnail)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color.black.opacity(0.3)
+            // Thumbnails fade in as they load.
+            AsyncImage(url: URL(string: video.thumbnail), transaction: Transaction(animation: Motion.fade)) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill().transition(.opacity)
+                } else {
+                    Color.black.opacity(0.3)
+                }
             }
             // YouTube's smallest for a thumbnail that starts a video: 120 by 70.
             .frame(width: 124, height: 70)

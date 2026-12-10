@@ -23,7 +23,9 @@ struct KaraokeText: View {
         .font(Theme.lyricFont(script, size: size, weight: .semibold))
         .lineSpacing(Theme.lineSpacing(script, size: size))
         .environment(\.layoutDirection, script.isRightToLeft ? .rightToLeft : .leftToRight)
-        .animation(.easeOut(duration: 0.2), value: wordIndex)
+        // Each word's colour blends in as it's sung, rather than snapping on.
+        .contentTransition(.interpolate)
+        .animation(Motion.word, value: wordIndex)
     }
 }
 

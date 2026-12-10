@@ -43,6 +43,7 @@ struct CapicheRoot: View {
             dock.video = nil
         }
         .environment(dock)
+        .sensoryFeedback(.selection, trigger: tab)
         .onAppear {
             session.attach(modelContext: modelContext)
             // YouTube's own captions in the Watch tab's player: the captions, as they appear.

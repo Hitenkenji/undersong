@@ -5,6 +5,7 @@ import SwiftUI
 /// it helps with the YouTube app.
 struct ScreenReadingCard: View {
     @Environment(LyricsSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Shown because the mic couldn't tell which song this is.
     var prompt = false
 
@@ -14,13 +15,18 @@ struct ScreenReadingCard: View {
                 Circle().fill(session.isScreenReading ? AnyShapeStyle(Color.red.opacity(0.85)) : AnyShapeStyle(Theme.accent.opacity(0.25)))
                     .frame(width: 40, height: 40)
                 Image(systemName: "text.viewfinder").foregroundStyle(Theme.ink)
+                    // Reading the screen: the viewfinder pulses softly, like a recording light.
+                    .symbolEffect(.pulse, isActive: session.isScreenReading && !reduceMotion)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 Text(detail).font(.caption).foregroundStyle(Theme.softInk)
             }
+            .contentTransition(.opacity)
             Spacer(minLength: 0)
         }
+        .animation(Motion.fade, value: session.isScreenReading)
+        .animation(Motion.fade, value: session.screenReadingStopped)
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         // The system picker is the only way to start a broadcast: it covers the whole

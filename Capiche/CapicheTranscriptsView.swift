@@ -8,6 +8,7 @@ import UndersongCore
 struct CapicheTranscriptsView: View {
     @Query(sort: \SavedSong.lastPlayed, order: .reverse) private var transcripts: [SavedSong]
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
 
     private var shown: [SavedSong] {
@@ -44,6 +45,8 @@ struct CapicheTranscriptsView: View {
                         }
                     }
                     .scrollContentBackground(.hidden)
+                    // Rows slide together as a search narrows them.
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: search)
                     .readableWidth()
                     .searchable(text: $search, prompt: "Search transcripts")
                 }
@@ -105,8 +108,17 @@ struct TranscriptView: View {
                     copied = true
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .accessibilityLabel("Copy the transcript")
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+                // The tick stays a moment, then it's ready to copy again.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(Motion.snappy) { copied = false }
+                }
+                .animation(Motion.snappy, value: copied)
+                .accessibilityLabel(copied ? "Copied" : "Copy the transcript")
                 ShareLink(item: plainText, subject: Text(saved.title)) {
                     Image(systemName: "square.and.arrow.up")
                 }
