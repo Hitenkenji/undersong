@@ -16,7 +16,10 @@
   const YT = /(^|\.)youtube\.com$/.test(location.hostname);
   const send = (msg) => Promise.resolve(ext.runtime.sendMessage(msg)).catch(() => null);
   const clamp01 = (x) => Math.max(0, Math.min(1, x));
-  const clean = (t) => String(t || "").replace(/\s+/g, " ").trim();
+  // Chinese and Japanese without the spaces a recogniser can put between every character.
+  const CJK = "\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uff65";
+  const cjkGap = new RegExp(`([${CJK}])\\s+(?=[${CJK}])`, "g");
+  const clean = (t) => String(t || "").replace(/\s+/g, " ").replace(cjkGap, "$1").trim();
 
   let settings = { ...DEFAULT_SETTINGS };
   let view = null;

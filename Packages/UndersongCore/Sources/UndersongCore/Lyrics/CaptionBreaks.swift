@@ -111,6 +111,30 @@ public enum CaptionBreaks {
         "सकता", "सकती", "सकते", "चाहिए", "दें", "लें", "दिया", "लिया", "गया", "गई", "गए", "रहा", "रही", "रहे",
     ]
 
+    /// Helpers said after a verb ("sikhata hai", "سکھاتا ہے"). Not English's "the".
+    static let auxiliaries: Set<String> = [
+        "hai", "hain", "tha", "thi", "thay", "hoga", "hogi", "honge",
+        "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوگا", "ہوگی",
+        "है", "हैं", "था", "थी", "थे", "होगा", "होगी",
+    ]
+
+    /// A verb in its "-ta" form ("sikhata", "سکھاتا", "सिखाता"), which a helper follows.
+    static func isParticiple(_ word: Substring) -> Bool {
+        let k = key(word)
+        if k.unicodeScalars.allSatisfy(\.isASCII) {
+            return k.count >= 4 && ["ta", "ti", "te", "tay"].contains(where: { k.hasSuffix($0) }) && !(word.first?.isUppercase ?? false)
+        }
+        return k.count >= 3 && ["تا", "تی", "تے", "ता", "ती", "ते"].contains(where: { k.hasSuffix($0) })
+    }
+
+    /// Whether a line ends with its clause still open: on a word that opens one, or a
+    /// Hindustani postposition with its verb still to come.
+    public static func hangs(_ text: String) -> Bool {
+        guard let last = text.split(whereSeparator: \.isWhitespace).last, !endsSentence(String(last)),
+              let end = last.last, !",;:،".contains(end) else { return false }
+        return openEnd(text) > 0 || postpositions.contains(key(last))
+    }
+
     private static func key(_ word: Substring) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" } }
 
     /// How many of the last words of a line (up to three) leave its clause open.
@@ -159,7 +183,12 @@ public enum CaptionBreaks {
             return (had[...stop].joined(separator: " "), (had[(stop + 1)...] + words).joined(separator: " "))
         }
         // Verbs that end the line before's clause (in small letters, written in English ones).
-        let enders = words.prefix(3).prefix { clauseEnders.contains(key($0)) && !($0.first?.isUppercase ?? false) }.count
+        var enders = words.prefix(3).prefix { clauseEnders.contains(key($0)) && !($0.first?.isUppercase ?? false) }.count
+        // A verb and its helper too ("…Islam hamen" | "sikhata hai ki…": translated apart,
+        // both lines said "Islam teaches us"), and any helpers after them.
+        if enders == 0, words.count >= 2, auxiliaries.contains(key(words[1])), isParticiple(words[0]), openEnd(before) == 0 {
+            enders = 2 + words.dropFirst(2).prefix(2).prefix { clauseEnders.contains(key($0)) && !($0.first?.isUppercase ?? false) }.count
+        }
         if enders > 0, words.count - enders >= 3 || enders == words.count {
             return ((had + words.prefix(enders)).joined(separator: " "), words.dropFirst(enders).joined(separator: " "))
         }
@@ -185,6 +214,12 @@ public enum CaptionBreaks {
         }
         if open > 0, had.count - open >= 3 {
             return (had.dropLast(open).joined(separator: " "), (had.suffix(open) + words).joined(separator: " "))
+        }
+        // "…Ek lamhe ka" | "gussa sau din ke…": the word the line before's "ka" belongs to, at
+        // least (not "ki", also "that", which a whole clause follows).
+        if ["ka", "ke", "کا", "کے", "का", "के"].contains(key(lastWord)), words.count >= 4, let first = words.first,
+           !openWords.contains(key(first)), !followers.contains(key(first)), !clauseEnders.contains(key(first)) {
+            return ((had + [first]).joined(separator: " "), words.dropFirst().joined(separator: " "))
         }
         return (before, next)
     }

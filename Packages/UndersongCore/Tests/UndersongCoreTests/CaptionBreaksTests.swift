@@ -158,4 +158,32 @@ final class CaptionBreaksTests: XCTestCase {
         let then = CaptionBreaks.rebreak("Agar gusse mein sabr kar liya jaye toh", "Bach jayenge sau din ke pachtawe se")
         XCTAssertEqual(then.next, "Bach jayenge sau din ke pachtawe se")
     }
+
+    func testAVerbAndItsHelperFinishTheLineBefore() {
+        let moved = CaptionBreaks.rebreak("Nazm o zabt ke bare mein Islam hamen", "sikhata hai ki har kaam waqt par karo")
+        XCTAssertEqual(moved.before, "Nazm o zabt ke bare mein Islam hamen sikhata hai")
+        XCTAssertEqual(moved.next, "ki har kaam waqt par karo")
+        let urdu = CaptionBreaks.rebreak("نظم و ضبط کے بارے میں اسلام ہمیں", "سکھاتا ہے کہ ہر کام وقت پر کرو")
+        XCTAssertEqual(urdu.next, "کہ ہر کام وقت پر کرو")
+        // English: "delete the" isn't a verb and its helper.
+        let english = CaptionBreaks.rebreak("If you want to clean it up you can", "delete the file and start again")
+        XCTAssertEqual(english.next, "delete the file and start again")
+    }
+
+    func testTheWordAGenitiveBelongsToComesBack() {
+        let moved = CaptionBreaks.rebreak("Saza ya izzat ki shakl mein ho ek lamhe ka", "gussa sau din ke afsos ka sabab")
+        XCTAssertEqual(moved.before, "Saza ya izzat ki shakl mein ho ek lamhe ka gussa")
+        XCTAssertEqual(moved.next, "sau din ke afsos ka sabab")
+        // "ki" can be "that": unchanged.
+        let that = CaptionBreaks.rebreak("Unhone hamen bataya ki", "woh kal shaam ko aayenge yahan")
+        XCTAssertEqual(that.next, "woh kal shaam ko aayenge yahan")
+    }
+
+    func testALineHangsOnAnOpenWordOrPostposition() {
+        XCTAssertTrue(CaptionBreaks.hangs("Ek lamhe ka"))
+        XCTAssertTrue(CaptionBreaks.hangs("I went to the shop and"))
+        XCTAssertFalse(CaptionBreaks.hangs("Islam hamen sikhata hai."))
+        XCTAssertFalse(CaptionBreaks.hangs("Ek lamhe ka,"))
+        XCTAssertFalse(CaptionBreaks.hangs("Islam hamen"))
+    }
 }
