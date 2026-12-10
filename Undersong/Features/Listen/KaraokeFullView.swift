@@ -92,6 +92,9 @@ struct KaraokeFullView: View {
                     }
                     .padding(.horizontal, 24)
                     .readableWidth(760)
+                    // A new line (captions arrive one after another) eases in and the lines
+                    // above make room, rather than the whole block jumping at once.
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: session.lyrics?.lines.count)
                 }
                 .scrollIndicators(.hidden)
                 .onScrollPhaseChange { _, phase in
@@ -226,6 +229,7 @@ struct KaraokeFullView: View {
             if settings.showTranslation, let tr = line.translation {
                 Text(tr).font(.system(size: (current ? 18 : 14) * settings.textScale, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(current ? 0.9 : 0.4))
+                    .contentTransition(.opacity)
             }
             // An ayah a talk quoted: where it is in the Quran.
             if let note = line.note, note.hasPrefix("Quran ") {
@@ -238,5 +242,9 @@ struct KaraokeFullView: View {
         .frame(maxWidth: .infinity)
         .scaleEffect(current || reduceMotion ? 1 : 0.96)
         .animation(Motion.respecting(reduceMotion, Motion.line), value: current)
+        // A caption line growing or being rewritten in place, and its meaning arriving or
+        // catching up: the words blend over rather than snapping.
+        .animation(Motion.fade, value: line.text)
+        .animation(Motion.fade, value: line.translation)
     }
 }

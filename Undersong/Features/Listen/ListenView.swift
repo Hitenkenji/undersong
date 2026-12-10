@@ -169,6 +169,7 @@ struct ListenOrb: View {
                 Circle().fill(Theme.accent).frame(width: 180, height: 180)
                     .blur(radius: 40).opacity(breathe ? 0.75 : 0.4)
                     .scaleEffect(1 + CGFloat(level) * 0.4)
+                    .animation(.easeOut(duration: 0.15), value: level)
                 Circle().fill(Theme.accent).frame(width: 150, height: 150)
                     .shadow(color: Theme.rose.opacity(0.6), radius: 24)
                     .scaleEffect(breathe ? 1.02 : 0.99)

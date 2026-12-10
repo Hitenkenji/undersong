@@ -28,17 +28,19 @@ struct CapicheApp: App {
                     if ProcessInfo.processInfo.environment["UNDERSONG_QURAN_FONTS"] == "1" {
                         QuranFontPreview()
                     } else {
-                        CapicheRoot().environment(session)
+                        CapicheRoot().environment(session).transition(.opacity)
                     }
                     #else
-                    CapicheRoot().environment(session)
+                    CapicheRoot().environment(session).transition(.opacity)
                     #endif
                 } else {
                     // Getting ready (the listening engine is set up on first launch): the orb
                     // already there, so the screen isn't blank.
-                    CapicheGettingReady()
+                    CapicheGettingReady().transition(.opacity)
                 }
             }
+            // Ready: home fades in over the waiting orb, which sits in the same place.
+            .animation(.easeInOut(duration: 0.35), value: session == nil)
             .environment(settings)
             .environment(subscriptions)
             .environment(usage)
