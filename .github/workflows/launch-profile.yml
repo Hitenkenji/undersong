@@ -1,0 +1,39 @@
+name: Launch profile
+# How long each app shows only its launch color, on a fresh Simulator, in Release, and what
+# the main thread does meanwhile (.github/launch/measure.py). Run it by hand from the
+# Actions tab, or it runs on a push that changes the launch path.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths:
+      - .github/workflows/launch-profile.yml
+      - .github/launch/**
+
+jobs:
+  launch:
+    name: Launch timing (Release, Simulator)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen
+      - name: Build both apps (Release, for the Simulator)
+        run: |
+          for scheme in Capiche Undersong; do
+            xcodebuild build -project Undersong.xcodeproj -scheme "$scheme" -configuration Release \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO | tail -3
+          done
+          ls build/Build/Products/Release-iphonesimulator
+      - run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - name: Measure launches
+        run: python3 .github/launch/measure.py build/Build/Products/Release-iphonesimulator
+      - if: always()
+        run: cd launch-out && zip -qr ../launch-out.zip . -x '*.xml'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-profile
+          path: launch-out.zip
+          retention-days: 14
