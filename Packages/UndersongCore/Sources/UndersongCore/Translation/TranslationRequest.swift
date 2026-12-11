@@ -19,6 +19,9 @@ public struct TranslationRequest: Codable, Hashable, Sendable {
     public var heard: Bool?
     /// The lines are speech written out live (a talk, a lecture, a video), not song lyrics.
     public var speech: Bool?
+    /// For each line (in order) that grew from earlier words, the meaning those had: an
+    /// answer without most of it left the line's start out (see `TranslationCheck.dropsEarlier`).
+    public var earlier: [String?]?
 
     public init(song: SongIdentity, source: SongLanguage?, target: SongLanguage, lines: [String],
                 includePoetic: Bool = false, includeNotes: Bool = true, context: [String]? = nil, heard: Bool? = nil) {

@@ -5,8 +5,8 @@
  *
  *   STRIPE_SECRET_KEY=sk_test_... node backend/scripts/stripe-setup.mjs https://undersong-api.<you>.workers.dev
  *
- * It makes, for UnderSong and for Capiche:
- *   - a product ("UnderSong Pro", "Capiche Pro")
+ * It makes, for UnderSong and for Capiche Live:
+ *   - a product ("UnderSong Pro", "Capiche Live Pro")
  *   - a monthly and a yearly price, at the prices in backend/src/prices.json (US dollars, and
  *     the regional prices in India, Pakistan and the rest, in their currencies), with the lookup
  *     keys the Worker looks for (undersong_pro_monthly, undersong_pro_yearly, capiche_pro_...)
@@ -190,7 +190,7 @@ if (current && !flags.has("--new-webhook")) {
     url,
     enabled_events: EVENTS,
     api_version: VERSION,
-    description: "UnderSong and Capiche Pro (browser extensions)",
+    description: "UnderSong and Capiche Live Pro (browser extensions)",
   });
   console.log(`+ webhook   ${url} (${made.id})`);
   console.log("\nNow store the webhook's signing secret in the Worker (paste it when asked):\n");

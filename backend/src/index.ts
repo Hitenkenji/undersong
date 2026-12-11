@@ -96,6 +96,24 @@ interface TranslateRequest {
 const MAX_LINES = 150;
 const MAX_LINE_CHARS = 300;
 
+/** Captions of speech all in Latin letters (a talk's English captions, Urdu written in English
+ *  letters): their "transliteration" would be the line again, which the apps don't show, and
+ *  writing it out took about a third of the reply's time. */
+function latinSpeech(req: TranslateRequest): boolean {
+  return req.speech === true && req.lines.every((l) => !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(l));
+}
+
+/** A reply schema without "transliteration" (see `latinSpeech`). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function withoutTransliteration<T>(schema: T): T {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const copy = JSON.parse(JSON.stringify(schema)) as any;
+  const items = copy.properties.lines.items;
+  items.required = items.required.filter((k: string) => k !== "transliteration");
+  delete items.properties.transliteration;
+  return copy as T;
+}
+
 const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -143,7 +161,7 @@ function systemPrompt(req: TranslateRequest): string {
         'Give the corrected line in "transliteration". If a line is only noise or makes no sense at all, ' +
         'set "meaning" to an empty string rather than guessing.'
       : "",
-    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    req.context?.length ? CONTEXT_RULE : "",
     inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
@@ -180,16 +198,23 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     `You translate live captions from ${from} into ${to}: speech (a talk, lecture, sermon, nasheed, recitation or video) ` +
       "written down by speech recognition as it was said. For each numbered line:",
     '- "meaning": a faithful, natural translation of everything that was said, every clause of it, leaving nothing out (not word-for-word).',
-    '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
-      "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
-      "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
+    latinSpeech(req)
+      ? 'Leave out "transliteration": the lines are in Latin letters already.'
+      : '- "transliteration": the line in casual Latin letters as people write it online (Roman Urdu: "us", "hua", "doodh", "jao"), ' +
+        "with misheard words corrected and phrases of the deen in their usual spelling (alaihis salaam, sallallahu alaihi wasallam, " +
+        "radiallahu anhu, Allah Ta'ala, InshaAllah). If the line is already in Latin letters, repeat it unchanged.",
     req.includeNotes
       ? '- "note": only when needed, one short sentence on a term or reference a listener would miss. Omit it otherwise.'
       : "",
     "Talks on Islam: keep Islamic terms and honorifics as the speaker uses them (Allah, the Prophet ﷺ, alayhis salam, " +
       "radiAllahu anhu, salah, Jannah), adding a short meaning in brackets only for a term a general listener wouldn't know. " +
       "A title or honorific (Nabi, alayhis salaam, Hazrat, Maulana, Sheikh) is never a person's name. " +
-      "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated.",
+      "A Quranic verse or hadith quoted in Arabic: give its meaning as it is commonly translated. " +
+      "A reference in brackets, such as (Quran 39:18), stands for an ayah shown on its own: keep it as it is, where it falls.",
+    `Use ${to}'s own words for everyday things (days, places, family, prayer, work): never spell a word in ${to} letters ` +
+      `when ${to} has a word for it, unless ${to} speakers say it that way too (phone, internet).` +
+      (req.target === "ur" ? " In Urdu: Friday is جمعہ, mosque is مسجد, mats are چٹائیاں." : "") +
+      ` Write correct, natural ${to} grammar.`,
     "Never add people, relationships or events the words don't state (who married whom, whose child it was, who did " +
       "what to whom). A line that starts mid-sentence: translate only what it says, and let the context lines tell you " +
       "who is being spoken of. About the Prophet ﷺ, his family and the Companions, be especially careful: when in doubt, " +
@@ -199,7 +224,7 @@ function speechPrompt(req: TranslateRequest, from: string, to: string): string {
     "Speech recognition mishears words (a similar-sounding word, a split or merged word, a half word at the clip's edges). " +
       "Translate what the speaker most likely said, using the lines before. If a line is only noise, or its meaning " +
       'can\'t be made out with confidence, set "meaning" to an empty string rather than guessing.',
-    req.context?.length ? 'Lines marked "context" came just before: use them to understand, never translate them.' : "",
+    req.context?.length ? CONTEXT_RULE : "",
     inTarget(req.target),
     "Keep the same number of lines, in order, with the same index numbers. Never add lines.",
   ].filter(Boolean).join("\n");
@@ -392,19 +417,29 @@ async function recordNeurons(env: Env, neurons: number): Promise<void> {
 
 async function hashKey(model: string, req: TranslateRequest): Promise<string> {
   const material = JSON.stringify([model, req.source, req.target, req.includePoetic, req.includeNotes, req.lines,
-    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech"] : [])]);
+    ...(req.heard || req.context?.length ? [req.heard, req.context ?? []] : []), ...(req.speech ? ["speech", "s2"] : [])]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   // t2: answers into other languages than English kept before every prompt said to write
   // in the target language (some Spanish ones came back in English) aren't served again.
   // t3: nor ones into a language with its own script, kept before the prompt named it
-  // (Urdu came back in Roman Urdu).
+  // (Urdu came back in Roman Urdu). s2 (in the material): nor speech translated before its
+  // context lines were set apart and everyday words asked for in the target's own words.
   return (req.target === "en" ? "t1:" : TARGET_SCRIPT[req.target] ? "t3:" : "t2:") + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The lines said just before, set apart from the numbered ones: given as "context." lines
+ *  among them, an open model translated them too, into the next line's meaning (a line's
+ *  meaning came back with the line before's in it, in other words). */
+const CONTEXT_RULE =
+  'The lines under "Said just before" are only there to help you understand: never translate them, and never put ' +
+  "their meaning into a numbered line's. Each numbered line's meaning is that line's words alone.";
+
 function numbered(req: TranslateRequest, indices: number[]): string {
-  const context = (req.context ?? []).map((l) => `context. ${l}`);
   const about = req.speech ? (req.song.title ? `Video: ${req.song.title}\n` : "") : `Song: ${req.song.title} by ${req.song.artist}\n`;
-  return about + [...context, ...indices.map((i) => `${i}. ${req.lines[i]}`)].join("\n");
+  const lines = indices.map((i) => `${i}. ${req.lines[i]}`).join("\n");
+  if (!req.context?.length) return about + lines;
+  return about + "Said just before (context only, not to translate):\n" + req.context.map((l) => `- ${l}`).join("\n") +
+    "\n\nTranslate these lines:\n" + lines;
 }
 
 function clean(lines: TranslatedLine[], req: TranslateRequest): TranslatedLine[] {
@@ -423,7 +458,7 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
     model,
     max_tokens: 16000,
     // Users are waiting with the song playing: keep thinking light.
-    output_config: { effort: "low", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    output_config: { effort: "low", format: { type: "json_schema", schema: latinSpeech(req) ? withoutTransliteration(OUTPUT_SCHEMA) : OUTPUT_SCHEMA } },
     // If a line trips a safety classifier, let the API retry on a fallback model.
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -535,7 +570,7 @@ const GEMINI_TRANSLATION_SCHEMA = {
 
 async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
   const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
-  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], GEMINI_TRANSLATION_SCHEMA, 8192,
+  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], latinSpeech(req) ? withoutTransliteration(GEMINI_TRANSLATION_SCHEMA) : GEMINI_TRANSLATION_SCHEMA, 8192,
     req.heard ? 10_000 : 25_000);
   return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index) };
 }
@@ -631,6 +666,8 @@ const OPEN_SPEECH_GUIDE = [
   'Reply with JSON only: {"lines":[{"index":0,"meaning":"...","transliteration":"..."}]}',
 ].join("\n");
 
+const OPEN_LATIN_SPEECH_GUIDE = OPEN_SPEECH_GUIDE.replace(',"transliteration":"..."', "");
+
 const AI_SCHEMA = {
   type: "object",
   required: ["lines"],
@@ -657,7 +694,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
   const batches: number[][] = [];
   for (let i = 0; i < indices.length; i += 16) batches.push(indices.slice(i, i + 16));
 
-  const system = systemPrompt(req) + "\n" + (req.speech ? OPEN_SPEECH_GUIDE : OPEN_MODEL_GUIDE);
+  const system = systemPrompt(req) + "\n" + (req.speech ? (latinSpeech(req) ? OPEN_LATIN_SPEECH_GUIDE : OPEN_SPEECH_GUIDE) : OPEN_MODEL_GUIDE);
   let neurons = 0;
   const runBatch = async (batch: number[]): Promise<TranslatedLine[]> => {
     const user = numbered(req, batch);
@@ -667,7 +704,7 @@ async function translateWithWorkersAI(ai: Ai, model: string, req: TranslateReque
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      response_format: { type: "json_schema", json_schema: AI_SCHEMA },
+      response_format: { type: "json_schema", json_schema: latinSpeech(req) ? withoutTransliteration(AI_SCHEMA) : AI_SCHEMA },
       max_tokens: 2048,
       temperature: 0.2,
     })) as { response?: unknown };

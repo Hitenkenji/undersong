@@ -110,7 +110,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Capiche
+        CFBundleDisplayName: Capiche Live
         LSApplicationCategoryType: public.app-category.productivity
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -123,8 +123,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "Capiche listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche's server to be written out, and are never kept."
-        NSSpeechRecognitionUsageDescription: "Capiche turns the speech it hears into text so it can show and translate it."
+        NSMicrophoneUsageDescription: "Capiche Live listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche Live's server to be written out, and are never kept."
+        NSSpeechRecognitionUsageDescription: "Capiche Live turns the speech it hears into text so it can show and translate it."
         # Quran fonts (Capiche/Resources/Fonts): the King Fahd Complex's Uthmani Hafs and
         # Nastaleeq, Amiri Quran and Scheherazade New (SIL OFL), PDMS Saleem (IndoPak).
         UIAppFonts:
@@ -296,7 +296,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Capiche
+        CFBundleDisplayName: Capiche Live
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler

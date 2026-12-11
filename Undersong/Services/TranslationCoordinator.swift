@@ -48,7 +48,12 @@ final class TranslationCoordinator {
         let hadContext = request.context?.isEmpty == false
         func problem(_ line: TranslatedLine) -> TranslationCheck.Problem? {
             guard request.lines.indices.contains(line.index) else { return nil }
-            return TranslationCheck.problem(meaning: line.meaning, source: request.lines[line.index], target: request.target, hadContext: hadContext)
+            if let found = TranslationCheck.problem(meaning: line.meaning, source: request.lines[line.index], target: request.target, hadContext: hadContext) {
+                return found
+            }
+            if let earlier = request.earlier, earlier.indices.contains(line.index), let had = earlier[line.index],
+               TranslationCheck.dropsEarlier(meaning: line.meaning, earlier: had) { return .dropsEarlier }
+            return nil
         }
         var out = lines
         let wrong = out.indices.filter { problem(out[$0]) != nil }
@@ -57,6 +62,7 @@ final class TranslationCoordinator {
         print("[Undersong] \(wrong.count)/\(out.count) online translations came back \(kinds): asking for them again on their own")
         var again = request
         again.context = nil
+        again.earlier = nil
         again.lines = wrong.map { request.lines[out[$0].index] }
         if let reply = try? await cloud.translate(again) {
             for redo in reply.lines where again.lines.indices.contains(redo.index) {
@@ -64,10 +70,53 @@ final class TranslationCoordinator {
                 let original = out[at].index
                 var fixed = redo
                 fixed.index = original
-                if problem(fixed) == nil { out[at] = fixed }
+                // Still too short, but less so: the more of the line, the better.
+                let partial: Set<TranslationCheck.Problem?> = [.tooShort, .dropsEarlier]
+                if problem(fixed) == nil || (partial.contains(problem(fixed)) && partial.contains(problem(out[at])) && fixed.meaning.count > out[at].meaning.count) {
+                    out[at] = fixed
+                }
+            }
+        }
+        // Still too short, or still without its start: the line asked for a sentence (or half)
+        // at a time, the meanings put together. Given "…would not focus on it. The Quran says:
+        // \"Ma Rabbim…", the open model kept answering the quote alone.
+        for at in out.indices where problem(out[at]) == .tooShort || problem(out[at]) == .dropsEarlier {
+            let pieces = TranslationCheck.pieces(of: request.lines[out[at].index])
+            guard pieces.count > 1 else {
+                print("[Undersong] a line still too short can't be asked for in pieces")
+                continue
+            }
+            var split = request
+            split.context = nil
+            split.earlier = nil
+            split.lines = pieces
+            guard let reply = try? await cloud.translate(split) else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: no answer")
+                continue
+            }
+            let parts = reply.lines.filter { pieces.indices.contains($0.index) }.sorted { $0.index < $1.index }
+            guard parts.count == pieces.count else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: \(parts.count) came back")
+                continue
+            }
+            var fixed = out[at]
+            fixed.meaning = parts.map(\.meaning).joined(separator: " ")
+            let spellings = parts.compactMap(\.transliteration)
+            if spellings.count == parts.count { fixed.transliteration = spellings.joined(separator: " ") }
+            if problem(fixed) == nil || fixed.meaning.count > out[at].meaning.count {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces")
+                out[at] = fixed
+            } else {
+                print("[Undersong] a line still too short was asked for in \(pieces.count) pieces: no longer for it")
             }
         }
         var lettered = 0, left = 0
+        // A word that slipped into another script, still: left out.
+        for at in out.indices where problem(out[at]) == .strayScript {
+            if let kept = TranslationCheck.withoutStrayWords(out[at].meaning, source: request.lines[out[at].index], target: request.target) {
+                out[at].meaning = kept
+            }
+        }
         for at in out.indices where problem(out[at]) == .romanised {
             if let native = TranslationCheck.inTargetLetters(out[at].meaning, target: request.target) {
                 out[at].meaning = native
@@ -384,7 +433,10 @@ struct CloudTranslator {
             urlRequest.setValue(token, forHTTPHeaderField: "X-Undersong-Token")
         }
         urlRequest.timeoutInterval = 30
-        urlRequest.httpBody = try JSONEncoder().encode(request)
+        // The earlier meanings are for checking the answer here, not for the server.
+        var body = request
+        body.earlier = nil
+        urlRequest.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await URLSession.shared.data(for: urlRequest)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw Failure.server(status) }

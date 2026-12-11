@@ -1,6 +1,6 @@
 # Pricing
 
-UnderSong Pro and Capiche Pro cost the same everywhere they're sold: **$4.99 a month or $34.99
+UnderSong Pro and Capiche Live Pro cost the same everywhere they're sold: **$4.99 a month or $34.99
 a year**, with **3 days free** on a first subscription. Some countries get a **regional price**
 in their own currency, roughly a third of the US price, close to what people there pay for
 similar apps.
@@ -54,7 +54,7 @@ already subscribed keep their old price until they change plan.
 2. On that list, change each storefront in the table to the nearest App Store price point.
    Apple only allows its own price steps, so ₹149 may come out as ₹149 or a step either side.
    Then Next › Confirm.
-3. Do the same for `com.undersong.pro.yearly` ($34.99), and then for Capiche's two
+3. Do the same for `com.undersong.pro.yearly` ($34.99), and then for Capiche Live's two
    subscriptions.
 4. The 3-day free trial is an **introductory offer** on each subscription (Free, 3 days). It
    applies in every storefront.

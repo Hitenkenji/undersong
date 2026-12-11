@@ -141,6 +141,18 @@ public enum Script: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// A line mostly in English letters with a clause in others ("Did you do it? इसमें हाथ
+    /// तो नहीं था?"): the script of the others, when there are at least `atLeast` of them.
+    public static func other(in text: String, than latin: Script = .latin, atLeast: Int = 6) -> Script? {
+        guard latin == .latin else { return nil }
+        let rest = String(String.UnicodeScalarView(text.unicodeScalars.filter { v in
+            !(v.isASCII || (0x00C0...0x024F).contains(v.value)) && CharacterSet.letters.contains(v)
+        }))
+        guard rest.unicodeScalars.count >= atLeast else { return nil }
+        let script = detect(in: rest)
+        return script == .latin ? nil : script
+    }
+
     /// Detects the dominant script of a string by counting letters per Unicode block.
     public static func detect(in text: String) -> Script {
         var counts: [Script: Int] = [:]
@@ -181,6 +193,28 @@ public enum Script: String, Codable, CaseIterable, Sendable {
 }
 
 extension SongLanguage {
+    /// Uzbek heard as Turkish: speech recognisers know Uzbek poorly and tag it "tr" (a talk
+    /// in Uzbek was taken for Turkish or Urdu, and translated as Turkish or Indonesian).
+    /// Uzbek's Latin letters have q, x, oʻ and gʻ, which Turkish's don't, and none of
+    /// Turkish's ç ş ğ ı ö ü. Uzbek written out as Turkish ("öyle bir şey") isn't caught.
+    public static func looksUzbek(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        guard !lower.contains(where: { "çşğıöü".contains($0) }) else { return false }
+        let words = lower.split(whereSeparator: { !$0.isLetter && !"'ʻʼ‘’".contains($0) })
+        guard words.count >= 3 else { return false }
+        return words.contains { word in
+            word.contains("q") || word.contains("x")
+                || ["o'", "g'", "oʻ", "gʻ", "o‘", "g‘", "oʼ", "gʼ", "o’", "g’"].contains(where: { word.contains($0) })
+                || uzbekWords.contains(String(word))
+        }
+    }
+
+    /// Common Uzbek words that Turkish doesn't have.
+    static let uzbekWords: Set<String> = [
+        "nima", "ikkita", "emas", "bilan", "uchun", "kerak", "ekan", "edi", "hozir", "juda", "endi", "keyin",
+        "ular", "menga", "senga", "sizga", "bizga", "shunday", "aytdi", "kechir", "kechirasiz", "rahmat",
+    ]
+
     /// Urdu and Hindi are one spoken language written two ways, and speech recognition
     /// tells them apart only by the odd word (Urdu speech is often named Hindi): either is
     /// written in the one the listener reads, the first of the two in their languages.

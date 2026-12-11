@@ -43,7 +43,7 @@ export const STRIPE_VERSION = "2025-03-31.basil";
 
 export const PRO_APPS: Record<string, { name: string; accent: string }> = {
   undersong: { name: "UnderSong", accent: "lyrics, karaoke and translations for every song" },
-  capiche: { name: "Capiche", accent: "live translated captions for every talk and video" },
+  capiche: { name: "Capiche Live", accent: "live translated captions for every talk and video" },
 };
 const PLANS = ["monthly", "yearly"] as const;
 type Plan = (typeof PLANS)[number];

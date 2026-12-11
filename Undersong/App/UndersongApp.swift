@@ -62,6 +62,15 @@ struct UndersongApp: App {
                     // singing online as a tester's phone does (UNDERSONG_SIM_ONLINE=0 to test without).
                     settings.recogniseSingingOnline = SimulatedPlay.environment["UNDERSONG_SIM_ONLINE"] != "0"
                 }
+                // Test plays: what Settings says is spoken and translated into, as in Capiche
+                // (UNDERSONG_SIM_SPOKEN=ur,hi, UNDERSONG_SIM_TARGET=en).
+                if let spoken = ProcessInfo.processInfo.environment["UNDERSONG_SIM_SPOKEN"] {
+                    let languages = spoken.split(separator: ",").compactMap { SongLanguage(rawValue: String($0)) }
+                    if !languages.isEmpty { settings.listeningLanguages = languages }
+                }
+                if let target = ProcessInfo.processInfo.environment["UNDERSONG_SIM_TARGET"].flatMap(SongLanguage.init(rawValue:)) {
+                    settings.targetLanguage = target
+                }
                 #endif
                 if settings.recogniseSingingOnline { CloudSinging.prewarm() }
                 if session == nil {

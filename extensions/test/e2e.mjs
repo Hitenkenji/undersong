@@ -78,7 +78,14 @@ async function waitFor(fn, ms = 15000) {
   // and dropped well away from the edges (near one, it settles against it).
   await page.evaluate(() => document.getElementById("v").pause());
   await page.waitForTimeout(400);
-  const before = await card.boundingBox();
+  // Once it's still (a new line's height eases in).
+  let before = await card.boundingBox();
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(100);
+    const now = await card.boundingBox();
+    if (now.x === before.x && now.y === before.y && now.height === before.height) break;
+    before = now;
+  }
   await page.mouse.move(before.x + 60, before.y + 16);
   await page.mouse.down();
   await page.mouse.move(300 + 60, 120 + 16, { steps: 8 });

@@ -16,7 +16,10 @@
   const YT = /(^|\.)youtube\.com$/.test(location.hostname);
   const send = (msg) => Promise.resolve(ext.runtime.sendMessage(msg)).catch(() => null);
   const clamp01 = (x) => Math.max(0, Math.min(1, x));
-  const clean = (t) => String(t || "").replace(/\s+/g, " ").trim();
+  // Chinese and Japanese without the spaces a recogniser can put between every character.
+  const CJK = "\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uff65";
+  const cjkGap = new RegExp(`([${CJK}])\\s+(?=[${CJK}])`, "g");
+  const clean = (t) => String(t || "").replace(/\s+/g, " ").replace(cjkGap, "$1").trim();
 
   let settings = { ...DEFAULT_SETTINGS };
   let view = null;
@@ -485,7 +488,41 @@
       if (i !== undefined && s.lines[i]) setTranslation(s.lines[i], t, tr);
     }
     if (s.translateError) { s.translateError = null; ui.setStatus(""); }
+    await askAgainIfRepeated(s, t, idx.map((i) => s.lines[i]), (line) => s.lines.slice(Math.max(0, s.lines.indexOf(line) - 3), s.lines.indexOf(line)));
     return true;
+  }
+
+  /**
+   * Talk: a line whose meaning carries one of the last few lines' meanings again, though it
+   * doesn't say their words again (the model, given them as context, translated one of them
+   * too), is asked for again on its own, without the lines before.
+   */
+  async function askAgainIfRepeated(s, t, lines, before) {
+    if (!talk) return;
+    const again = lines.filter((line) => {
+      if (line.tr?.target !== t || !line.tr.meaning) return false;
+      const earlier = before(line).filter((l) => !l.dropped && l.tr?.target === t && l.tr.meaning).reverse()
+        .map((l) => ({ source: l.text, meaning: l.tr.meaning }));
+      return TextKit.repeatsEarlier(line.tr.meaning, line.text, earlier) !== null;
+    });
+    if (!again.length) return;
+    const reply = await send({
+      type: "translate",
+      request: {
+        song: songRef(s),
+        target: t,
+        lines: again.map((l) => l.text.slice(0, 300)),
+        heard: again.every((l) => l.heard) || undefined,
+        speech: true,
+        includeNotes: false,
+        includePoetic: false,
+      },
+    });
+    if (!s.alive || reply?.error) return;
+    for (const tr of reply?.lines || []) {
+      const line = again[tr.index];
+      if (line && clean(tr.meaning) && line.tr?.target === t) setTranslation(line, t, tr);
+    }
   }
 
   function translationProblem(reply) {
@@ -544,6 +581,7 @@
     if (!s.alive) return;
     if (reply?.error) { line.asked = null; translationProblem(reply); return; }
     setTranslation(line, t, reply?.lines?.[0]);
+    await askAgainIfRepeated(s, t, [line], (l) => s.lines.filter((o) => o !== l && o.time <= l.time && !o.dropped).slice(-3));
   }
 
   // ---------- Drawing ----------

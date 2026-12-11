@@ -2,7 +2,7 @@
 # Wraps the Safari builds in the small Mac apps Safari installs extensions from, using Apple's
 # packager (Xcode 15 or later, on a Mac). Run from anywhere:
 #
-#   bash extensions/scripts/package-safari.sh          Mac apps for UnderSong and Capiche
+#   bash extensions/scripts/package-safari.sh          Mac apps for UnderSong and Capiche Live
 #   bash extensions/scripts/package-safari.sh --ios    iPhone and iPad apps too
 #
 # Each lands in extensions/safari/<App>/<App>.xcodeproj. Open it, choose your team under
@@ -20,7 +20,8 @@ tool=safari-web-extension-packager
 xcrun --find "$tool" >/dev/null 2>&1 || tool=safari-web-extension-converter   # its name before Xcode 16
 
 for app in undersong capiche; do
-  read -r name bundle < <(node --input-type=module -e "import { APPS } from './apps.mjs'; const a = APPS['$app']; console.log(a.name, a.bundleId)")
+  # The bundle id first: the name can have a space in it ("Capiche Live").
+  read -r bundle name < <(node --input-type=module -e "import { APPS } from './apps.mjs'; const a = APPS['$app']; console.log(a.bundleId, a.name)")
   echo "Packaging $name for Safari ($bundle)…"
   # shellcheck disable=SC2086
   xcrun "$tool" "dist/$app-safari" \
@@ -29,4 +30,4 @@ for app in undersong capiche; do
     --bundle-identifier "$bundle" \
     --swift --copy-resources --no-open --no-prompt --force $platforms
 done
-echo "Done: extensions/safari/UnderSong and extensions/safari/Capiche"
+echo "Done: extensions/safari/UnderSong and extensions/safari/Capiche Live"
