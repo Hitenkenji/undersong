@@ -9,6 +9,7 @@ struct PaywallView: View {
     let reason: Reason
     @Environment(SubscriptionStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: ProPlan = .yearly
     @State private var purchasing = false
 
@@ -18,47 +19,65 @@ struct PaywallView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     Image(systemName: "waveform.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
-                    Text(headline).font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
-                    Text(subhead).font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+                        .symbolEffect(.breathe, isActive: !reduceMotion)
+                        .riseIn()
+                    Group {
+                        Text(headline).font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+                        Text(subhead).font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+                    }
+                    .riseIn(delay: 0.06)
 
+                    // What Pro gives, one line after another.
                     VStack(alignment: .leading, spacing: 12) {
-                        feature("infinity", "Unlimited songs, every day")
-                        feature("pip", "Floating lyrics over any app")
-                        feature("platter.filled.top.iphone", "Lyrics on your Lock Screen and Dynamic Island")
-                        feature("arrow.down.circle", "Saved songs work offline")
-                        feature("text.book.closed", "Learn mode and cultural notes")
-                        feature("globe", "Translate into more than one language")
-                        feature("photo", "Share cards without a watermark")
+                        feature("infinity", "Unlimited songs, every day", 0)
+                        feature("pip", "Floating lyrics over any app", 1)
+                        feature("platter.filled.top.iphone", "Lyrics on your Lock Screen and Dynamic Island", 2)
+                        feature("arrow.down.circle", "Saved songs work offline", 3)
+                        feature("text.book.closed", "Learn mode and cultural notes", 4)
+                        feature("globe", "Translate into more than one language", 5)
+                        feature("photo", "Share cards without a watermark", 6)
                     }
                     .padding(20)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    .riseIn(delay: 0.12)
 
                     VStack(spacing: 10) {
                         planCard(.yearly, product: store.yearly)
                         planCard(.monthly, product: store.monthly)
                     }
+                    .riseIn(delay: 0.22)
 
                     Button {
                         Task { await buy() }
                     } label: {
-                        if purchasing { ProgressView().tint(Theme.midnight) } else { Text(ctaTitle) }
+                        ZStack {
+                            if purchasing {
+                                ProgressView().tint(Theme.midnight).transition(.scale(scale: 0.6).combined(with: .opacity))
+                            } else {
+                                Text(ctaTitle).transition(.opacity)
+                            }
+                        }
+                        .animation(Motion.snappy, value: purchasing)
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(purchasing || product == nil)
+                    .riseIn(delay: 0.28)
 
                     Text(smallPrint).font(.caption2).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
 
                     HStack(spacing: 18) {
                         Button("Restore") { Task { await store.restore(); if store.entitlement.isPro { dismiss() } } }
-                        Link("Terms", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                        Link("Privacy", destination: URL(string: "https://undersong.app/privacy")!)
+                        Link("Terms", destination: AppLinks.terms)
+                        Link("Privacy", destination: AppLinks.privacy)
                     }
                     .font(.footnote).foregroundStyle(Theme.softInk)
 
                     if let error = store.lastError {
                         Text(error).font(.caption).foregroundStyle(Theme.saffron)
+                            .transition(.reveal(reduceMotion: reduceMotion))
                     }
                 }
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: store.lastError)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
             }
@@ -83,7 +102,7 @@ struct PaywallView: View {
 
     private var headline: String {
         switch reason {
-        case .dailyLimit: "You've used today's free song"
+        case .dailyLimit: "You've used today's free songs"
         case .onboarding: "Try UnderSong Pro free for 3 days"
         case .upgrade: "UnderSong Pro"
         }
@@ -112,6 +131,7 @@ struct PaywallView: View {
         return Button { selected = plan } label: {
             HStack {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.softInk))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
@@ -134,8 +154,12 @@ struct PaywallView: View {
             .padding(16)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(0.08)), lineWidth: on ? 2 : 1))
+            // The chosen plan glows a little and sits forward.
+            .shadow(color: Theme.rose.opacity(on ? 0.3 : 0), radius: 14, y: 4)
+            .scaleEffect(on || reduceMotion ? 1 : 0.98)
+            .animation(Motion.snappy, value: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle(scale: 0.97))
         .sensoryFeedback(.selection, trigger: on)
     }
 
@@ -145,11 +169,12 @@ struct PaywallView: View {
         return "About " + monthly.formatted(product.priceFormatStyle) + " a month"
     }
 
-    private func feature(_ icon: String, _ text: String) -> some View {
+    private func feature(_ icon: String, _ text: String, _ index: Int) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
             Text(text).foregroundStyle(Theme.ink)
         }
+        .riseIn(delay: 0.16 + Double(index) * 0.04)
     }
 
     private func buy() async {

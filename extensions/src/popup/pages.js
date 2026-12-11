@@ -80,7 +80,9 @@ function planWords(st) {
   };
   return {
     kind: "Free",
-    text: st.freeLeft > 0 ? `${p.freePerDay} new ${APP.unit.one} a day. Today's is still yours.` : `Today's free ${APP.unit.one} is used. Another at midnight.`,
+    text: p.freePerDay !== 1
+      ? (st.freeLeft > 0 ? `${p.freePerDay} new ${APP.unit.many} a day, ${st.freeLeft} left today.` : `Today's free ${APP.unit.many} are used. More at midnight.`)
+      : st.freeLeft > 0 ? `1 new ${APP.unit.one} a day. Today's is still yours.` : `Today's free ${APP.unit.one} is used. Another at midnight.`,
     button: APP.browser === "safari" ? `Get Pro in the ${APP.name} app`
       : st.trialOffer > 0 ? `Try Pro free for ${st.trialOffer} days` : `Go Pro: unlimited for ${l.perMonth}/month`,
   };

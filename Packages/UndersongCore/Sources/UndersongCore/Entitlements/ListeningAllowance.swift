@@ -5,7 +5,7 @@ import Foundation
 ///
 /// * Pro and the trial: `proSecondsPerMonth` (20 hours) per calendar month, as fair use.
 /// * Free: `freeSecondsPerDay`. Capiche gives 10 minutes a day on top of its video a day.
-///   UnderSong gives none of its own, because its one song a day is already the limit.
+///   UnderSong gives none of its own, because its 3 songs a day are already the limit.
 /// * Captions and lyrics never count, and neither do the short clips that only check the
 ///   lyrics' timing. Only sound whose words are shown counts.
 ///

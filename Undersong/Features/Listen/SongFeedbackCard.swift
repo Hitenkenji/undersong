@@ -45,6 +45,7 @@ struct SongToRate: Identifiable, Equatable {
 /// "How were the lyrics?" after a song: a thumbs up, or a thumbs down with what went wrong.
 struct SongFeedbackCard: View {
     @Environment(LyricsSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let song: SongToRate
     @State private var down = false
     @State private var picked: Set<FeedbackIssue> = []
@@ -64,10 +65,12 @@ struct SongFeedbackCard: View {
         VStack(alignment: .leading, spacing: 12) {
             if offeringShare {
                 shareTiming
+                    .transition(.reveal(reduceMotion: reduceMotion))
             } else if sent {
                 Label("Thanks, that helps fix it.", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.accent)
+                    .transition(.reveal(reduceMotion: reduceMotion))
             } else {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -86,19 +89,23 @@ struct SongFeedbackCard: View {
                     HStack(spacing: 12) {
                         thumb("hand.thumbsup.fill", "Good") {
                             session.rateSong(song, good: true, issues: [], note: nil)
-                            if song.timing != nil { withAnimation { offeringShare = true } } else { finish() }
+                            if song.timing != nil { withAnimation(lineMotion) { offeringShare = true } } else { finish() }
                         }
-                        thumb("hand.thumbsdown.fill", "Had a problem") { withAnimation { down = true } }
+                        thumb("hand.thumbsdown.fill", "Had a problem") { withAnimation(lineMotion) { down = true } }
                     }
+                    .transition(.opacity)
                 } else {
-                    Text("What went wrong? (optional)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.cream)
-                    IssueChips(issues: issues, picked: $picked)
-                    TextField("Other: tell us exactly what was wrong", text: $other, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($typing)
-                        .padding(10)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(Theme.cream)
+                    Group {
+                        Text("What went wrong? (optional)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.cream)
+                        IssueChips(issues: issues, picked: $picked)
+                        TextField("Other: tell us exactly what was wrong", text: $other, axis: .vertical)
+                            .lineLimit(1...4)
+                            .focused($typing)
+                            .padding(10)
+                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Theme.cream)
+                    }
+                    .transition(.reveal(reduceMotion: reduceMotion))
                     HStack {
                         Button("Skip") { session.rateSong(song, good: false, issues: [], note: nil); finish() }
                             .foregroundStyle(Theme.softInk)
@@ -111,13 +118,26 @@ struct SongFeedbackCard: View {
                             Text("Send").font(.subheadline.weight(.bold)).padding(.horizontal, 18).padding(.vertical, 8)
                                 .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.midnight)
                         }
+                        .buttonStyle(PressableStyle())
                     }
+                    .transition(.reveal(reduceMotion: reduceMotion))
                 }
             }
         }
         .padding(16)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
+        .sensoryFeedback(.success, trigger: sent) { _, now in now }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: down) { _, now in now }
+        .sensoryFeedback(trigger: sharing) { _, now in
+            switch now {
+            case .done: return .success
+            case .failed: return .warning
+            default: return nil
+            }
+        }
     }
+
+    private var lineMotion: Animation { Motion.respecting(reduceMotion, Motion.line) }
 
     /// No lyrics site has this remix in time: Undersong worked its timing out by ear, and
     /// the listener can give it to LRCLIB so everyone after gets it straight away.
@@ -126,9 +146,11 @@ struct SongFeedbackCard: View {
         case .done:
             Label("Shared. Everyone who plays this remix now gets it in time.", systemImage: "checkmark.circle.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                .transition(.reveal(reduceMotion: reduceMotion))
         case .failed:
             Label("Couldn't share it this time.", systemImage: "exclamationmark.circle")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.softInk)
+                .transition(.reveal(reduceMotion: reduceMotion))
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text("Share this remix's timing?").font(.headline).foregroundStyle(Theme.cream)
@@ -136,25 +158,30 @@ struct SongFeedbackCard: View {
                     .font(.caption).foregroundStyle(Theme.softInk)
             }
             HStack {
-                Button("Not now") { offeringShare = false; finish() }
+                Button("Not now") { withAnimation(lineMotion) { offeringShare = false }; finish() }
                     .foregroundStyle(Theme.softInk)
                 Spacer()
                 Button {
                     sharing = .working
                     Task {
                         let ok = await session.shareTiming(song)
-                        withAnimation { sharing = ok ? .done : .failed }
+                        withAnimation(lineMotion) { sharing = ok ? .done : .failed }
                         try? await Task.sleep(for: .seconds(2.5))
                         session.dismissRating(song)
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        if sharing == .working { ProgressView().tint(Theme.midnight) }
+                        if sharing == .working {
+                            ProgressView().tint(Theme.midnight).transition(.scale(scale: 0.5).combined(with: .opacity))
+                        }
                         Text(sharing == .working ? "Sharing…" : "Share").font(.subheadline.weight(.bold))
+                            .contentTransition(.opacity)
                     }
                     .padding(.horizontal, 18).padding(.vertical, 8)
                     .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.midnight)
+                    .animation(Motion.snappy, value: sharing == .working)
                 }
+                .buttonStyle(PressableStyle())
                 .disabled(sharing == .working)
             }
         }
@@ -169,11 +196,12 @@ struct SongFeedbackCard: View {
                 .background(.white.opacity(0.1), in: Capsule())
                 .foregroundStyle(Theme.cream)
         }
+        .buttonStyle(PressableStyle())
     }
 
     private func finish() {
         typing = false
-        withAnimation { sent = true }
+        withAnimation(lineMotion) { sent = true }
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             session.dismissRating(song)
@@ -202,7 +230,10 @@ private struct IssueChips: View {
                         .padding(.horizontal, 6)
                         .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
                         .foregroundStyle(on ? Theme.midnight : Theme.cream)
+                        .animation(Motion.snappy, value: on)
                 }
+                .buttonStyle(PressableStyle(scale: 0.94))
+                .sensoryFeedback(.selection, trigger: on)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }

@@ -1,7 +1,8 @@
 // Free tier, trial and Pro for the browser extensions: the same rules as the iPhone app
 // (UndersongCore.UsagePolicy). Runs in the background so every tab sees one count.
 //
-// * Free: 1 new song (UnderSong) or video (Capiche) a day. Replays of it that day are free.
+// * Free: 3 new songs (UnderSong) or 1 video (Capiche) a day (APP.pricing.freePerDay).
+//   Replays that day are free.
 //   It's counted only after 30 s on screen, so a wrong song never uses up the day.
 // * Pro, monthly or yearly, bought with Stripe (backend/src/pro.ts). As in the app, a first
 //   subscription starts with a 3-day free trial. Pro and the trial: unlimited, with a fair-use

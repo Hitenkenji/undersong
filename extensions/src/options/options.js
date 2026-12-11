@@ -2,6 +2,7 @@
   const $ = (id) => document.getElementById(id);
   const talk = APP.mode === "talk";
   const p = APP.pricing;
+  const freeUnits = p.freePerDay === 1 ? APP.unit.one : APP.unit.many;
   let settings = await loadSettings();
 
   const flash = () => { $("saved").classList.add("show"); clearTimeout(flash.t); flash.t = setTimeout(() => $("saved").classList.remove("show"), 1200); };
@@ -17,10 +18,10 @@
       ? "Open a talk or lecture on YouTube or any video site. The card opens by itself, or click the Capiche Live button."
       : "Play a song on YouTube, Spotify, SoundCloud or any music site. The card opens by itself, or click the UnderSong button.";
     $("trial-note").textContent = p.installTrialDays
-      ? `Your ${p.installTrialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${APP.unit.one} a day stays free.`
+      ? `Your ${p.installTrialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${freeUnits} a day ${p.freePerDay === 1 ? "stays" : "stay"} free.`
       : APP.browser === "safari"
-        ? `${p.freePerDay} new ${APP.unit.one} a day is free. Pro, unlimited, comes with the ${APP.name} app.`
-        : `${p.freePerDay} new ${APP.unit.one} a day is free. Pro is unlimited, and starts with a ${p.trialDays}-day free trial.`;
+        ? `${p.freePerDay} new ${freeUnits} a day ${p.freePerDay === 1 ? "is" : "are"} free. Pro, unlimited, comes with the ${APP.name} app.`
+        : `${p.freePerDay} new ${freeUnits} a day ${p.freePerDay === 1 ? "is" : "are"} free. Pro is unlimited, and starts with a ${p.trialDays}-day free trial.`;
   }
 
   // ---------- Settings ----------
@@ -92,8 +93,8 @@
     $("plans").hidden = !sells;
     $("pro").hidden = !sells;
     $("plan-rules").textContent = sells
-      ? `Pro is unlimited on every site${listenRule("pro")}. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free)${listenRule("free")}.`
-      : `In Safari, Pro comes with the ${APP.name} app on your iPhone, iPad or Mac: subscribe in the app and it unlocks here too. Free: ${p.freePerDay} new ${APP.unit.one} a day.`;
+      ? `Pro is unlimited on every site${listenRule("pro")}. Free: ${p.freePerDay} new ${freeUnits} a day (it counts after 30 seconds on screen, and replays that day are free)${listenRule("free")}.`
+      : `In Safari, Pro comes with the ${APP.name} app on your iPhone, iPad or Mac: subscribe in the app and it unlocks here too. Free: ${p.freePerDay} new ${freeUnits} a day.`;
     $("pro").textContent = offer ? `Start ${offer}-day free trial` : `Subscribe: ${price}`;
     $("fine-print").textContent = !sells ? "" : offer
       ? `${offer} days free, then ${price}. Renews automatically: cancel any time in these settings, and you won't be charged if you cancel before the trial ends. Payment is handled by Stripe.`

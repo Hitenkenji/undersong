@@ -188,6 +188,7 @@ struct SecondaryButtonStyle: ButtonStyle {
     private struct Styled: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             // One line, shrinking a little rather than wrapping ("Tran-script"), so a row of
@@ -197,10 +198,17 @@ struct SecondaryButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .foregroundStyle(Theme.ink)
+                // Stop ↔ Listen, Float ↔ Docked: the icon morphs into the other.
+                .contentTransition(.symbolEffect(.replace))
                 .padding(.vertical, 12)
                 .padding(.horizontal, 18)
                 .background(.ultraThinMaterial, in: Capsule())
-                .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
+                .overlay(Capsule().fill(.white.opacity(configuration.isPressed ? 0.08 : 0)))
+                // Gives under the finger and springs back.
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+                .opacity(!isEnabled ? 0.4 : 1)
+                .animation(Motion.snappy, value: configuration.isPressed)
+                .animation(Motion.fade, value: isEnabled)
         }
     }
 }

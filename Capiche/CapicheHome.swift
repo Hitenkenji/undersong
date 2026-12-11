@@ -35,6 +35,7 @@ struct CapicheHome: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(LyricsPiPController.self) private var pip
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @State private var showTranscript = false
     @State private var showSettings = false
@@ -48,13 +49,13 @@ struct CapicheHome: View {
                 ScrollView {
                     VStack(spacing: 22) {
                         if session.isActive || session.lyrics != nil {
-                            LyricsCardView()
-                            controls
+                            LyricsCardView().transition(.card(reduceMotion: reduceMotion))
+                            controls.transition(.card(reduceMotion: reduceMotion))
                             // A video on this iPhone: its own sound, even with headphones in.
-                            ScreenReadingCard()
-                            floatingPreview
+                            ScreenReadingCard().transition(.card(reduceMotion: reduceMotion))
+                            floatingPreview.transition(.card(reduceMotion: reduceMotion))
                         } else {
-                            idle
+                            idle.transition(.card(reduceMotion: reduceMotion))
                         }
                         if case .failed(let message) = session.phase {
                             Text(message).font(.footnote).foregroundStyle(Theme.saffron).multilineTextAlignment(.center)
@@ -62,6 +63,8 @@ struct CapicheHome: View {
                     }
                     .padding(20)
                     .readableWidth()
+                    // Listening starting or stopping: the card and the orb move into place.
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: session.isActive || session.lyrics != nil)
                 }
             }
             .navigationTitle("Capiche Live")
@@ -88,12 +91,14 @@ struct CapicheHome: View {
                 }
                 Text("Tap to listen").font(.footnote.weight(.semibold)).foregroundStyle(Theme.softInk)
             }
+            .riseIn()
             VStack(spacing: 8) {
                 Text("Understand anything you hear").font(.title2.weight(.semibold)).foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.center)
                 Text("Talks, lectures, recitations and videos, written out as they're said and translated. Float it over any app.")
                     .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
             }
+            .riseIn(delay: 0.08)
             Button { showSettings = true } label: {
                 HStack(spacing: 6) {
                     Text(settings.listeningLanguages.first?.displayName ?? "Any language")
@@ -104,17 +109,20 @@ struct CapicheHome: View {
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.ultraThinMaterial, in: Capsule())
             }
+            .buttonStyle(PressableStyle())
             .foregroundStyle(Theme.ink)
+            .riseIn(delay: 0.14)
             Toggle(isOn: $settings.recogniseSingingOnline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sharper captions").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text("Short clips go to our server to be written out, then are deleted.")
+                    Text("Short clips go to our server and its speech services to be written out. We don't keep them.")
                         .font(.caption).foregroundStyle(Theme.softInk)
                 }
             }
             .padding(14)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            ScreenReadingCard()
+            .riseIn(delay: 0.2)
+            ScreenReadingCard().riseIn(delay: 0.26)
         }
     }
 
@@ -183,7 +191,7 @@ struct CapicheSettingsView: View {
                 Section {
                     Toggle("Sharper captions", isOn: $settings.recogniseSingingOnline)
                 } footer: {
-                    Text("Sends short audio clips to Capiche Live's server to be written out more accurately. Clips are deleted right after.")
+                    Text("Writes out what's said more accurately. \(OnlineHearing.disclosure)")
                 }
                 Section("Show") {
                     Toggle("Original words", isOn: $settings.showOriginal)
@@ -230,6 +238,13 @@ struct CapicheSettingsView: View {
                     }
                 } header: {
                     Text("Floating window")
+                }
+                Section {
+                    Link(destination: AppLinks.support) { Label("Help and support", systemImage: "questionmark.circle") }
+                    Link(destination: AppLinks.privacy) { Label("Privacy policy", systemImage: "lock.shield") }
+                    Link(destination: AppLinks.terms) { Label("Terms of use", systemImage: "doc.text") }
+                } footer: {
+                    Text("Translations are made by AI and can be wrong. Don't rely on them where a mistake matters, such as medical, legal or safety information.")
                 }
                 Section {
                     LabeledContent("Version", value: Self.version)

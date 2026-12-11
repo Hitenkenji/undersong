@@ -9,6 +9,7 @@ struct LyricsCardView: View {
     @State private var shareLine: LyricLine?
     @State private var showSources = false
     @State private var showCaptionsHowTo = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 14) {
@@ -16,10 +17,13 @@ struct LyricsCardView: View {
             if let part = session.mashupPart {
                 Label("Mashup · song \(part.index) of \(part.count)", systemImage: "music.note.list")
                     .font(.caption.weight(.semibold))
+                    .contentTransition(.numericText(value: Double(part.index)))
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(Theme.saffron.opacity(0.18), in: Capsule())
                     .foregroundStyle(Theme.ink)
                     .help(session.mashupTitles.joined(separator: " · "))
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .animation(Motion.snappy, value: part.index)
             }
             if session.captionsTip { captionsTip }
             if let status = cardStatus, session.currentLine != nil || session.isMusicBreak {
@@ -37,6 +41,7 @@ struct LyricsCardView: View {
                     .font(.caption)
                     .foregroundStyle(Theme.softInk)
                     .multilineTextAlignment(.center)
+                    .transition(.opacity)
             }
             if let line = session.currentLine {
                 VStack(spacing: 10) {
@@ -48,14 +53,18 @@ struct LyricsCardView: View {
                         Text(t)
                             .font(.system(size: 18 * settings.textScale, weight: .medium, design: .rounded))
                             .foregroundStyle(Theme.accent)
+                            .transition(.reveal(reduceMotion: reduceMotion))
                     }
                     if settings.showTranslation {
                         if let tr = line.translation {
+                            // The meaning comes into focus under the words when it arrives, and a
+                            // better one cross-fades over the first.
                             Text(tr)
                                 .font(.system(size: 19 * settings.textScale, weight: .regular, design: .rounded))
                                 .foregroundStyle(Theme.ink.opacity(0.88))
+                                .transition(.reveal(reduceMotion: reduceMotion))
                         } else if session.isTranslating {
-                            ProgressView().tint(Theme.saffron)
+                            TranslatingDots().transition(.opacity)
                         }
                         // The idiom or poetic image behind the line, when there is one (or, for
                         // an ayah a talk quoted, where it is in the Quran).
@@ -64,17 +73,19 @@ struct LyricsCardView: View {
                                 .font(.system(size: 14 * settings.textScale, design: .rounded))
                                 .foregroundStyle(Theme.softInk)
                                 .labelStyle(NoteLabelStyle())
+                                .transition(.reveal(reduceMotion: reduceMotion))
                         }
                     }
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .contentTransition(.opacity)
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: line.translation)
+                .animation(Motion.fade, value: line.text)
                 .id(line.id)
-                // Captions and ayahs run long: a line sliding up would pass over the header.
-                .transition(session.isCaptions ? .opacity
-                            : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                          removal: .move(edge: .top).combined(with: .opacity)))
+                // Captions and ayahs run long: a line sliding up would pass over the header,
+                // so they only come into focus where they are.
+                .transition(.line(rising: !session.isCaptions, reduceMotion: reduceMotion))
                 .contextMenu {
                     Button("Share this line", systemImage: "square.and.arrow.up") { shareLine = line }
                     Button("Copy", systemImage: "doc.on.doc") {
@@ -87,13 +98,15 @@ struct LyricsCardView: View {
                         .foregroundStyle(Theme.softInk.opacity(0.7))
                         .lineLimit(1)
                         .environment(\.layoutDirection, session.script.isRightToLeft ? .rightToLeft : .leftToRight)
+                        .id(next.id)
+                        .transition(.line(rising: true, reduceMotion: reduceMotion))
                 }
             } else if session.isMusicBreak {
                 MusicBreakView(countdown: session.breakCountdown, length: session.breakLength, next: session.nextLine,
                                script: session.script, size: 17 * settings.textScale)
                     .transition(.opacity)
             } else {
-                placeholder
+                placeholder.transition(.opacity)
             }
             // Captions: the words just said, faint, until the clearer line arrives.
             if let preview = session.livePreview {
@@ -135,6 +148,7 @@ struct LyricsCardView: View {
                     .font(.caption)
                     .foregroundStyle(Theme.softInk)
                     .transition(.opacity)
+                    .animation(Motion.fade, value: note)
             }
             if let error = session.translationError {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -147,7 +161,12 @@ struct LyricsCardView: View {
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous).strokeBorder(.white.opacity(0.08)))
-        .animation(.spring(duration: 0.45), value: session.position?.lineIndex)
+        // The card grows and shrinks smoothly as lines, translations and notes come and go.
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: session.position?.lineIndex)
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: session.isMusicBreak)
+        .animation(Motion.fade, value: session.livePreview == nil)
+        .animation(Motion.fade, value: session.captionsTip)
+        .animation(Motion.fade, value: session.shownPause)
         .sheet(item: $shareLine) { line in ShareCardSheet(line: line, song: session.song, script: session.script) }
         .sheet(isPresented: $showCaptionsHowTo) {
             NavigationStack { CaptionsHowToScreen(showsDone: true) }.presentationDetents([.medium, .large])
@@ -179,7 +198,7 @@ struct LyricsCardView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.saffron.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .transition(.opacity)
+        .transition(.card(reduceMotion: reduceMotion))
     }
 
     /// The song's name gets the width: the choices about it are in one menu, and where the
@@ -187,17 +206,24 @@ struct LyricsCardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                AsyncImage(url: session.artworkURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
-                        .overlay(Image(systemName: session.isCaptions ? "captions.bubble" : "music.note").foregroundStyle(Theme.ink))
+                // The cover fades in over its placeholder when it arrives.
+                AsyncImage(url: session.artworkURL, transaction: Transaction(animation: Motion.fade)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill().transition(.opacity.combined(with: .scale(scale: 1.1)))
+                    } else {
+                        RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.4))
+                            .overlay(Image(systemName: session.isCaptions ? "captions.bubble" : "music.note").foregroundStyle(Theme.ink))
+                    }
                 }
                 .frame(width: 40, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.shownTitle ?? session.waitingTitle).font(.headline).foregroundStyle(Theme.ink).lineLimit(2)
+                        .contentTransition(.opacity)
+                        .animation(Motion.fade, value: session.shownTitle ?? session.waitingTitle)
                     Text(session.captionsLanguages ?? session.song?.artist ?? "Play a song nearby").font(.subheadline).foregroundStyle(Theme.softInk).lineLimit(1)
+                        .contentTransition(.opacity)
+                        .animation(Motion.fade, value: session.captionsLanguages ?? session.song?.artist)
                     if let video = session.videoCredit {
                         Text(video).font(.caption2).foregroundStyle(Theme.softInk.opacity(0.8)).lineLimit(1)
                     }
@@ -275,6 +301,9 @@ struct LyricsCardView: View {
             Text(session.syncNudge == 0 ? "Timing" : String(format: "%+.2fs", session.syncNudge))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Theme.softInk)
+                // The digits roll to the new timing.
+                .contentTransition(.numericText(value: session.syncNudge))
+                .animation(Motion.snappy, value: session.syncNudge)
                 .onTapGesture(count: 2) { session.nudgeSync(by: -session.syncNudge) }
             Button { session.nudgeSync(by: 0.25) } label: {
                 Label("Earlier", systemImage: "forward.fill").labelStyle(.iconOnly)
@@ -296,7 +325,9 @@ struct LyricsCardView: View {
                 Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
             }
             if session.phase == .transcribing, !session.isCaptions {
-                if settings.useCommunityLyrics {
+                if !SharedStore.communityLyricsAllowed {
+                    HeardLyricsTip()
+                } else if settings.useCommunityLyrics {
                     Text("No lyrics found, so UnderSong is translating what it hears.")
                         .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
                 } else if session.song != nil {
@@ -395,6 +426,58 @@ struct NoteLabelStyle: LabelStyle {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             configuration.icon.foregroundStyle(Theme.saffron)
             configuration.title
+        }
+    }
+}
+
+/// A translation on its way: three soft dots that rise and fall in turn (still with
+/// Reduce Motion on). Plain repeating animations, so nothing is redrawn frame by frame.
+struct TranslatingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var up = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Theme.saffron)
+                    .frame(width: 7, height: 7)
+                    .opacity(reduceMotion ? 0.6 : up ? 0.85 : 0.35)
+                    .offset(y: up ? -3 : 0)
+                    .animation(.easeInOut(duration: 0.42).repeatForever(autoreverses: true).delay(Double(i) * 0.14), value: up)
+            }
+        }
+        .frame(height: 22)
+        .onAppear { if !reduceMotion { up = true } }
+        .accessibilityElement()
+        .accessibilityLabel("Translating")
+    }
+}
+
+/// The words are being written out as they're sung (this build has no lyrics library): how
+/// to get the best of it. Online hearing hears singing through music far better than the
+/// phone's own recogniser, so it's offered here, with what it sends, for the listener to
+/// choose.
+private struct HeardLyricsTip: View {
+    @Environment(UserSettings.self) private var settings
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if settings.recogniseSingingOnline {
+                Text("UnderSong writes out the words as they're sung and translates them. For the exact words, turn on the video's captions (CC).")
+                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+            } else {
+                Text("Your \(Device.name) hears singing over music poorly on its own. Hear the words online for much clearer lyrics, or turn on the video's captions (CC).")
+                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+                Button {
+                    settings.recogniseSingingOnline = true
+                } label: {
+                    Label("Hear the words online", systemImage: "waveform.badge.plus")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                Text(OnlineHearing.disclosure)
+                    .font(.caption2).foregroundStyle(Theme.softInk.opacity(0.7)).multilineTextAlignment(.center)
+            }
         }
     }
 }

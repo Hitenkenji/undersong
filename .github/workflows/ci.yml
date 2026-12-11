@@ -54,3 +54,6 @@ jobs:
       - run: >
           xcodebuild build -project Undersong.xcodeproj -scheme Undersong
           -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+      - run: >
+          xcodebuild build -project Undersong.xcodeproj -scheme Capiche
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO

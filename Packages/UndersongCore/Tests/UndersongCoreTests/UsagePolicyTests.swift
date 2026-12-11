@@ -13,9 +13,18 @@ final class UsagePolicyTests: XCTestCase {
         XCTAssertEqual(policy.decide(songKey: "a", entitlement: .free, uses: [], history: [], now: now), .allowed(willCount: true))
     }
 
-    func testSecondNewSongHitsLimitAndResetsAtLocalMidnight() {
-        let uses = [SongUse(songKey: "a", countedAt: now.addingTimeInterval(-3600))]
-        let d = policy.decide(songKey: "b", entitlement: .free, uses: uses, history: [], now: now)
+    func testThreeNewSongsADayAreFree() {
+        let one = [SongUse(songKey: "a", countedAt: now)]
+        XCTAssertEqual(policy.decide(songKey: "b", entitlement: .free, uses: one, history: [], now: now), .allowed(willCount: true))
+        let two = one + [SongUse(songKey: "b", countedAt: now)]
+        XCTAssertEqual(policy.decide(songKey: "c", entitlement: .free, uses: two, history: [], now: now), .allowed(willCount: true))
+        XCTAssertEqual(policy.freeSongsLeft(uses: [], now: now), 3)
+        XCTAssertEqual(policy.freeSongsLeft(uses: two, now: now), 1)
+    }
+
+    func testFourthNewSongHitsLimitAndResetsAtLocalMidnight() {
+        let uses = ["a", "b", "c"].map { SongUse(songKey: $0, countedAt: now.addingTimeInterval(-3600)) }
+        let d = policy.decide(songKey: "d", entitlement: .free, uses: uses, history: [], now: now)
         let midnight = ISO8601DateFormatter().date(from: "2026-11-23T05:00:00Z")!
         XCTAssertEqual(d, .limitReached(resetsAt: midnight))
     }
@@ -40,32 +49,33 @@ final class UsagePolicyTests: XCTestCase {
         }
     }
 
-    func testBonusSongsAreSpentAfterTheFreeOne() {
-        let free = [SongUse(songKey: "a", countedAt: now)]
-        XCTAssertEqual(policy.decide(songKey: "b", entitlement: .free, uses: free, history: [], now: now, bonus: 2), .allowed(willCount: true))
+    func testBonusSongsAreSpentAfterTheFreeOnes() {
+        let free = ["a", "b", "c"].map { SongUse(songKey: $0, countedAt: now) }
+        XCTAssertFalse(policy.spendsBonus(uses: Array(free.prefix(2)), now: now), "a free song is left")
+        XCTAssertEqual(policy.decide(songKey: "d", entitlement: .free, uses: free, history: [], now: now, bonus: 2), .allowed(willCount: true))
         XCTAssertTrue(policy.spendsBonus(uses: free, now: now))
         XCTAssertEqual(policy.freeSongsLeft(uses: free, now: now, bonus: 2), 2)
         // The bonus song spent doesn't use up another free one: the next one is decided by the bonus left.
-        let spent = free + [SongUse(songKey: "b", countedAt: now, usedBonus: true)]
-        XCTAssertEqual(policy.decide(songKey: "c", entitlement: .free, uses: spent, history: [], now: now, bonus: 1), .allowed(willCount: true))
-        if case .limitReached = policy.decide(songKey: "c", entitlement: .free, uses: spent, history: [], now: now, bonus: 0) {} else {
+        let spent = free + [SongUse(songKey: "d", countedAt: now, usedBonus: true)]
+        XCTAssertEqual(policy.decide(songKey: "e", entitlement: .free, uses: spent, history: [], now: now, bonus: 1), .allowed(willCount: true))
+        if case .limitReached = policy.decide(songKey: "e", entitlement: .free, uses: spent, history: [], now: now, bonus: 0) {} else {
             XCTFail("expected the limit once the bonus is spent")
         }
         XCTAssertFalse(policy.spendsBonus(uses: [], now: now))
-        XCTAssertEqual(policy.freeSongsLeft(uses: [], now: now, bonus: 5), 3, "at most 2 bonus songs a day")
+        XCTAssertEqual(policy.freeSongsLeft(uses: [], now: now, bonus: 5), 5, "3 free and at most 2 bonus songs a day")
     }
 
     func testAtMostTwoBonusSongsADay() {
-        let uses = [SongUse(songKey: "a", countedAt: now), SongUse(songKey: "b", countedAt: now, usedBonus: true),
-                    SongUse(songKey: "c", countedAt: now, usedBonus: true)]
-        if case .limitReached = policy.decide(songKey: "d", entitlement: .free, uses: uses, history: [], now: now, bonus: 6) {} else {
+        let uses = ["a", "b", "c"].map { SongUse(songKey: $0, countedAt: now) }
+            + [SongUse(songKey: "d", countedAt: now, usedBonus: true), SongUse(songKey: "e", countedAt: now, usedBonus: true)]
+        if case .limitReached = policy.decide(songKey: "f", entitlement: .free, uses: uses, history: [], now: now, bonus: 6) {} else {
             XCTFail("expected the daily limit with bonus songs left")
         }
         XCTAssertEqual(policy.freeSongsLeft(uses: uses, now: now, bonus: 6), 0)
         // Tomorrow they can be spent again.
         let tomorrow = now.addingTimeInterval(86_400)
-        XCTAssertEqual(policy.decide(songKey: "d", entitlement: .free, uses: uses, history: [], now: tomorrow, bonus: 6), .allowed(willCount: true))
-        XCTAssertEqual(policy.freeSongsLeft(uses: uses, now: tomorrow, bonus: 6), 3)
+        XCTAssertEqual(policy.decide(songKey: "f", entitlement: .free, uses: uses, history: [], now: tomorrow, bonus: 6), .allowed(willCount: true))
+        XCTAssertEqual(policy.freeSongsLeft(uses: uses, now: tomorrow, bonus: 6), 5)
     }
 
     func testOldUsesWithoutTheBonusFieldStillDecode() throws {

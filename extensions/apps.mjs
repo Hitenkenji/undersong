@@ -19,7 +19,7 @@ export const APPS = {
     // Pro is sold on the website for desktop browsers (no app store in between).
     privacyUrl: "https://undersong.app/privacy",
     // The same plan as the iPhone app (UsagePolicy, PaywallView).
-    pricing: { monthly: "$4.99", yearly: "$34.99", yearlyPerMonth: "$2.92", trialDays: 3, installTrialDays: 0, freePerDay: 1, freeListenMinutesPerDay: 0, proListenHoursPerMonth: 20 },
+    pricing: { monthly: "$4.99", yearly: "$34.99", yearlyPerMonth: "$2.92", trialDays: 3, installTrialDays: 0, freePerDay: 3, freeListenMinutesPerDay: 0, proListenHoursPerMonth: 20 },
     unit: { one: "song", many: "songs" },
     // Sites the overlay starts on by itself. On any other page it's one click on the toolbar
     // button (activeTab), so the extension never asks to read every site.

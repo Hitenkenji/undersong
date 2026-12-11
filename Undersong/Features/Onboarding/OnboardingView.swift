@@ -1,10 +1,11 @@
 import SwiftUI
 import UndersongCore
 
-/// Five screens: languages, a live demo, turning on captions, microphone permission, then
-/// the trial offer.
+/// Six screens: languages, a live demo, turning on captions, microphone permission, hearing
+/// the words online (the listener's choice), then the trial offer.
 struct OnboardingView: View {
     @Environment(UserSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
     @State private var showPaywall = false
 
@@ -16,10 +17,12 @@ struct OnboardingView: View {
                 LanguagesStep(onNext: { page = 2 }).tag(1)
                 DemoStep(onNext: { page = 3 }).tag(2)
                 CaptionsStep(onNext: { page = 4 }).tag(3)
-                MicrophoneStep(onNext: { showPaywall = true }).tag(4)
+                MicrophoneStep(onNext: { page = 5 }).tag(4)
+                OnlineHearingStep(onNext: { showPaywall = true }).tag(5)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
-            .animation(.easeInOut, value: page)
+            .animation(Motion.respecting(reduceMotion, .smooth(duration: 0.45)), value: page)
+            .sensoryFeedback(.selection, trigger: page)
         }
         .sheet(isPresented: $showPaywall, onDismiss: { settings.hasOnboarded = true }) {
             PaywallView(reason: .onboarding)
@@ -32,15 +35,22 @@ struct OnboardingView: View {
             Image(systemName: "waveform.circle.fill")
                 .font(.system(size: 96))
                 .foregroundStyle(Theme.accent)
+                .symbolEffect(.breathe, isActive: !reduceMotion)
                 .shadow(color: Theme.rose.opacity(0.6), radius: 30)
+                .riseIn()
             Text("UnderSong").font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(Theme.ink)
-            Text("Understand every word you sing.")
-                .font(.title3).foregroundStyle(Theme.ink.opacity(0.85)).multilineTextAlignment(.center)
-            Text("Translations and karaoke for songs in Urdu, Hindi, Spanish, Arabic, Farsi and more, floating over the apps you already use.")
-                .font(.body).foregroundStyle(Theme.ink.opacity(0.8)).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .riseIn(delay: 0.1)
+            Group {
+                Text("Understand every word you sing.")
+                    .font(.title3).foregroundStyle(Theme.ink.opacity(0.85)).multilineTextAlignment(.center)
+                Text("Translations and karaoke for songs in Urdu, Hindi, Spanish, Arabic, Farsi and more, floating over the apps you already use.")
+                    .font(.body).foregroundStyle(Theme.ink.opacity(0.8)).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .riseIn(delay: 0.2)
             Spacer()
             Button("Get started") { page = 1 }.buttonStyle(PrimaryButtonStyle())
+                .riseIn(delay: 0.32)
             Spacer().frame(height: 60)
         }
         // The same margins as the screens after it.
@@ -59,10 +69,13 @@ private struct LanguagesStep: View {
         // Continue, which stays put (laid out like the captions page, whose Continue works:
         // a page that is itself a scroll view didn't turn when Continue was tapped).
         VStack(alignment: .leading, spacing: 16) {
-            Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
-                .padding(.top, 24)
-            Text("Pick the languages of your music. UnderSong listens for these first.")
-                .foregroundStyle(Theme.softInk)
+            Group {
+                Text("What do you listen to?").font(.title.bold()).foregroundStyle(Theme.ink)
+                    .padding(.top, 24)
+                Text("Pick the languages of your music. UnderSong listens for these first.")
+                    .foregroundStyle(Theme.softInk)
+            }
+            .riseIn()
             HStack {
                 Text("Translate into").font(.headline).foregroundStyle(Theme.ink)
                 Spacer()
@@ -118,10 +131,15 @@ struct FlowChips: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .foregroundStyle(on ? Theme.midnight : Theme.ink)
                     .background {
-                        if on { Capsule().fill(Theme.accent) } else { Capsule().fill(.ultraThinMaterial) }
+                        if on {
+                            Capsule().fill(Theme.accent).transition(.scale(scale: 0.85).combined(with: .opacity))
+                        } else {
+                            Capsule().fill(.ultraThinMaterial)
+                        }
                     }
+                    .animation(Motion.snappy, value: on)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle(scale: 0.94))
                 .sensoryFeedback(.selection, trigger: on)
             }
         }
@@ -132,6 +150,7 @@ struct FlowChips: View {
 /// plays through the card to show what the app does before asking for anything.
 private struct DemoStep: View {
     let onNext: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var index = 0
     private let demo: [(String, String, String)] = [
         ("چاندنی رات میں تیری یاد آئی", "chaandni raat mein teri yaad aayi", "In the moonlit night, I thought of you"),
@@ -144,6 +163,7 @@ private struct DemoStep: View {
         VStack(spacing: 24) {
             Spacer()
             Text("See it in action").font(.title.bold()).foregroundStyle(Theme.ink)
+                .riseIn()
             VStack(spacing: 12) {
                 let line = demo[index]
                 Text(line.0).font(Theme.lyricFont(.nastaliq, size: 28, weight: .semibold))
@@ -153,11 +173,13 @@ private struct DemoStep: View {
                 Text(line.2).font(.system(.body, design: .rounded)).foregroundStyle(Theme.ink.opacity(0.85))
             }
             .id(index)
-            .transition(.push(from: .bottom))
+            // As the card shows a song's lines: each rises out of a soft blur.
+            .transition(.line(rising: true, reduceMotion: reduceMotion))
             .multilineTextAlignment(.center)
             .padding(24)
             .frame(maxWidth: .infinity)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardCorner))
+            .riseIn(delay: 0.1)
             Text("Original · Karaoke · Translation. Turn any layer on or off.")
                 .font(.footnote).foregroundStyle(Theme.softInk)
             Spacer()
@@ -166,7 +188,7 @@ private struct DemoStep: View {
         }
         .padding(.horizontal, 28)
         .readableWidth(560)
-        .onReceive(timer) { _ in withAnimation(.spring(duration: 0.6)) { index = (index + 1) % demo.count } }
+        .onReceive(timer) { _ in withAnimation(Motion.respecting(reduceMotion, Motion.line)) { index = (index + 1) % demo.count } }
     }
 }
 
@@ -178,9 +200,13 @@ private struct CaptionsStep: View {
         VStack(spacing: 20) {
             Spacer(minLength: 20)
             Image(systemName: "captions.bubble.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
-            Text("Turn on captions").font(.title.bold()).foregroundStyle(Theme.ink)
-            Text("When a YouTube video has closed captions, UnderSong reads them off the screen and translates them. They're the exact words as sung, so the lyrics are as accurate as they get.")
-                .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+                .riseIn()
+            Group {
+                Text("Turn on captions").font(.title.bold()).foregroundStyle(Theme.ink)
+                Text("When a YouTube video has closed captions, UnderSong reads them off the screen and translates them. They're the exact words as sung, so the lyrics are as accurate as they get.")
+                    .font(.subheadline).foregroundStyle(Theme.softInk).multilineTextAlignment(.center)
+            }
+            .riseIn(delay: 0.08)
             ScrollView {
                 CaptionsHowToView(compact: true)
                     .padding(18)
@@ -196,18 +222,22 @@ private struct CaptionsStep: View {
 
 private struct MicrophoneStep: View {
     let onNext: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asked = false
 
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
             Image(systemName: "mic.circle.fill").font(.system(size: 80)).foregroundStyle(Theme.accent)
+                .symbolEffect(.breathe, isActive: !reduceMotion)
+                .riseIn()
             Text("UnderSong listens to the music").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+                .riseIn(delay: 0.08)
             VStack(alignment: .leading, spacing: 14) {
-                point("waveform", "It hears the song through the microphone to find it and keep the words in time.")
-                point("lock.shield", "Nothing it hears is recorded or kept. To name a song, Shazam gets a fingerprint of the sound, not the sound itself.")
-                point("stop.circle", "It only listens while you ask it to, and stops when the music stops.")
-                point("headphones", "With headphones the mic can't hear the song. Use Apple Music or paste the lyrics instead.")
+                point("waveform", "It hears the song through the microphone to find it and keep the words in time.").riseIn(delay: 0.14)
+                point("lock.shield", "UnderSong doesn't record or keep what it hears. To name a song, Shazam gets a fingerprint of the sound, not the sound itself.").riseIn(delay: 0.19)
+                point("stop.circle", "It only listens while you ask it to, and stops when the music stops.").riseIn(delay: 0.24)
+                point("headphones", "With headphones the mic can't hear the song. Use Apple Music or paste the lyrics instead.").riseIn(delay: 0.29)
             }
             Spacer()
             Button(asked ? "Continue" : "Allow microphone") {
@@ -231,6 +261,55 @@ private struct MicrophoneStep: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
             Text(text).foregroundStyle(Theme.softInk)
+        }
+    }
+}
+
+/// Hearing the sung words online: far clearer than the phone alone, and it sends clips of
+/// the music to UnderSong's server and Google, so it's the listener's choice, asked here
+/// with what it sends (and changeable in Settings).
+private struct OnlineHearingStep: View {
+    @Environment(UserSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Image(systemName: "waveform.badge.magnifyingglass").font(.system(size: 72)).foregroundStyle(Theme.accent)
+                .symbolEffect(.breathe, isActive: !reduceMotion)
+                .riseIn()
+            Text("Hear every word").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+                .riseIn(delay: 0.08)
+            VStack(alignment: .leading, spacing: 14) {
+                point("text.quote", "When a video has no captions, UnderSong writes out the words as they're sung. Online, it hears them through the music far more clearly, remixes and mashups too.")
+                    .riseIn(delay: 0.14)
+                point("network", OnlineHearing.disclosure).riseIn(delay: 0.19)
+                point("switch.2", "You can turn this off any time in Settings.").riseIn(delay: 0.24)
+            }
+            Spacer()
+            VStack(spacing: 12) {
+                Button("Hear the words online") {
+                    settings.recogniseSingingOnline = true
+                    onNext()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button("Only on this \(Device.name)") {
+                    settings.recogniseSingingOnline = false
+                    onNext()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
+        .readableWidth(560)
+    }
+
+    private func point(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
+            Text(text).foregroundStyle(Theme.softInk).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

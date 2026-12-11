@@ -70,10 +70,10 @@ table to these exact amounts. Play takes any amount, so they can match the table
 
 | | Free | Pro (and the trial) |
 |---|---|---|
-| Songs (UnderSong) | 1 new song a day; replays that day are free | Unlimited (fair use: 50 new a day) |
+| Songs (UnderSong) | 3 new songs a day; replays that day are free | Unlimited (fair use: 50 new a day) |
 | Videos (Capiche) | 1 new video a day | Unlimited (fair use: 50 new a day) |
 | Captions and lyrics | Included | Included, unlimited |
-| Listening to the sound (videos with no captions or lyrics) | UnderSong: within its song a day. Capiche: 10 minutes a day | Up to 20 hours a month (fair use) |
+| Listening to the sound (videos with no captions or lyrics) | UnderSong: within its 3 songs a day. Capiche: 10 minutes a day | Up to 20 hours a month (fair use) |
 
 Listening is limited because each clip of sound is written out online, and that's the costly
 part of running the apps. Captions and lyrics cost almost nothing, so they never count. The

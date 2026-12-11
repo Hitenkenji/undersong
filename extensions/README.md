@@ -70,8 +70,8 @@ clips in a row don't match the lyrics, it switches to the video's captions or it
 
 These are the same as the iPhone app's (all of it is in `docs/PRICING.md`):
 
-- **Free:** 1 new song (UnderSong) or video (Capiche) a day. It counts after 30 s on screen, and
-  replays that day are free.
+- **Free:** 3 new songs (UnderSong) or 1 video (Capiche) a day. Each counts after 30 s on
+  screen, and replays that day are free.
 - **Pro:** $4.99 a month or $34.99 a year, and unlimited (fair use is 50 new a day). A first
   subscription starts with a 3-day free trial.
 - **Regional prices:** India, Pakistan, Bangladesh, Nepal, Sri Lanka, Egypt, Morocco, Türkiye,

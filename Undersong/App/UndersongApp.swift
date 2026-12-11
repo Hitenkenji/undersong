@@ -109,11 +109,13 @@ struct RootView: View {
     var body: some View {
         Group {
             if settings.hasOnboarded {
-                MainTabs()
+                MainTabs().transition(.opacity)
             } else {
-                OnboardingView()
+                OnboardingView().transition(.opacity)
             }
         }
+        // Onboarding done: the app fades in behind the closing trial sheet.
+        .animation(.easeInOut(duration: 0.45), value: settings.hasOnboarded)
         .onAppear { session.attach(modelContext: modelContext) }
     }
 }
@@ -142,6 +144,9 @@ struct MainTabs: View {
             dock.video = nil
         }
         .environment(dock)
+        .sensoryFeedback(.selection, trigger: page)
+        // So the first switch to Watch (its search field) doesn't stall.
+        .prewarmsTextInput()
         .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
         #if DEBUG
         .task { await runTestSwitches() }

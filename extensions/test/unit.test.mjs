@@ -273,7 +273,7 @@ test("plan: listening to the sound has its own allowance", async () => {
   assert.equal(gate.resetsAt, new Date(2027, 0, 1).getTime(), "until the 1st");
   assert.equal((await Plan.listen(6, new Date(2027, 0, 1, 9).getTime())).allowed, true, "a new month");
 
-  // UnderSong's free tier has no minutes of its own (its one song a day is the limit).
+  // UnderSong's free tier has no minutes of its own (its songs a day are the limit).
   Object.assign(APP.pricing, { freeListenMinutesPerDay: 0 });
   await Plan.setPro(null);
   store.plan.listen = { day: new Date(2026, 11, 8).getTime(), today: 5000, month: "2026-12", monthTotal: 5000 };
