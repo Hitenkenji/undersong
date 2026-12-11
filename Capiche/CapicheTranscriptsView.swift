@@ -30,7 +30,7 @@ struct CapicheTranscriptsView: View {
                     ContentUnavailableView {
                         Label("No transcripts yet", systemImage: "text.alignleft")
                     } description: {
-                        Text("Everything Capiche writes out is saved here line by line, as it's said.")
+                        Text("Everything Capiche Live writes out is saved here line by line, as it's said.")
                     }
                 } else {
                     List {

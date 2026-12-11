@@ -23,7 +23,7 @@ struct CapicheGettingReady: View {
                 }
                 .scrollDisabled(true)
             }
-            .navigationTitle("Capiche")
+            .navigationTitle("Capiche Live")
             .toolbarTitleDisplayMode(.inline)
         }
     }
@@ -67,7 +67,7 @@ struct CapicheHome: View {
                     .animation(Motion.respecting(reduceMotion, Motion.line), value: session.isActive || session.lyrics != nil)
                 }
             }
-            .navigationTitle("Capiche")
+            .navigationTitle("Capiche Live")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -191,7 +191,7 @@ struct CapicheSettingsView: View {
                 Section {
                     Toggle("Sharper captions", isOn: $settings.recogniseSingingOnline)
                 } footer: {
-                    Text("Sends short audio clips to Capiche's server to be written out more accurately. Clips are deleted right after.")
+                    Text("Sends short audio clips to Capiche Live's server to be written out more accurately. Clips are deleted right after.")
                 }
                 Section("Show") {
                     Toggle("Original words", isOn: $settings.showOriginal)
@@ -213,7 +213,7 @@ struct CapicheSettingsView: View {
                 } header: {
                     Text("Quran")
                 } footer: {
-                    Text("When the Quran is recited, Capiche shows the surah ayah by ayah in the mushaf's script, with a trusted translation (Mufti Taqi Usmani's in English and Urdu).")
+                    Text("When the Quran is recited, Capiche Live shows the surah ayah by ayah in the mushaf's script, with a trusted translation (Mufti Taqi Usmani's in English and Urdu).")
                 }
                 Section {
                     VStack(alignment: .leading) {

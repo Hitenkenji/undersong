@@ -319,8 +319,8 @@ struct CapicheWatchView: View {
                     if session.isActive {
                         Text(session.statusLine ?? "Listening…").font(.subheadline).foregroundStyle(Theme.softInk)
                         Text(session.micRefused
-                             ? "Capiche can't use the microphone, so only a video's own captions are written out. To caption the rest, turn the microphone on in Settings › Capiche."
-                             : "Capiche hears the video through the speaker: keep the sound up. With headphones in, start screen reading below so it hears the video's own sound.")
+                             ? "Capiche Live can't use the microphone, so only a video's own captions are written out. To caption the rest, turn the microphone on in Settings › Capiche Live."
+                             : "Capiche Live hears the video through the speaker: keep the sound up. With headphones in, start screen reading below so it hears the video's own sound.")
                             .font(.caption).foregroundStyle(Theme.softInk.opacity(0.8))
                     }
                 }
