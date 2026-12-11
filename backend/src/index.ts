@@ -1253,7 +1253,11 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     if (/^[a-z]{2}$/.test(language)) input.language = language;
     // The words the song is expected to have (when the app already knows it): through a remix's
     // beat, Whisper hears faint singing far better when it knows the vocabulary.
-    const prompt = (url.searchParams.get("prompt") || "").slice(0, 400).trim();
+    // Talk: what was said just before, as Whisper's own long-form transcription does (it
+    // conditions each window on the text before it). Names, terms and the language's spelling
+    // carry over from line to line instead of being guessed afresh in every short clip.
+    const said = talk ? (url.searchParams.get("before") || "").slice(-200).trim() : "";
+    const prompt = (url.searchParams.get("prompt") || "").slice(0, 400).trim() || said;
     if (prompt) input.initial_prompt = prompt;
     const out = (await env.AI.run(WHISPER_MODEL as any, input as any)) as any;
     // When each word (or at least each phrase) was sung, in seconds into the clip: the app
@@ -1285,6 +1289,12 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
     const probability = out?.transcription_info?.language_probability;
     let kept = { text, words, segments };
     if (context > 0) kept = afterLeadIn(text, words, segments, context);
+    // Over silence or noise, Whisper can say the line before back: that wasn't said in this
+    // clip. (Checked after the lead-in is left out, where the line before really is heard.)
+    if (said && echoesPrompt(kept.text, said)) {
+      kept = { text: "", words: [], segments: [] };
+      dropped++;
+    }
     return json({ ...kept, language: out?.transcription_info?.language || language || null,
       languageProbability: typeof probability === "number" ? probability : null, dropped, engine: "whisper",
       ...(scribeSkipped ? { scribeSkipped } : {}) });
@@ -1306,6 +1316,23 @@ function afterLeadIn(text: string, words: { w: string; s: number; e: number }[],
   }
   const kept = segments.filter((x) => x.s >= context - 0.3);
   return { text: kept.map((x) => x.t).join(joiner).trim(), words: [], segments: kept };
+}
+
+/** Whether Whisper's answer is the line it was given, said back: all of it (or all but a word
+ *  at its ends, for a longer answer) a run of that line's words in their order. */
+function echoesPrompt(text: string, prompt: string): boolean {
+  const norm = (x: string) => x.toLowerCase().replace(/[\p{P}\p{S}]/gu, " ").split(/\s+/).filter(Boolean);
+  const heard = norm(text);
+  if (heard.length < 3) return false;
+  const given = ` ${norm(prompt).join(" ")} `;
+  // A short answer must be all the line's; a longer one may drift a word at an end.
+  const least = heard.length <= 5 ? heard.length : Math.ceil(heard.length * 0.8);
+  for (let n = heard.length; n >= least; n--) {
+    for (let i = 0; i + n <= heard.length; i++) {
+      if (given.includes(` ${heard.slice(i, i + n).join(" ")} `)) return true;
+    }
+  }
+  return false;
 }
 
 /** Phrases Whisper invents on music without words: YouTube sign-offs, subtitle credits. */
