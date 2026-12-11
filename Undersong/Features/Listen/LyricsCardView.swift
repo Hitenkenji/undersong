@@ -429,24 +429,25 @@ struct NoteLabelStyle: LabelStyle {
 }
 
 /// A translation on its way: three soft dots that rise and fall in turn (still with
-/// Reduce Motion on).
+/// Reduce Motion on). Plain repeating animations, so nothing is redrawn frame by frame.
 struct TranslatingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var up = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { i in
-                    let wave = reduceMotion ? 0.5 : (sin((t * 2.4 - Double(i) * 0.5) * .pi) + 1) / 2
-                    Circle()
-                        .fill(Theme.saffron.opacity(0.35 + 0.5 * wave))
-                        .frame(width: 7, height: 7)
-                        .offset(y: -3 * wave)
-                }
+        HStack(spacing: 6) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Theme.saffron)
+                    .frame(width: 7, height: 7)
+                    .opacity(reduceMotion ? 0.6 : up ? 0.85 : 0.35)
+                    .offset(y: up ? -3 : 0)
+                    .animation(.easeInOut(duration: 0.42).repeatForever(autoreverses: true).delay(Double(i) * 0.14), value: up)
             }
-            .frame(height: 22)
         }
+        .frame(height: 22)
+        .onAppear { if !reduceMotion { up = true } }
+        .accessibilityElement()
         .accessibilityLabel("Translating")
     }
 }

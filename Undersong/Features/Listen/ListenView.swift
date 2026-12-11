@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UndersongCore
 
 /// Home screen: one big glowing button, then the lyrics card once a song is found.
@@ -193,21 +194,90 @@ struct ListenOrb: View {
 
     /// Three rings that leave the orb one after another and fade as they widen.
     private var ripples: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            ZStack {
-                ForEach(0..<3, id: \.self) { i in
-                    let phase = (t / 3.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                    Circle()
-                        .strokeBorder(Theme.accent, lineWidth: 1.5)
-                        .frame(width: 150, height: 150)
-                        .scaleEffect(1 + phase * 0.42)
-                        .opacity(0.45 * (1 - phase))
-                }
-            }
+        RippleRings(colors: [UIColor(Theme.saffron), UIColor(Theme.rose)], diameter: 150, spread: 1.42, period: 3.6)
+            .frame(width: 220, height: 220)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The orb's rings, drawn and moved by Core Animation, which runs them outside the app:
+/// redrawn by SwiftUI thirty times a second they kept an idle screen at 40% CPU; this way
+/// they cost next to nothing.
+private struct RippleRings: UIViewRepresentable {
+    let colors: [UIColor]
+    let diameter: CGFloat
+    let spread: CGFloat
+    let period: CFTimeInterval
+
+    func makeUIView(context: Context) -> RippleView {
+        RippleView(colors: colors, diameter: diameter, spread: spread, period: period)
+    }
+
+    func updateUIView(_ view: RippleView, context: Context) {}
+
+    final class RippleView: UIView {
+        private let gradient = CAGradientLayer()
+        private let replicator = CAReplicatorLayer()
+        private let ring = CAShapeLayer()
+        private let spread: CGFloat
+        private let period: CFTimeInterval
+
+        init(colors: [UIColor], diameter: CGFloat, spread: CGFloat, period: CFTimeInterval) {
+            self.spread = spread
+            self.period = period
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            // One ring, copied three times a third of a period apart, shows the gradient
+            // through it (the orb's own saffron to rose).
+            ring.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            ring.path = UIBezierPath(ovalIn: ring.bounds.insetBy(dx: 0.75, dy: 0.75)).cgPath
+            ring.fillColor = nil
+            ring.strokeColor = UIColor.white.cgColor
+            ring.lineWidth = 1.5
+            ring.opacity = 0
+            replicator.instanceCount = 3
+            replicator.instanceDelay = period / 3
+            replicator.addSublayer(ring)
+            gradient.colors = colors.map(\.cgColor)
+            gradient.startPoint = CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1, y: 0.5)
+            gradient.mask = replicator
+            layer.addSublayer(gradient)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradient.frame = bounds
+            replicator.frame = bounds
+            ring.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+
+        /// Started when on screen, taken off when not.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            ring.removeAnimation(forKey: "ripple")
+            guard window != nil else { return }
+            let widen = CABasicAnimation(keyPath: "transform.scale")
+            widen.fromValue = 1
+            widen.toValue = spread
+            widen.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.45
+            fade.toValue = 0
+            let ripple = CAAnimationGroup()
+            ripple.animations = [widen, fade]
+            ripple.duration = period
+            ripple.repeatCount = .infinity
+            ripple.isRemovedOnCompletion = false
+            ring.add(ripple, forKey: "ripple")
+        }
     }
 }
 
