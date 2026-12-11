@@ -8,6 +8,7 @@ struct KaraokeFullView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// When the listener last scrolled by hand: following pauses for a while after.
     @State private var scrolledAt: Date = .distantPast
     @State private var now = Date()
@@ -34,6 +35,8 @@ struct KaraokeFullView: View {
     }
 
     var body: some View {
+        // Read here, for the rows' scroll effect (which runs apart from the view).
+        let still = reduceMotion
         ZStack(alignment: .top) {
             GlowBackground()
             ScrollViewReader { proxy in
@@ -43,6 +46,13 @@ struct KaraokeFullView: View {
                         ForEach(session.lyrics?.lines ?? []) { line in
                             row(session.display(line)).id(line.id)
                                 .contentShape(Rectangle())
+                                // Lines ease out of view at the edges instead of being cut off.
+                                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                    content
+                                        .opacity(phase.isIdentity ? 1 : 0.35)
+                                        .scaleEffect(phase.isIdentity || still ? 1 : 0.97)
+                                        .blur(radius: phase.isIdentity || still ? 0 : 1.2)
+                                }
                                 // Out of sync? Tap the line being sung to jump there.
                                 .onTapGesture(count: 2) {
                                     session.placeAt(line: line.id)
@@ -66,7 +76,7 @@ struct KaraokeFullView: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .id(Self.liveID)
-                            .transition(.opacity)
+                            .transition(.reveal(reduceMotion: reduceMotion))
                         }
                         if let credit = session.lyricsCredit {
                             Text(credit).font(.caption).foregroundStyle(Theme.softInk.opacity(0.7)).padding(.top, 12)
@@ -82,6 +92,9 @@ struct KaraokeFullView: View {
                     }
                     .padding(.horizontal, 24)
                     .readableWidth(760)
+                    // A new line (captions arrive one after another) eases in and the lines
+                    // above make room, rather than the whole block jumping at once.
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: session.lyrics?.lines.count)
                 }
                 .scrollIndicators(.hidden)
                 .onScrollPhaseChange { _, phase in
@@ -111,9 +124,11 @@ struct KaraokeFullView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .padding(.bottom, 30)
-                        .transition(.opacity)
+                        .transition(.card(reduceMotion: reduceMotion))
                     }
                 }
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: following)
+                .animation(Motion.respecting(reduceMotion, Motion.line), value: session.livePreview == nil)
             }
             if !embedded { closeBar }
         }
@@ -135,13 +150,27 @@ struct KaraokeFullView: View {
                     UIPasteboard.general.string = wholeSong
                     copied = true
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.headline)
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(.tint)
+                        .padding(12).background(.ultraThinMaterial, in: Circle())
                 }
-                .accessibilityLabel("Copy the lyrics with their translation")
+                .buttonStyle(PressableStyle(scale: 0.9))
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+                // The tick stays a moment, then it's ready to copy again.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(Motion.snappy) { copied = false }
+                }
+                .animation(Motion.snappy, value: copied)
+                .accessibilityLabel(copied ? "Copied" : "Copy the lyrics with their translation")
                 Spacer()
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+                    Image(systemName: "xmark").font(.headline).foregroundStyle(.tint).padding(12).background(.ultraThinMaterial, in: Circle())
                 }
+                .buttonStyle(PressableStyle(scale: 0.9))
                 .accessibilityLabel("Close")
             }
             .padding()
@@ -200,6 +229,7 @@ struct KaraokeFullView: View {
             if settings.showTranslation, let tr = line.translation {
                 Text(tr).font(.system(size: (current ? 18 : 14) * settings.textScale, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(current ? 0.9 : 0.4))
+                    .contentTransition(.opacity)
             }
             // An ayah a talk quoted: where it is in the Quran.
             if let note = line.note, note.hasPrefix("Quran ") {
@@ -210,7 +240,11 @@ struct KaraokeFullView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .scaleEffect(current ? 1 : 0.96)
-        .animation(.spring(duration: 0.4), value: current)
+        .scaleEffect(current || reduceMotion ? 1 : 0.96)
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: current)
+        // A caption line growing or being rewritten in place, and its meaning arriving or
+        // catching up: the words blend over rather than snapping.
+        .animation(Motion.fade, value: line.text)
+        .animation(Motion.fade, value: line.translation)
     }
 }

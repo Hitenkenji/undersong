@@ -91,6 +91,8 @@ targets:
   Capiche:
     type: application
     platform: iOS
+    # Its own scheme, so CI builds Capiche's own screens too.
+    scheme: {}
     sources:
       - path: Undersong
         excludes: ["App/UndersongApp.swift", "Resources/**"]
