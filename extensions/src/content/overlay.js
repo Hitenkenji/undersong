@@ -261,6 +261,9 @@
       const text =
         st.kind === "pro" ? `${APP.name} Pro: unlimited ${unit.many}.`
         : st.kind === "trial" ? `Free trial: ${st.trialDaysLeft} day${st.trialDaysLeft === 1 ? "" : "s"} left, everything unlocked.`
+        : APP.pricing.freePerDay !== 1
+          ? (st.freeLeft > 0 ? `Free: ${APP.pricing.freePerDay} new ${unit.many} a day, ${st.freeLeft} left today.`
+            : `Free: today's ${unit.many} are used. More at midnight.`)
         : st.freeLeft > 0 ? `Free: 1 new ${unit.one} a day. Today's is still yours.`
         : `Free: today's ${unit.one} is used. A new one at midnight.`;
       $(".plan .text").textContent = text;
