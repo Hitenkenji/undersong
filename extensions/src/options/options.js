@@ -14,7 +14,7 @@
       ? "Live translated captions for talks, lectures and videos, over the page you're watching."
       : "Every song's lyrics, translated and spelled out for singing along, floating over the page you're on.";
     $("step1").textContent = talk
-      ? "Open a talk or lecture on YouTube or any video site. The card opens by itself, or click the Capiche button."
+      ? "Open a talk or lecture on YouTube or any video site. The card opens by itself, or click the Capiche Live button."
       : "Play a song on YouTube, Spotify, SoundCloud or any music site. The card opens by itself, or click the UnderSong button.";
     $("trial-note").textContent = `Your ${p.trialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${APP.unit.one} a day stays free.`;
   }
