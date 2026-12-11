@@ -95,8 +95,15 @@ body.options { padding: 40px 20px 80px; }
 .steps div { background: rgba(0, 0, 0, 0.18); border-radius: 14px; padding: 12px; font-size: 12.5px; color: var(--soft); }
 .steps b { display: block; color: var(--ink); margin-bottom: 4px; }
 .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.plan-card { position: relative; border-radius: 16px; padding: 16px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line); display: grid; gap: 4px; }
-.plan-card.best { border-color: transparent; background: linear-gradient(#1d1840, #1d1840) padding-box, var(--accent) border-box; border: 1.5px solid transparent; }
+.plan-card { position: relative; border-radius: 16px; padding: 16px; background: rgba(0, 0, 0, 0.2); border: 1.5px solid var(--line); display: grid; gap: 4px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.plan-card:hover { border-color: rgba(255, 255, 255, 0.25); }
+.plan-card.on { border-color: transparent; background: linear-gradient(#1d1840, #1d1840) padding-box, var(--accent) border-box; }
+.plan-card:focus-visible { outline: 2px solid #ffa83d; outline-offset: 2px; }
+.code { font: 700 15px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.06em; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); white-space: nowrap; }
+#manage .btn.small { white-space: nowrap; flex: none; }
+#plan-rules { margin: 12px 0; }
+details summary { cursor: pointer; color: var(--soft); font-size: 13px; margin-top: 12px; }
+#plan-state:empty, #fine-print:empty { display: none; }
 .plan-card .price { font-size: 24px; font-weight: 800; }
 .plan-card .tag { position: absolute; top: -10px; right: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent); color: #1a1230; font-size: 11px; font-weight: 800; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }

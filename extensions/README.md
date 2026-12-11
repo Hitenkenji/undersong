@@ -68,29 +68,60 @@ clips in a row don't match the lyrics, it switches to the video's captions or it
 
 ## Plans
 
-The same as the iPhone app: a 3-day free trial of everything from install, then 3 new songs
-(UnderSong) or 1 video (Capiche) a day for free, counted after 30 s on screen, replays that day
-free. Pro is $4.99 a month or $34.99 a year, unlimited (fair use 50 new a day). In Safari
-inside the iPhone app, the app's own subscription counts (native messaging).
+These are the same as the iPhone app's (all of it is in `docs/PRICING.md`):
 
-### Selling Pro (to do before the store listings)
+- **Free:** 3 new songs (UnderSong) or 1 video (Capiche) a day. Each counts after 30 s on
+  screen, and replays that day are free.
+- **Pro:** $4.99 a month or $34.99 a year, and unlimited (fair use is 50 new a day). A first
+  subscription starts with a 3-day free trial.
+- **Regional prices:** India, Pakistan, Bangladesh, Nepal, Sri Lanka, Egypt, Morocco, Türkiye,
+  Indonesia and Malaysia pay a local price in their own currency (`backend/src/prices.json`).
+  The settings page shows each browser its country's price.
+- **Listening to the sound** (a video with no captions, or a song with no lyrics) has its own
+  allowance. Pro gets up to 20 hours a month. Capiche's free tier gets 10 minutes a day on top
+  of its video. Captions, lyrics, and the clips that check lyrics' timing never count. These
+  amounts are `proListenHoursPerMonth` and `freeListenMinutesPerDay` in `apps.mjs`.
+- **Safari:** inside the iPhone, iPad or Mac app, the app's own subscription counts (through
+  native messaging).
+- **Trial from install:** `installTrialDays` in `apps.mjs` can add a no-card trial that starts
+  when the extension is installed. It's 0 now, so, as in the app, the only trial is the one
+  that comes with a subscription.
 
-Browser stores don't sell subscriptions, so desktop Pro needs a web checkout (Stripe, Paddle or
-ExtensionPay) at `proUrl` in `apps.mjs`. The extension already has the hook: `Plan.setPro()` in
-`src/lib/plan.js` records `{ plan, until }`. What's missing is a way to confirm a purchase, for
-example a `/v1/license` endpoint on the API that the checkout's webhook fills and the extension
-asks with the buyer's email or code. Until then every listener gets the trial and the free tier.
+### Selling Pro with Stripe
+
+Browser stores don't sell subscriptions, so Chrome and Firefox sell Pro with Stripe Checkout,
+through the API (`backend/src/pro.ts`):
+
+1. "Start 3-day free trial" on the settings page (the popup and the overlay's Go Pro open it)
+   asks `POST /v1/pro/checkout` for a Checkout page for the plan picked, and opens it.
+2. Stripe sends the buyer back to `/v1/pro/done`, which links the subscription to this
+   browser's private install id and shows a **Pro code**. Stripe's webhook
+   (`/v1/stripe/webhook`) does the same, and keeps it up to date: renewals, plan changes,
+   cancellations, failed cards.
+3. The extension sees the done page load and asks `GET /v1/pro/status`; the settings page also
+   checks every few seconds while the checkout is open. After that it checks every 6 hours,
+   and when a paid period runs out.
+4. "Manage subscription" opens Stripe's customer portal (cancel, switch monthly/yearly, card,
+   invoices). The Pro code unlocks the same app in up to 10 other browsers.
+
+Safari is part of the App Store app, so it has no Stripe buttons (App Review 3.1.1); it takes
+a Pro code, as 3.1.3(b) allows for a subscription bought on another platform. Setting up Stripe:
+see `docs/SETUP.md`, "Pro in Chrome and Firefox (Stripe)".
 
 ## Tests
 
 ```bash
 node --test extensions/test/unit.test.mjs   # titles, matching, sentences, LRC, clips, plans
 node extensions/test/e2e.mjs                # both Chrome builds in Chromium against a mock API
+node --test backend/test/pro.test.mjs       # Pro's API and the Stripe setup script, against a fake Stripe
 ```
 
 The end-to-end test plays `test/mock-server.mjs`'s pages: a talk with captions, one with only
 sound, and a song with lyrics. It checks the overlay opens, translates, follows the sound,
-drags, remembers its place, changes transparency, and asks for Pro past the free tier.
+drags, remembers its place, changes transparency, and asks for Pro past the free tier. Then it
+buys Pro through a fake Stripe (the real `backend/src/pro.ts` and setup script): the trial
+starts, the settings page unlocks by itself, the portal opens, a second browser unlocks with
+the Pro code, and a cancelled plan goes back to free.
 `--shots <dir>` saves screenshots.
 
 ## Store checklist
@@ -101,4 +132,6 @@ drags, remembers its place, changes transparency, and asks for Pro past the free
   `data_collection_permissions: websiteContent` (captions and sound clips go to the API).
 - Safari: archive the Xcode project from `package-safari.sh` and submit to the Mac App Store.
 - All: a privacy policy at `privacyUrl` saying clips and caption text are sent to be translated
-  and are not stored, and that lyrics come from LRCLIB straight to the browser.
+  and are not stored, that lyrics come from LRCLIB straight to the browser, and that Stripe
+  handles payments (the API keeps only a random install id, the Pro code and the plan's dates).
+- Pro: switch Stripe to live mode first (`docs/SETUP.md`, "Going live").
