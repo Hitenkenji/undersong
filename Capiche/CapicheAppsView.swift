@@ -47,6 +47,7 @@ struct CapicheAppsView: View {
     @Environment(LyricsSession.self) private var session
     @Environment(UserSettings.self) private var settings
     @Environment(LyricsPiPController.self) private var pip
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Whether this tab is the one showing (it hosts the floating window's preview then).
     var isShown: Bool
     /// A YouTube link pasted here: played in Watch.
@@ -64,20 +65,27 @@ struct CapicheAppsView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Tap an app: it opens with what's said written out and translated in a floating window over it.")
                             .font(.subheadline).foregroundStyle(Theme.softInk)
+                            .riseIn()
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            ForEach(MediaApp.all) { app in
+                            ForEach(Array(MediaApp.all.enumerated()), id: \.element.id) { index, app in
                                 Button { Task { await open(app) } } label: { tile(app) }
-                                    .buttonStyle(.plain)
-                                    .disabled(opening != nil)
+                                    .buttonStyle(PressableStyle())
+                                    // The one opening stays bright; the rest wait, dimmed.
+                                    .disabled(opening != nil && opening != app.id)
+                                    // The tiles arrive one after another, row by row.
+                                    .riseIn(delay: 0.05 + Double(index) * 0.035)
                             }
                         }
-                        linkField
+                        linkField.riseIn(delay: 0.35)
                         if let message {
                             Text(message).font(.footnote).foregroundStyle(Theme.saffron)
+                                .transition(.reveal(reduceMotion: reduceMotion))
                         }
-                        if session.isActive { listening }
+                        if session.isActive { listening.transition(.card(reduceMotion: reduceMotion)) }
                         preview
                     }
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: message)
+                    .animation(Motion.respecting(reduceMotion, Motion.line), value: session.isActive)
                     .padding(20)
                     .readableWidth()
                 }
@@ -98,10 +106,13 @@ struct CapicheAppsView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.color.opacity(0.9)).frame(width: 38, height: 38)
                 if opening == app.id {
                     ProgressView().tint(.white)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else {
                     Image(systemName: app.symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
+            .animation(Motion.snappy, value: opening == app.id)
             Text(app.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                 .lineLimit(2).minimumScaleFactor(0.8)
             Spacer(minLength: 0)

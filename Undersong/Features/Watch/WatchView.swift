@@ -12,6 +12,7 @@ struct WatchView: View {
     @State private var results: [EmbeddedVideo] = []
     @State private var searching = false
     @State private var message: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var playing: EmbeddedVideo? { dock.video }
     private var player: YouTubePlayer { dock.player }
 
@@ -120,13 +121,15 @@ struct WatchView: View {
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit { Task { await search() } }
-                if searching { ProgressView() }
+                if searching { ProgressView().transition(.scale(scale: 0.6).combined(with: .opacity)) }
             }
+            .animation(Motion.snappy, value: searching)
             .padding(12)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal)
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Theme.softInk).padding(.horizontal)
+                    .transition(.reveal(reduceMotion: reduceMotion))
             }
             if results.isEmpty {
                 // Nothing searched yet: what this is for, near the search field rather than at
@@ -140,6 +143,8 @@ struct WatchView: View {
                     }
                     .padding(.horizontal, 32)
                     .padding(.top, 48)
+                    .riseIn()
+                    .transition(.card(reduceMotion: reduceMotion))
                 }
                 Spacer()
             } else {
@@ -149,18 +154,25 @@ struct WatchView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .transition(.card(reduceMotion: reduceMotion))
             }
         }
+        // Results, a message and the empty state come and go softly, not in a jump.
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: results.map(\.id))
+        .animation(Motion.respecting(reduceMotion, Motion.line), value: message)
         .padding(.top, 8)
         .readableWidth()
     }
 
     private func row(_ video: EmbeddedVideo) -> some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: video.thumbnail)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color.black.opacity(0.3)
+            // Thumbnails fade in as they load.
+            AsyncImage(url: URL(string: video.thumbnail), transaction: Transaction(animation: Motion.fade)) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill().transition(.opacity)
+                } else {
+                    Color.black.opacity(0.3)
+                }
             }
             // YouTube's smallest for a thumbnail that starts a video: 120 by 70.
             .frame(width: 124, height: 70)
