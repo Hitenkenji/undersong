@@ -2,10 +2,10 @@ import Foundation
 import UIKit
 
 /// The app's name in messages people see: the shared code builds both UnderSong (songs)
-/// and Capiche (captions and translation for anything said).
+/// and Capiche Live (captions and translation for anything said).
 enum AppBrand {
     #if CAPICHE
-    static let name = "Capiche"
+    static let name = "Capiche Live"
     /// Its screen broadcast extension, for the system's Screen Broadcast sheet.
     static let broadcastExtension = "com.capiche.app.broadcast"
     #else

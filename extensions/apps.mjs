@@ -33,8 +33,8 @@ export const APPS = {
   },
   capiche: {
     id: "capiche",
-    name: "Capiche",
-    storeName: "Capiche: Live Translated Captions",
+    name: "Capiche Live",
+    storeName: "Capiche Live: Translated Captions",
     description:
       "Live translated captions for talks, lectures and videos, Urdu Islamic lectures and Quran quotes included, in a movable overlay.",
     // "talk": captions of speech, never lyrics.
@@ -43,8 +43,9 @@ export const APPS = {
     geckoId: "browser@capiche.app",
     bundleId: "com.capiche.app.browser",
     shortcut: "Alt+Shift+C",
-    proUrl: "https://capiche.app/pro",
-    privacyUrl: "https://capiche.app/privacy",
+    // capichelive.app: capiche.app belongs to someone else.
+    proUrl: "https://capichelive.app/pro",
+    privacyUrl: "https://capichelive.app/privacy",
     pricing: { monthly: "$4.99", yearly: "$34.99", yearlyPerMonth: "$2.92", trialDays: 3, freePerDay: 1 },
     unit: { one: "video", many: "videos" },
     sites: [

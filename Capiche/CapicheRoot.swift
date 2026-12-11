@@ -89,7 +89,7 @@ enum CapicheLauncher {
             await session.start(captions: true, title: title)
             guard session.isActive else {
                 if case .failed(let message) = session.phase { return message }
-                return "Capiche couldn't start listening. Try again in a moment."
+                return "Capiche Live couldn't start listening. Try again in a moment."
             }
         }
         // The window opens while Capiche is still on screen (iOS asks for that), then it
