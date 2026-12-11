@@ -89,7 +89,8 @@ struct ListenView: View {
             .riseIn(delay: 0.08)
             if !subscriptions.entitlement.isPro {
                 let left = usage.freeSongsLeft()
-                Text(left > 1 ? "\(left) free songs today, with your rewards" : left == 1 ? "1 free song today" : "Today's free songs are used. Songs in your library are always free.")
+                Text(left == 0 ? "Today's free songs are used. Songs in your library are always free."
+                     : "\(left) free song\(left == 1 ? "" : "s") left today\(usage.bonusSongs > 0 ? ", with your rewards" : "")")
                     .font(.footnote).foregroundStyle(Theme.softInk)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.ultraThinMaterial, in: Capsule())

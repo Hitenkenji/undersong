@@ -145,6 +145,8 @@ struct MainTabs: View {
         }
         .environment(dock)
         .sensoryFeedback(.selection, trigger: page)
+        // So the first switch to Watch (its search field) doesn't stall.
+        .prewarmsTextInput()
         .sheet(isPresented: $session.showPaywall) { PaywallView(reason: session.paywallReason) }
         #if DEBUG
         .task { await runTestSwitches() }

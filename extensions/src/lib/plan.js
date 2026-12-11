@@ -2,7 +2,8 @@
 // (UndersongCore.UsagePolicy). Runs in the background so every tab sees one count.
 //
 // * A 3-day free trial of everything starts when the extension is installed.
-// * Free: 1 new song (UnderSong) or video (Capiche) a day. Replays of it that day are free.
+// * Free: 3 new songs (UnderSong) or 1 video (Capiche) a day (APP.pricing.freePerDay).
+//   Replays that day are free.
 //   It's counted only after 30 s on screen, so a wrong song never uses up the day.
 // * Pro (monthly or yearly) and the trial: unlimited, with a fair-use cap of 50 new a day.
 (() => {

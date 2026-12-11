@@ -9,6 +9,16 @@ enum SharedStore {
     #endif
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
+    /// Whether this build may look up community lyrics (LRCLIB, lyrics.ovh): test builds only
+    /// (UNDERSONG_COMMUNITY_LYRICS in project.yml). They aren't licensed, so App Store builds
+    /// take a song's words from the video's own captions and from the singing instead.
+    static let communityLyricsAllowed = (Bundle.main.object(forInfoDictionaryKey: "UndersongCommunityLyrics") as? String) == "1"
+
+    /// The listener's community lyrics switch, where the build allows them (on by default).
+    static var communityLyricsOn: Bool {
+        communityLyricsAllowed && (defaults.object(forKey: Key.communityLyrics) as? Bool ?? true)
+    }
+
     /// A random id made once on this phone, never tied to the listener: lets the server tell
     /// two phones' submissions apart (two timings agreeing must come from two phones).
     static var installID: String {

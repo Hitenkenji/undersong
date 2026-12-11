@@ -25,7 +25,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 "isPro": SharedStore.isPro,
                 "targetLanguage": defaults.string(forKey: SharedStore.Key.targetLanguage) ?? "en",
                 "romanizationStyle": defaults.string(forKey: SharedStore.Key.romanizationStyle) ?? "casual",
-                "communityLyrics": defaults.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true,
+                "communityLyrics": SharedStore.communityLyricsOn,
+                "communityLyricsAvailable": SharedStore.communityLyricsAllowed,
             ]
 
         case "romanize":
@@ -36,7 +37,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                     "script": Script.detect(in: lines.prefix(8).joined(separator: " ")).rawValue]
 
         case "useSong":
-            // Same free-tier rule as the app: one new song a day across app and Safari.
+            // Same free-tier rule as the app: the day's free songs are shared by app and Safari.
             let key = message["key"] as? String ?? ""
             let policy = UsagePolicy()
             var uses = (defaults.data(forKey: "songUses")).flatMap { try? JSONDecoder().decode([SongUse].self, from: $0) } ?? []

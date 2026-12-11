@@ -67,8 +67,8 @@ struct PaywallView: View {
 
                     HStack(spacing: 18) {
                         Button("Restore") { Task { await store.restore(); if store.entitlement.isPro { dismiss() } } }
-                        Link("Terms", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                        Link("Privacy", destination: URL(string: "https://undersong.app/privacy")!)
+                        Link("Terms", destination: AppLinks.terms)
+                        Link("Privacy", destination: AppLinks.privacy)
                     }
                     .font(.footnote).foregroundStyle(Theme.softInk)
 
@@ -102,7 +102,7 @@ struct PaywallView: View {
 
     private var headline: String {
         switch reason {
-        case .dailyLimit: "You've used today's free song"
+        case .dailyLimit: "You've used today's free songs"
         case .onboarding: "Try UnderSong Pro free for 3 days"
         case .upgrade: "UnderSong Pro"
         }

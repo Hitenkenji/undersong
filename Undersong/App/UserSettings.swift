@@ -16,8 +16,14 @@ final class UserSettings {
     var showOriginal: Bool { didSet { store.set(showOriginal, forKey: "showOriginal") } }
     var showTranslation: Bool { didSet { store.set(showTranslation, forKey: "showTranslation") } }
     var showKaraoke: Bool { didSet { store.set(showKaraoke, forKey: "showKaraoke") } }
-    /// Opt-in per the free lyrics strategy: fetch synced lyrics from LRCLIB on this device.
-    var useCommunityLyrics: Bool { didSet { store.set(useCommunityLyrics, forKey: SharedStore.Key.communityLyrics) } }
+    /// The listener's switch for community lyrics (synced lyrics from LRCLIB, fetched on this
+    /// device). Only test builds have them (see `SharedStore.communityLyricsAllowed`).
+    var communityLyricsChoice: Bool { didSet { store.set(communityLyricsChoice, forKey: SharedStore.Key.communityLyrics) } }
+    /// Whether community lyrics are looked up: the listener's choice, where the build allows them.
+    var useCommunityLyrics: Bool {
+        get { SharedStore.communityLyricsAllowed && communityLyricsChoice }
+        set { communityLyricsChoice = newValue }
+    }
     /// Send short clips to Undersong's backend so Whisper can hear the sung words
     /// (mashups, unknown songs). Off by default: otherwise audio never leaves the phone.
     var recogniseSingingOnline: Bool { didSet { store.set(recogniseSingingOnline, forKey: "recogniseSingingOnline") } }
@@ -81,7 +87,7 @@ final class UserSettings {
         showOriginal = d.object(forKey: "showOriginal") as? Bool ?? true
         showTranslation = d.object(forKey: "showTranslation") as? Bool ?? true
         showKaraoke = d.object(forKey: "showKaraoke") as? Bool ?? true
-        useCommunityLyrics = d.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true
+        communityLyricsChoice = d.object(forKey: SharedStore.Key.communityLyrics) as? Bool ?? true
         recogniseSingingOnline = d.bool(forKey: "recogniseSingingOnline")
         cardStyle = d.string(forKey: "cardStyle").flatMap(CardStyle.init(rawValue:)) ?? .glass
         textScale = d.object(forKey: "textScale") as? Double ?? 1

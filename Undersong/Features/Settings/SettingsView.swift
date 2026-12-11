@@ -109,12 +109,14 @@ struct SettingsView: View {
                         Text("\"As written\" keeps each song's own alphabet. Or show Hindi songs in Urdu letters, Urdu songs in Hindi letters, and so on: the words stay the same, only the letters change. You can also switch from the lyrics card.")
                     }
 
-                    Section {
-                        Toggle("Use community lyrics (LRCLIB)", isOn: $settings.useCommunityLyrics)
-                    } header: {
-                        Text("Lyrics sources")
-                    } footer: {
-                        Text("When on, your \(Device.name) looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
+                    if SharedStore.communityLyricsAllowed {
+                        Section {
+                            Toggle("Use community lyrics (LRCLIB)", isOn: $settings.useCommunityLyrics)
+                        } header: {
+                            Text("Lyrics sources")
+                        } footer: {
+                            Text("Test builds only. When on, your \(Device.name) looks up synced lyrics from LRCLIB, a free community database, for better accuracy and timing. UnderSong's servers never store lyrics. When off, UnderSong translates what it hears.")
+                        }
                     }
 
                     Section {
@@ -140,9 +142,9 @@ struct SettingsView: View {
                     }
 
                     Section {
-                        Toggle("Recognise singing online", isOn: $settings.recogniseSingingOnline)
+                        Toggle("Hear the words online", isOn: $settings.recogniseSingingOnline)
                     } footer: {
-                        Text("For mashups and songs UnderSong can't name: while it's finding the song, short clips of the music go to UnderSong's server, where a speech model writes down the sung words. Clips aren't kept. Off: no clips leave your \(Device.name).")
+                        Text("Writes out the sung words far more clearly than your \(Device.name) can alone, and follows remixes and mashups. \(OnlineHearing.disclosure) Off: no clips leave your \(Device.name).")
                     }
 
                     Section("UnderSong Pro") {
@@ -156,9 +158,16 @@ struct SettingsView: View {
                     }
 
                     Section("Privacy") {
-                        Label("Nothing UnderSong hears is recorded or kept.", systemImage: "lock.shield")
+                        Label("UnderSong doesn't record or keep what it hears.", systemImage: "lock.shield")
                         Label("Your library and translations stay on this device.", systemImage: "iphone")
-                        Link("Privacy policy", destination: URL(string: "https://undersong.app/privacy")!)
+                        Link("Privacy policy", destination: AppLinks.privacy)
+                    }
+
+                    Section {
+                        Link(destination: AppLinks.support) { Label("Help and support", systemImage: "questionmark.circle") }
+                        Link(destination: AppLinks.terms) { Label("Terms of use", systemImage: "doc.text") }
+                    } footer: {
+                        Text("Translations are made by AI and can be wrong, and words written out from the singing may not match the official lyrics.")
                     }
 
                     #if DEBUG
@@ -198,7 +207,7 @@ struct SettingsView: View {
 
     private var planLabel: String {
         switch store.entitlement {
-        case .free: "Free · 1 song a day"
+        case .free: "Free · \(UsagePolicy().freeSongsPerDay) songs a day"
         case .trial(let ends): "Trial until \(ends.formatted(date: .abbreviated, time: .shortened))"
         case .pro(let plan, _): plan == .yearly ? "Pro Yearly" : "Pro Monthly"
         }

@@ -137,7 +137,8 @@
     ui.setPlan(planStatus);
     if (gate && gate.allowed === false) {
       s.blocked = true;
-      ui.setStatus(`You've had today's free ${APP.unit.one}. Go Pro for unlimited ${APP.unit.many}, or come back tomorrow.`, { action: { label: "Go Pro", kind: "pro" } });
+      const free = APP.pricing.freePerDay === 1 ? APP.unit.one : APP.unit.many;
+      ui.setStatus(`You've had today's free ${free}. Go Pro for unlimited ${APP.unit.many}, or come back tomorrow.`, { action: { label: "Go Pro", kind: "pro" } });
       return;
     }
     if (talk) await startCaptions(s);

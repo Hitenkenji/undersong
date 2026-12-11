@@ -325,7 +325,9 @@ struct LyricsCardView: View {
                 Text(placeholderText).font(.title3.weight(.medium)).foregroundStyle(Theme.softInk)
             }
             if session.phase == .transcribing, !session.isCaptions {
-                if settings.useCommunityLyrics {
+                if !SharedStore.communityLyricsAllowed {
+                    HeardLyricsTip()
+                } else if settings.useCommunityLyrics {
                     Text("No lyrics found, so UnderSong is translating what it hears.")
                         .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
                 } else if session.song != nil {
@@ -449,5 +451,33 @@ struct TranslatingDots: View {
         .onAppear { if !reduceMotion { up = true } }
         .accessibilityElement()
         .accessibilityLabel("Translating")
+    }
+}
+
+/// The words are being written out as they're sung (this build has no lyrics library): how
+/// to get the best of it. Online hearing hears singing through music far better than the
+/// phone's own recogniser, so it's offered here, with what it sends, for the listener to
+/// choose.
+private struct HeardLyricsTip: View {
+    @Environment(UserSettings.self) private var settings
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if settings.recogniseSingingOnline {
+                Text("UnderSong writes out the words as they're sung and translates them. For the exact words, turn on the video's captions (CC).")
+                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+            } else {
+                Text("Your \(Device.name) hears singing over music poorly on its own. Hear the words online for much clearer lyrics, or turn on the video's captions (CC).")
+                    .font(.footnote).foregroundStyle(Theme.softInk.opacity(0.8)).multilineTextAlignment(.center)
+                Button {
+                    settings.recogniseSingingOnline = true
+                } label: {
+                    Label("Hear the words online", systemImage: "waveform.badge.plus")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                Text(OnlineHearing.disclosure)
+                    .font(.caption2).foregroundStyle(Theme.softInk.opacity(0.7)).multilineTextAlignment(.center)
+            }
+        }
     }
 }

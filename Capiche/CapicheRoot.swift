@@ -44,6 +44,8 @@ struct CapicheRoot: View {
         }
         .environment(dock)
         .sensoryFeedback(.selection, trigger: tab)
+        // So the first switch to Watch (a search field and a paste button) doesn't stall.
+        .prewarmsTextInput()
         .onAppear {
             session.attach(modelContext: modelContext)
             // YouTube's own captions in the Watch tab's player: the captions, as they appear.

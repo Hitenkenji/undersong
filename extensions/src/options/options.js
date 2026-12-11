@@ -16,7 +16,7 @@
     $("step1").textContent = talk
       ? "Open a talk or lecture on YouTube or any video site. The card opens by itself, or click the Capiche Live button."
       : "Play a song on YouTube, Spotify, SoundCloud or any music site. The card opens by itself, or click the UnderSong button.";
-    $("trial-note").textContent = `Your ${p.trialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${APP.unit.one} a day stays free.`;
+    $("trial-note").textContent = `Your ${p.trialDays}-day free trial has started: everything is unlocked. After it, ${p.freePerDay} new ${p.freePerDay === 1 ? APP.unit.one : APP.unit.many} a day stay${p.freePerDay === 1 ? "s" : ""} free.`;
   }
 
   // ---------- Settings ----------
@@ -58,7 +58,7 @@
     $("yearly-sub").textContent = `a year: about ${p.yearlyPerMonth} a month`;
     const saving = Math.round((1 - parseFloat(p.yearly.slice(1)) / (12 * parseFloat(p.monthly.slice(1)))) * 100);
     $("save").textContent = `Save ${saving}%`;
-    $("plan-rules").textContent = `Pro is unlimited on every site. Free: ${p.freePerDay} new ${APP.unit.one} a day (it counts after 30 seconds on screen, and replays that day are free). New here? The first ${p.trialDays} days are free.`;
+    $("plan-rules").textContent = `Pro is unlimited on every site. Free: ${p.freePerDay} new ${p.freePerDay === 1 ? APP.unit.one : APP.unit.many} a day (it counts after 30 seconds on screen, and replays that day are free). New here? The first ${p.trialDays} days are free.`;
     $("plans").hidden = st?.kind === "pro";
     $("pro").hidden = st?.kind === "pro";
     $("pro").textContent = st?.kind === "trial" ? "Keep Pro after the trial" : "Go Pro";

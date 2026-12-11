@@ -38,7 +38,7 @@ filling in words the rules have to guess.
 
 ## Pricing (StoreKit 2)
 
-Free: 1 new song a day (counted after 30 s on screen; replays and library songs are free).
+Free: 3 new songs a day (counted after 30 s on screen; replays and library songs are free).
 Pro: $4.99/month or $34.99/year, both with a 3-day free trial. Product IDs
 `com.undersong.pro.monthly` and `com.undersong.pro.yearly`; `Products.storekit` lets you test
 purchases in the simulator without App Store Connect.

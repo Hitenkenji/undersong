@@ -31,12 +31,12 @@ public enum ProductIDs {
     public static let all = [monthly, yearly]
 }
 
-/// One "new song" the user has spent their daily free credit on.
+/// One "new song" the user has spent one of their daily free credits on.
 public struct SongUse: Codable, Hashable, Sendable {
     public var songKey: String
     public var countedAt: Date
     /// Paid for with a bonus song earned by timing videos (see `ContributorRewards`), not
-    /// with the day's free song.
+    /// with one of the day's free songs.
     public var usedBonus: Bool?
     public init(songKey: String, countedAt: Date, usedBonus: Bool? = nil) {
         self.songKey = songKey
@@ -47,27 +47,27 @@ public struct SongUse: Codable, Hashable, Sendable {
 
 /// The free-tier and fair-use rules from the plan, as pure functions so they're easy to test:
 ///
-/// * Free: 1 new song per calendar day. Replays of that song, and anything already in
-///   history, are free.
+/// * Free: 3 new songs per calendar day (enough to feel the app on a few favourites, with a
+///   daily reason to go Pro). Replays of those songs, and anything already in history, are free.
 /// * A song only counts once its lyrics have been on screen for 30 seconds, so a
-///   mis-identified song never burns the credit.
+///   mis-identified song never burns a credit.
 /// * Pro and trial: unlimited, with a soft fair-use cap of 50 new songs a day.
-/// * Bonus songs, earned by timing videos, are spent once the day's free song is used, at
+/// * Bonus songs, earned by timing videos, are spent once the day's free songs are used, at
 ///   most `maxBonusPerDay` a day, so rewards stretch listening without replacing Pro.
 public struct UsagePolicy: Sendable {
     public enum Decision: Equatable, Sendable {
-        /// Show lyrics. `willCount` is true when this would use today's free credit
+        /// Show lyrics. `willCount` is true when this would use one of today's free credits
         /// once the song has been shown for `countAfter` seconds.
         case allowed(willCount: Bool)
         /// Already in history or already counted today: free to show.
         case replay
-        /// Daily free song used. Show the paywall; credit resets at `resetsAt`.
+        /// Daily free songs used. Show the paywall; credits reset at `resetsAt`.
         case limitReached(resetsAt: Date)
         /// Pro fair-use cap hit; resets at `resetsAt`.
         case fairUseCap(resetsAt: Date)
     }
 
-    public var freeSongsPerDay = 1
+    public var freeSongsPerDay = 3
     /// Bonus songs (see `ContributorRewards`) a free listener can spend in one day.
     public var maxBonusPerDay = 2
     public var proFairUsePerDay = 50
@@ -99,7 +99,7 @@ public struct UsagePolicy: Sendable {
     private func freeUsed(_ today: [SongUse]) -> Int { today.filter { $0.usedBonus != true }.count }
     private func bonusUsed(_ today: [SongUse]) -> Int { today.filter { $0.usedBonus == true }.count }
 
-    /// True when a free listener's next new song is paid with a bonus song (today's free one is used).
+    /// True when a free listener's next new song is paid with a bonus song (today's free ones are used).
     public func spendsBonus(uses: [SongUse], now: Date) -> Bool {
         freeUsed(uses.filter { calendar.isDate($0.countedAt, inSameDayAs: now) }) >= freeSongsPerDay
     }
