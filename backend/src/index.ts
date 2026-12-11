@@ -7,7 +7,10 @@
  * Three engines:
  * - Cloudflare Workers AI (default, free daily allowance): an open model, no API key.
  * - Gemini (the GEMINI_API_KEY secret): used for translation and for hearing the singing
- *   when the key is set; Workers AI stays the fallback.
+ *   when the key is set. While a model's free daily allowance is used up the next Gemini
+ *   model is tried (GEMINI_FALLBACK_MODELS), and Workers AI only after all of them. A free
+ *   key isn't used for listeners in the EEA, the UK or Switzerland (set GEMINI_PAID = "1"
+ *   once the key's project has billing).
  * - Claude (set PROVIDER = "anthropic" and the ANTHROPIC_API_KEY secret).
  *
  * It never stores lyric text. With the optional TRANSLATIONS KV namespace it keeps the
@@ -44,6 +47,14 @@ export interface Env {
   GEMINI_MODEL?: string;
   /** Used while the main model is over its quota (a free-tier key allows the newest model little). */
   GEMINI_FALLBACK_MODEL?: string;
+  /** More models to try, in order, while the ones before are over their free quota
+   *  (comma-separated; each model has its own daily allowance). Default below. */
+  GEMINI_FALLBACK_MODELS?: string;
+  /** "1" when the Gemini key's project has billing turned on. A free-tier key isn't used for
+   *  listeners in the EEA, the UK or Switzerland (Google's terms allow only paid Gemini there),
+   *  nor for clips of talk (people's own conversations), which Google may keep and review
+   *  on the free tier. */
+  GEMINI_PAID?: string;
   /** ElevenLabs API key (a secret): Scribe, its speech-to-text, hears talk far better than
    *  Whisper in the languages Whisper is weakest in (Urdu: 0.10 of words wrong, not 0.21). */
   ELEVENLABS_API_KEY?: string;
@@ -58,14 +69,37 @@ export interface Env {
 }
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-const DEFAULT_GEMINI_FALLBACK = "gemini-3.5-flash";
-/** Models that said "quota exceeded", until when (per Worker instance): skipped till then. */
+/** Each Gemini model has its own free daily allowance: while one is used up, the next is
+ *  tried, so translations stay with Gemini (far better at Urdu, Hindi and Farsi poetry than
+ *  the open model on Workers AI) for most of the day. A model this key can't use (404) is
+ *  skipped for the day. */
+const DEFAULT_GEMINI_FALLBACKS = "gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite";
+/** Models over their quota, until when: skipped till then. A used-up daily allowance is
+ *  shared with the Worker's other instances through KV (see `loadSharedQuota`); a per-minute
+ *  limit, over in seconds, is only kept here. */
 const geminiOverQuota = new Map<string, number>();
+
+/** Google's terms allow only paid Gemini in apps used in the EEA, the UK and Switzerland. */
+const PAID_GEMINI_ONLY = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU",
+  "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH",
+]);
+
+/** Whether Gemini may answer this request: a key is set, and it's paid or the listener is
+ *  somewhere Google's free tier is allowed (by the country Cloudflare sees the request from). */
+function geminiFor(env: Env, request: Request): boolean {
+  if (!env.GEMINI_API_KEY) return false;
+  if (env.GEMINI_PAID === "1") return true;
+  const country = String((request as { cf?: { country?: string } }).cf?.country ?? "").toUpperCase();
+  return !PAID_GEMINI_ONLY.has(country);
+}
 /** Models that refused a thinking level: the one they take instead ("" for none). */
 const geminiThinking = new Map<string, string>();
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CACHE_TTL = 60 * 60 * 24 * 90;
+/** How long an answer from a fallback Gemini model is kept (see the cache write). */
+const FALLBACK_CACHE_TTL = 60 * 60 * 24 * 3;
 
 type Language = "ur" | "hi" | "pa" | "es" | "ar" | "fa" | "en" | "pt" | "tr" | "ko" | "fr" | "ru" | "uz" | "zh" | "ja" | "id";
 
@@ -293,7 +327,7 @@ export default {
     if (typeof parsed === "string") return json({ error: parsed }, 400);
 
     const provider = env.PROVIDER === "anthropic" && env.ANTHROPIC_API_KEY ? "anthropic"
-      : env.GEMINI_API_KEY && env.PROVIDER !== "workers-ai-only" ? "gemini" : "workers-ai";
+      : geminiFor(env, request) && env.PROVIDER !== "workers-ai-only" ? "gemini" : "workers-ai";
     const model = provider === "anthropic" ? env.CLAUDE_MODEL || "claude-opus-5-5"
       : provider === "gemini" ? env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL : env.AI_MODEL || DEFAULT_AI_MODEL;
     const cacheKey = await hashKey(model, parsed);
@@ -302,16 +336,16 @@ export default {
       if (hit) return new Response(hit, { headers: { "content-type": "application/json; charset=utf-8", "x-undersong-cache": "hit" } });
     }
 
-    let out: { lines: TranslatedLine[]; engine?: string };
+    let out: { lines: TranslatedLine[]; engine?: string; model?: string };
     let engine: string = provider;
     try {
       if (provider === "anthropic") {
         out = await translateWithClaude(env, model, parsed);
       } else if (provider === "gemini" && (out = await translateWithGemini(env, model, parsed).catch((e) => {
         console.error("gemini translate failed", String((e as Error)?.message ?? e).slice(0, 200));
-        return { lines: [] };
+        return { lines: [] as TranslatedLine[] };
       })).lines.length > 0) {
-        // Gemini answered.
+        // Gemini answered (the main model, or the next one with quota left).
       } else {
         engine = "workers-ai";
         const aiModel = env.AI_MODEL || DEFAULT_AI_MODEL;
@@ -338,9 +372,12 @@ export default {
     out.engine = engine;
     const body = JSON.stringify(out);
     // Only cache complete answers, so a partial reply gets another try next time.
-    // A fallback engine's answer isn't kept under the main engine's key.
+    // A fallback engine's answer isn't kept under the main engine's key. Another Gemini
+    // model's (the main one was over its quota) is kept for a few days only, so the song is
+    // translated again by the main model once it has quota, and meanwhile costs none.
     if (env.TRANSLATIONS && engine === provider && out.lines.length >= parsed.lines.filter((l) => l.trim()).length) {
-      await env.TRANSLATIONS.put(cacheKey, body, { expirationTtl: CACHE_TTL });
+      const ttl = out.model && out.model !== model ? FALLBACK_CACHE_TTL : CACHE_TTL;
+      await env.TRANSLATIONS.put(cacheKey, body, { expirationTtl: ttl });
     }
     return new Response(body, { headers: { "content-type": "application/json; charset=utf-8" } });
   },
@@ -464,26 +501,91 @@ async function translateWithClaude(env: Env, model: string, req: TranslateReques
 
 // MARK: - Gemini
 
+/** The models to try for `wanted`, in order: it, then the fallbacks. */
+function geminiChain(env: Env, wanted: string): string[] {
+  const listed = [env.GEMINI_FALLBACK_MODEL ?? "", ...(env.GEMINI_FALLBACK_MODELS ?? DEFAULT_GEMINI_FALLBACKS).split(",")]
+    .map((m) => m.trim()).filter(Boolean);
+  return [...new Set([wanted, ...listed])];
+}
+
+/** The next midnight in California, when Gemini's daily allowances start again. */
+function nextPacificMidnight(now = Date.now()): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(now));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const sinceMidnight = ((get("hour") % 24) * 3600 + get("minute") * 60 + get("second")) * 1000 + (now % 1000);
+  return now - sinceMidnight + 86_400_000;
+}
+
+/** What a 429 says: a used-up daily allowance, or a per-minute limit and how long to wait.
+ *  (Gemini's error lists the quota that was hit, like "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+ *  and a retryDelay like "41s".) */
+function quotaPause(body: unknown): { daily: boolean; retryMs: number } {
+  const details: any[] = Array.isArray((body as any)?.error?.details) ? (body as any).error.details : [];
+  const ids = details.flatMap((d) => (Array.isArray(d?.violations) ? d.violations.map((v: any) => String(v?.quotaId ?? "")) : []));
+  const delay = details.find((d) => typeof d?.retryDelay === "string")?.retryDelay as string | undefined;
+  const seconds = delay ? parseFloat(delay) : NaN;
+  return { daily: ids.some((id) => /per ?day/i.test(id)), retryMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 30_000 };
+}
+
+const SHARED_QUOTA_KEY = "gq1";
+let sharedQuotaReadAt = 0;
+
+/** The daily allowances other instances found used up (read at most once a minute). */
+async function loadSharedQuota(env: Env): Promise<void> {
+  if (!env.TRANSLATIONS || Date.now() - sharedQuotaReadAt < 60_000) return;
+  sharedQuotaReadAt = Date.now();
+  const raw = await env.TRANSLATIONS.get(SHARED_QUOTA_KEY).catch(() => null);
+  if (!raw) return;
+  try {
+    for (const [model, until] of Object.entries(JSON.parse(raw) as Record<string, unknown>)) {
+      if (typeof until === "number" && until > (geminiOverQuota.get(model) ?? 0)) geminiOverQuota.set(model, until);
+    }
+  } catch { /* a bad entry is let go */ }
+}
+
+/** Tells the other instances a model's daily allowance is used up (a few writes a day). */
+async function shareDailyQuota(env: Env, model: string, until: number): Promise<void> {
+  if (!env.TRANSLATIONS) return;
+  const now = Date.now();
+  let map: Record<string, number> = {};
+  try { map = JSON.parse((await env.TRANSLATIONS.get(SHARED_QUOTA_KEY)) || "{}"); } catch { map = {}; }
+  for (const key of Object.keys(map)) if (!(map[key] > now)) delete map[key];
+  map[model] = until;
+  const ttl = Math.max(60, Math.ceil((Math.max(...Object.values(map)) - now) / 1000));
+  await env.TRANSLATIONS.put(SHARED_QUOTA_KEY, JSON.stringify(map), { expirationTtl: ttl }).catch(() => {});
+}
+
 /**
  * One generateContent call. Thinking is kept low (the song is playing); a model that
  * doesn't take that setting gets the call again without it.
  */
 async function gemini(env: Env, wanted: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
                       timeoutMs: number, thinkingLevel = "low"): Promise<any> {
-  const fallback = env.GEMINI_FALLBACK_MODEL || DEFAULT_GEMINI_FALLBACK;
-  let model = (geminiOverQuota.get(wanted) ?? 0) > Date.now() && fallback !== wanted ? fallback : wanted;
+  return (await geminiAnswer(env, wanted, system, parts, schema, maxTokens, timeoutMs, thinkingLevel)).answer;
+}
+
+/**
+ * `gemini`, with the model that answered: `wanted` when it has quota left, else the first
+ * fallback that does. A per-minute limit with a short wait is waited out on the same model
+ * (the better one) when there's time; a used-up day moves on to the next model.
+ */
+async function geminiAnswer(env: Env, wanted: string, system: string, parts: unknown[], schema: unknown, maxTokens: number,
+                            timeoutMs: number, thinkingLevel = "low"): Promise<{ answer: any; model: string }> {
   const deadline = Date.now() + timeoutMs;
   const started = Date.now();
-  // A model that refused the level asked for ("minimal" on gemini-3.8-flash) is asked with
-  // the one it took from then on, without a wasted call each time.
-  const level = () => geminiThinking.get(model) ?? thinkingLevel;
-  const call = async (thinking: boolean) => {
+  await loadSharedQuota(env);
+  const call = (model: string) => {
+    // A model that refused the level asked for ("minimal" on gemini-3.8-flash) is asked with
+    // the one it took from then on, without a wasted call each time.
+    const level = geminiThinking.get(model) ?? thinkingLevel;
     // Default temperature: Gemini 3 models can loop (repeating a line until the answer is
     // cut off) when it's lowered.
     const generationConfig: Record<string, unknown> = {
       responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: maxTokens,
     };
-    if (thinking && level()) generationConfig.thinkingConfig = { thinkingLevel: level() };
+    if (level) generationConfig.thinkingConfig = { thinkingLevel: level };
     return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!.trim() },
@@ -492,35 +594,60 @@ async function gemini(env: Env, wanted: string, system: string, parts: unknown[]
       signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
     });
   };
-  let r = await call(true);
-  // Over this model's quota: use the fallback model for the next 10 minutes. Retired for this
-  // key (404, "no longer available to new users"): for the next day.
-  if ((r.status === 429 || r.status === 404) && model !== fallback && deadline - Date.now() > 2000) {
-    geminiOverQuota.set(model, Date.now() + (r.status === 404 ? 24 * 60 : 10) * 60_000);
-    console.log(`gemini ${model} ${r.status === 404 ? "not available" : "over quota"}: using ${fallback}`);
-    model = fallback;
-    r = await call(true);
+  let lastError: HttpError | null = null;
+  for (const model of geminiChain(env, wanted)) {
+    if ((geminiOverQuota.get(model) ?? 0) > Date.now()) continue;
+    if (deadline - Date.now() < 1500) break;
+    let r = await call(model);
+    let pause = r.status === 429 ? quotaPause(await r.json().catch(() => null)) : null;
+    // Over this minute's limit for a moment: the same model once more, when there's time.
+    if (pause && !pause.daily && pause.retryMs <= 4000 && deadline - Date.now() > pause.retryMs + 3000) {
+      await new Promise((done) => setTimeout(done, pause!.retryMs + 250));
+      r = await call(model);
+      pause = r.status === 429 ? quotaPause(await r.json().catch(() => null)) : null;
+    }
+    if (pause) {
+      const until = pause.daily ? nextPacificMidnight() : Date.now() + Math.min(120_000, Math.max(5_000, pause.retryMs));
+      geminiOverQuota.set(model, until);
+      if (pause.daily) await shareDailyQuota(env, model, until);
+      console.log(`gemini ${model} over its ${pause.daily ? "daily" : "per-minute"} quota: trying the next model`);
+      lastError = new HttpError(429, `Gemini ${model} over quota`);
+      continue;
+    }
+    // Retired for this key ("no longer available to new users") or unknown: for the day.
+    if (r.status === 404) {
+      geminiOverQuota.set(model, Date.now() + 24 * 3_600_000);
+      console.log(`gemini ${model} not available to this key: trying the next model`);
+      lastError = new HttpError(502, `Gemini ${model} not available`);
+      continue;
+    }
+    // Busy for a moment: one more try while there's time, then the next model.
+    if (r.status === 503 && deadline - Date.now() > 3000) {
+      await new Promise((done) => setTimeout(done, 300));
+      r = await call(model);
+    }
+    for (let tries = 0; r.status === 400 && tries < 2; tries++) {
+      const why = await r.text();
+      if (!/thinking/i.test(why)) throw new HttpError(502, `Gemini 400: ${why.slice(0, 160)}`);
+      const level = geminiThinking.get(model) ?? thinkingLevel;
+      geminiThinking.set(model, level === "minimal" ? "low" : "");
+      r = await call(model);
+    }
+    if (r.status >= 500) {
+      lastError = new HttpError(502, `Gemini ${model} ${r.status}`);
+      continue;
+    }
+    if (!r.ok) throw new HttpError(r.status === 429 ? 429 : 502, `Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
+    const body = (await r.json()) as any;
+    const candidate = body?.candidates?.[0];
+    const text = (candidate?.content?.parts || []).map((p: any) => (typeof p?.text === "string" && !p.thought ? p.text : "")).join("");
+    if (!text) throw new HttpError(502, `Gemini gave no answer (${candidate?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
+    // An answer cut off at the token limit is a model stuck repeating itself.
+    if (candidate?.finishReason === "MAX_TOKENS") throw new HttpError(502, `Gemini answer cut off (${text.length} chars)`);
+    console.log(`gemini ${model} answered in ${Date.now() - started} ms`);
+    return { answer: JSON.parse(extractJSON(text)), model };
   }
-  // Busy for a moment: one more try while there's time.
-  if (r.status === 503 && deadline - Date.now() > 3000) {
-    await new Promise((done) => setTimeout(done, 300));
-    r = await call(true);
-  }
-  for (let tries = 0; r.status === 400 && tries < 2; tries++) {
-    const why = await r.text();
-    if (!/thinking/i.test(why)) throw new HttpError(502, `Gemini 400: ${why.slice(0, 160)}`);
-    geminiThinking.set(model, level() === "minimal" ? "low" : "");
-    r = await call(true);
-  }
-  if (!r.ok) throw new HttpError(r.status === 429 ? 429 : 502, `Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
-  const body = (await r.json()) as any;
-  const candidate = body?.candidates?.[0];
-  const text = (candidate?.content?.parts || []).map((p: any) => (typeof p?.text === "string" && !p.thought ? p.text : "")).join("");
-  if (!text) throw new HttpError(502, `Gemini gave no answer (${candidate?.finishReason ?? body?.promptFeedback?.blockReason ?? "?"})`);
-  // An answer cut off at the token limit is a model stuck repeating itself.
-  if (candidate?.finishReason === "MAX_TOKENS") throw new HttpError(502, `Gemini answer cut off (${text.length} chars)`);
-  console.log(`gemini ${model} answered in ${Date.now() - started} ms`);
-  return JSON.parse(extractJSON(text));
+  throw lastError ?? new HttpError(429, "Every Gemini model is over its quota");
 }
 
 /** GET /v1/models: the Gemini models this key can use (names only), to choose GEMINI_MODEL. */
@@ -558,11 +685,12 @@ const GEMINI_TRANSLATION_SCHEMA = {
   },
 };
 
-async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[] }> {
+async function translateWithGemini(env: Env, model: string, req: TranslateRequest): Promise<{ lines: TranslatedLine[]; model: string }> {
   const indices = req.lines.map((_, i) => i).filter((i) => req.lines[i].trim());
-  const out = await gemini(env, model, systemPrompt(req), [{ text: numbered(req, indices) }], latinSpeech(req) ? withoutTransliteration(GEMINI_TRANSLATION_SCHEMA) : GEMINI_TRANSLATION_SCHEMA, 8192,
+  const { answer: out, model: answered } = await geminiAnswer(env, model, systemPrompt(req), [{ text: numbered(req, indices) }],
+    latinSpeech(req) ? withoutTransliteration(GEMINI_TRANSLATION_SCHEMA) : GEMINI_TRANSLATION_SCHEMA, 8192,
     req.heard ? 10_000 : 25_000);
-  return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index) };
+  return { lines: clean((out?.lines ?? []) as TranslatedLine[], req).sort((a, b) => a.index - b.index), model: answered };
 }
 
 const LANGUAGE_HINTS: Record<string, string> = {
@@ -1054,6 +1182,12 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   // Talk clips can start with the last seconds of the clip before, so the words at the cut
   // are heard in context: the words said in that lead-in are left out of the answer.
   const context = Math.min(5, Math.max(0, Number(url.searchParams.get("context")) || 0));
+  const talk = url.searchParams.get("kind") === "talk";
+  // Gemini for this listener (not on a free key in the EEA, the UK or Switzerland). Its free
+  // tier may keep what it's sent to improve Google's products, so clips of talk (people's own
+  // conversations) only go to a paid key; a song's singing, and text, may go to either.
+  const geminiOK = geminiFor(env, request);
+  const geminiHearsThis = geminiOK && (!talk || env.GEMINI_PAID === "1");
   // Why Scribe didn't answer a talk clip, for the app's log.
   let scribeSkipped: string | undefined;
   // Talk (captions) in a language Scribe hears better, while today's allowance lasts.
@@ -1070,7 +1204,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
         // word (Whisper, hearing those clips instead, got a fifth of Urdu's words wrong where
         // Scribe got a tenth). Whisper hears the clip only when that fails.
         if ((language === "ur" || heard.language === "ur") && writtenInDevanagari(heard.text)) {
-          const urdu = env.GEMINI_API_KEY && heard.words.length
+          const urdu = geminiOK && heard.words.length
             ? await urduLetters(env, heard.words.map((w) => w.w)).catch((e) => {
                 console.error("urdu letters failed", e instanceof Error ? e.message.slice(0, 200) : e);
                 return null;
@@ -1100,7 +1234,7 @@ async function transcribe(request: Request, url: URL, env: Env): Promise<Respons
   // Gemini first when it's set up: it follows a voice through a heavy beat, where Whisper
   // hears single words or makes things up. Whisper is the fallback.
   // (Not for a clip with a lead-in: Gemini gives no word times to leave it out by.)
-  if (env.GEMINI_API_KEY && url.searchParams.get("engine") !== "whisper" && context === 0) {
+  if (geminiHearsThis && url.searchParams.get("engine") !== "whisper" && context === 0) {
     try {
       const seconds = Math.max(0, (bytes.length - 44) / 32000);
       const heard = await hearWithGemini(env, btoa(binary), seconds, language,
