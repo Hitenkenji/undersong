@@ -1,8 +1,8 @@
 import SwiftUI
 import UndersongCore
 
-/// Five screens: languages, a live demo, turning on captions, microphone permission, then
-/// the trial offer.
+/// Six screens: languages, a live demo, turning on captions, microphone permission, hearing
+/// the words online (the listener's choice), then the trial offer.
 struct OnboardingView: View {
     @Environment(UserSettings.self) private var settings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +17,8 @@ struct OnboardingView: View {
                 LanguagesStep(onNext: { page = 2 }).tag(1)
                 DemoStep(onNext: { page = 3 }).tag(2)
                 CaptionsStep(onNext: { page = 4 }).tag(3)
-                MicrophoneStep(onNext: { showPaywall = true }).tag(4)
+                MicrophoneStep(onNext: { page = 5 }).tag(4)
+                OnlineHearingStep(onNext: { showPaywall = true }).tag(5)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .animation(Motion.respecting(reduceMotion, .smooth(duration: 0.45)), value: page)
@@ -234,7 +235,7 @@ private struct MicrophoneStep: View {
                 .riseIn(delay: 0.08)
             VStack(alignment: .leading, spacing: 14) {
                 point("waveform", "It hears the song through the microphone to find it and keep the words in time.").riseIn(delay: 0.14)
-                point("lock.shield", "Nothing it hears is recorded or kept. To name a song, Shazam gets a fingerprint of the sound, not the sound itself.").riseIn(delay: 0.19)
+                point("lock.shield", "UnderSong doesn't record or keep what it hears. To name a song, Shazam gets a fingerprint of the sound, not the sound itself.").riseIn(delay: 0.19)
                 point("stop.circle", "It only listens while you ask it to, and stops when the music stops.").riseIn(delay: 0.24)
                 point("headphones", "With headphones the mic can't hear the song. Use Apple Music or paste the lyrics instead.").riseIn(delay: 0.29)
             }
@@ -260,6 +261,55 @@ private struct MicrophoneStep: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
             Text(text).foregroundStyle(Theme.softInk)
+        }
+    }
+}
+
+/// Hearing the sung words online: far clearer than the phone alone, and it sends clips of
+/// the music to UnderSong's server and Google, so it's the listener's choice, asked here
+/// with what it sends (and changeable in Settings).
+private struct OnlineHearingStep: View {
+    @Environment(UserSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Image(systemName: "waveform.badge.magnifyingglass").font(.system(size: 72)).foregroundStyle(Theme.accent)
+                .symbolEffect(.breathe, isActive: !reduceMotion)
+                .riseIn()
+            Text("Hear every word").font(.title.bold()).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+                .riseIn(delay: 0.08)
+            VStack(alignment: .leading, spacing: 14) {
+                point("text.quote", "When a video has no captions, UnderSong writes out the words as they're sung. Online, it hears them through the music far more clearly, remixes and mashups too.")
+                    .riseIn(delay: 0.14)
+                point("network", OnlineHearing.disclosure).riseIn(delay: 0.19)
+                point("switch.2", "You can turn this off any time in Settings.").riseIn(delay: 0.24)
+            }
+            Spacer()
+            VStack(spacing: 12) {
+                Button("Hear the words online") {
+                    settings.recogniseSingingOnline = true
+                    onNext()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button("Only on this \(Device.name)") {
+                    settings.recogniseSingingOnline = false
+                    onNext()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            Spacer().frame(height: 60)
+        }
+        .padding(.horizontal, 28)
+        .readableWidth(560)
+    }
+
+    private func point(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Theme.saffron).frame(width: 24)
+            Text(text).foregroundStyle(Theme.softInk).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

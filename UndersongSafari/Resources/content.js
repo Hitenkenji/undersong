@@ -149,7 +149,7 @@
 
     const gate = await send({ type: "useSong", key: song.key });
     if (gate && gate.allowed === false) {
-      state.status = "You've used today's free song. Open the UnderSong app to go Pro.";
+      state.status = "You've used today's free songs. Open the UnderSong app to go Pro.";
       return render();
     }
 
@@ -170,7 +170,9 @@
     }
     if (!lines.length) {
       state.source = "captions";
-      state.status = captionsAvailable() ? null : "Turn on captions (CC), or enable community lyrics in the UnderSong app.";
+      state.status = captionsAvailable() ? null
+        : status.communityLyricsAvailable ? "Turn on captions (CC), or enable community lyrics in the UnderSong app."
+        : "Turn on the video's captions (CC) to see the words here.";
       return render();
     }
     state.lines = lines.map((l) => ({ ...l }));

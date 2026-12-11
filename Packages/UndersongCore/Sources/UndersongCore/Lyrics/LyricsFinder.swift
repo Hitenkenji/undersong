@@ -73,6 +73,9 @@ public struct LyricsFinder: Sendable {
 
     public var lrclib = LRCLIBClient()
     public var ovh = LyricsOvhClient()
+    /// False in builds that mustn't use community lyrics (they aren't licensed): every
+    /// lookup then finds nothing, and the app takes the words from captions and the singing.
+    public var isEnabled = true
     /// Called with each step, e.g. ("LRCLIB", true), for logging.
     public var onAttempt: (@Sendable (String, Bool) -> Void)?
 
@@ -81,6 +84,7 @@ public struct LyricsFinder: Sendable {
     /// Every source at once: LRCLIB's timed lyrics win, lyrics.ovh's plain text is ready
     /// the moment LRCLIB comes up empty.
     public func find(_ song: SongIdentity) async -> Found? {
+        guard isEnabled else { return nil }
         let jobs: [@Sendable () async -> Found?] = [
             {
                 let lyrics = try? await lrclib.lyrics(for: song)
@@ -105,6 +109,7 @@ public struct LyricsFinder: Sendable {
     public var onSearch: (@Sendable (String, [String]) -> Void)?
 
     public func identify(byWords heard: [HeardWord], queries: [String]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        guard isEnabled else { return nil }
         var best: (SongIdentity, Lyrics, Double)?
         var seen = Set<Int>()
         for query in queries where query.split(separator: " ").count >= 4 {
@@ -132,6 +137,7 @@ public struct LyricsFinder: Sendable {
     /// the singing, and the best one that really matches wins. `heard` holds the words in
     /// each script worth trying.
     public func check(title: String, heard: [[HeardWord]]) async -> (identity: SongIdentity, lyrics: Lyrics, confidence: Double)? {
+        guard isEnabled else { return nil }
         let clean = LRCLIBClient.cleanTitle(title)
         let words = clean.split(separator: " ")
         var queries: [[URLQueryItem]] = [[URLQueryItem(name: "track_name", value: clean)], [URLQueryItem(name: "q", value: clean)]]
@@ -161,6 +167,7 @@ public struct LyricsFinder: Sendable {
     /// must carry the version's words ("Farooq Got Audio Remix") and, when the video's length
     /// is known, last about as long. Its timing then follows the version itself.
     public func findVersion(of song: String, label: String, length: TimeInterval?) async -> (SongIdentity, Found)? {
+        guard isEnabled else { return nil }
         let labelTokens = Set(TextNormalizer.tokens(label).filter { $0.count >= 3 })
         // The remixer's name ("FarooqGotAudio") tells versions apart; "remix", "lofi" don't.
         let generic: Set<String> = ["remix", "mix", "edit", "version", "lofi", "slowed", "reverb", "sped", "bootleg", "rework",
@@ -200,6 +207,7 @@ public struct LyricsFinder: Sendable {
     /// Three at a time, so a title's likeliest guesses are looked up together; the first in
     /// order with lyrics wins.
     public func find(candidates: [SongIdentity]) async -> (SongIdentity, Found)? {
+        guard isEnabled else { return nil }
         // Guesses often share a title and differ only in the artist ("Meri Mehbooba" with
         // "Pardes", with the singer, with none). Each lookup already searches the title
         // alone too, so one per title is enough; more only gets LRCLIB to slow us down.

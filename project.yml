@@ -14,7 +14,15 @@ settings:
     UNDERSONG_API_BASE: ""          # translation API, e.g. https://api.undersong.app
     UNDERSONG_API_TOKEN: ""         # must match the Worker's APP_TOKEN secret
     UNDERSONG_TESTER: ""            # "1" on builds installed for testers: Pro features unlocked
+    # "1" lets a build look up community lyrics (LRCLIB, lyrics.ovh). They aren't licensed, so
+    # App Store and TestFlight (Release) builds leave it empty: their lyrics come from the
+    # video's own captions and from the singing. Debug builds keep it, for the timing tests
+    # that score against LRCLIB's lines.
+    UNDERSONG_COMMUNITY_LYRICS: ""
     TARGETED_DEVICE_FAMILY: "1,2"   # iPhone and iPad (the apps and their extensions)
+  configs:
+    Debug:
+      UNDERSONG_COMMUNITY_LYRICS: "1"
 packages:
   UndersongCore:
     path: Packages/UndersongCore
@@ -60,7 +68,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and keep its lyrics in time. Nothing it hears is recorded or kept."
+        NSMicrophoneUsageDescription: "UnderSong listens to the music playing around you to find the song and write out its words in time. It doesn't record or keep what it hears."
         NSSpeechRecognitionUsageDescription: "UnderSong turns the singing it hears into text, so it can line up lyrics or translate songs that have none."
         NSAppleMusicUsageDescription: "UnderSong reads which song is playing in Apple Music so lyrics stay in sync, even with headphones."
         UIAppFonts:
@@ -75,6 +83,7 @@ targets:
         UndersongAPIBase: $(UNDERSONG_API_BASE)
         UndersongAPIToken: $(UNDERSONG_API_TOKEN)
         UndersongTester: $(UNDERSONG_TESTER)
+        UndersongCommunityLyrics: $(UNDERSONG_COMMUNITY_LYRICS)
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
@@ -125,7 +134,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: "Capiche Live listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche Live's server to be written out, and are never kept."
+        NSMicrophoneUsageDescription: "Capiche Live listens to what's being said around you so it can write it out and translate it. Short clips go to Capiche Live's server and its speech services to be written out. Capiche Live doesn't keep them."
         NSSpeechRecognitionUsageDescription: "Capiche Live turns the speech it hears into text so it can show and translate it."
         # Quran fonts (Capiche/Resources/Fonts): the King Fahd Complex's Uthmani Hafs and
         # Nastaleeq, Amiri Quran and Scheherazade New (SIL OFL), PDMS Saleem (IndoPak).
@@ -212,6 +221,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: UnderSong
+        UndersongCommunityLyrics: $(UNDERSONG_COMMUNITY_LYRICS)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.Safari.web-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler

@@ -254,7 +254,7 @@ final class LyricsSession {
         let saved = savedSong(for: m.identity)
         var lyrics = saved.flatMap { savedLyrics($0) }
         if lyrics?.recordID != m.recordID || lyrics?.lines.isEmpty != false, let id = m.recordID {
-            lyrics = (try? await LRCLIBClient().lyrics(recordID: id)) ?? lyrics
+            lyrics = (await communityRecord(id)) ?? lyrics
         }
         // Copies remembered before only timed lyrics were saved may be plain text.
         guard let lyrics, !lyrics.lines.isEmpty, lyrics.isSynced, lastScreenTitle == title else { return false }
@@ -660,6 +660,8 @@ final class LyricsSession {
 
     private let lyricsFinder: LyricsFinder = {
         var finder = LyricsFinder()
+        // Community lyrics aren't licensed: App Store builds don't look them up.
+        finder.isEnabled = SharedStore.communityLyricsAllowed
         finder.onAttempt = { source, hit in print("[Undersong] lyrics source \(source): \(hit ? "hit" : "miss")") }
         finder.onSearch = { query, top in print("[Undersong] words query \"\(query)\" → \(top.isEmpty ? "nothing" : top.joined(separator: "; "))") }
         return finder
@@ -2177,7 +2179,7 @@ final class LyricsSession {
         // A video mapped before (a remix, a slowed upload): its song, copy and every line's
         // place are known, no title lookup or listening needed.
         if let map = await fetchVideoMap(video.id), embeddedVideo?.id == video.id, isActive,
-           let lyrics = try? await LRCLIBClient().lyrics(recordID: map.recordID), lyrics.isSynced, embeddedVideo?.id == video.id {
+           let lyrics = await communityRecord(map.recordID), lyrics.isSynced, embeddedVideo?.id == video.id {
             print("[Undersong] the app's own player: a timing map for this video (\(map.cues.count) cues, LRCLIB \(map.recordID), \(String(format: "%.2f", map.rate))x)")
             embeddedMap = map
             lastScreenTitle = video.title
@@ -2247,7 +2249,7 @@ final class LyricsSession {
     private func useListenMapCopy() async {
         guard let map = listenAligner?.map, let shown = lyrics, shown.recordID != map.recordID, let song, phase == .following,
               listenMapCopiesTried.insert("\(lastScreenTitle ?? "")|\(map.recordID)").inserted,
-              let copy = try? await LRCLIBClient().lyrics(recordID: map.recordID), copy.isSynced,
+              let copy = await communityRecord(map.recordID), copy.isSynced,
               self.song?.stableKey == song.stableKey, listenAligner?.map.recordID == map.recordID else { return }
         // The same song: most of the map's copy's lines are lines showing now.
         let showing = Set(shown.lines.map { TextNormalizer.normalize($0.text) }.filter { !$0.isEmpty })
@@ -4790,10 +4792,17 @@ final class LyricsSession {
         return true
     }
 
+    /// A community lyrics copy by its LRCLIB id (a remembered copy, a video's timing map):
+    /// nil in builds without community lyrics (see `SharedStore.communityLyricsAllowed`).
+    private func communityRecord(_ id: Int) async -> Lyrics? {
+        guard SharedStore.communityLyricsAllowed else { return nil }
+        return try? await LRCLIBClient().lyrics(recordID: id)
+    }
+
     private func fetchCommunityLyrics(_ identity: SongIdentity) async -> Lyrics? {
         // The copy that worked before for this song (here or for other listeners).
         if let remembered = await memory.recall(SongMemoryStore.songKey(identity), shared: settings.shareWhatWorks),
-           let id = remembered.recordID, let lyrics = try? await LRCLIBClient().lyrics(recordID: id), lyrics.isSynced,
+           let id = remembered.recordID, let lyrics = await communityRecord(id), lyrics.isSynced,
            !rememberedCopyIsAnotherCut(lyrics) {
             print("[Undersong] lyrics for \(identity.title): the remembered copy (LRCLIB \(id)), \(lyrics.lines.count) lines")
             lastFoundSourceName = "LRCLIB (remembered)"
@@ -5532,7 +5541,8 @@ final class LyricsSession {
 
     /// What Share would send for the video that just played, when it's good enough to share.
     private func timingToShare() -> LRCLIBPublisher.Submission? {
-        guard let title = timingVideo, timingKey == song?.stableKey, let song, let total = playerDuration,
+        // Publishing timed lines to LRCLIB is for builds that use it (test builds only).
+        guard SharedStore.communityLyricsAllowed, let title = timingVideo, timingKey == song?.stableKey, let song, let total = playerDuration,
               total.title == title || total.title == lastScreenTitle,
               let lrc = timing.lrc(videoLength: total.length) else { return nil }
         let label = versionLabel ?? "Remix"

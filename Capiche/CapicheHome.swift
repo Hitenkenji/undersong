@@ -115,7 +115,7 @@ struct CapicheHome: View {
             Toggle(isOn: $settings.recogniseSingingOnline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sharper captions").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text("Short clips go to our server to be written out, then are deleted.")
+                    Text("Short clips go to our server and its speech services to be written out. We don't keep them.")
                         .font(.caption).foregroundStyle(Theme.softInk)
                 }
             }
@@ -191,7 +191,7 @@ struct CapicheSettingsView: View {
                 Section {
                     Toggle("Sharper captions", isOn: $settings.recogniseSingingOnline)
                 } footer: {
-                    Text("Sends short audio clips to Capiche Live's server to be written out more accurately. Clips are deleted right after.")
+                    Text("Writes out what's said more accurately. \(OnlineHearing.disclosure)")
                 }
                 Section("Show") {
                     Toggle("Original words", isOn: $settings.showOriginal)
@@ -238,6 +238,13 @@ struct CapicheSettingsView: View {
                     }
                 } header: {
                     Text("Floating window")
+                }
+                Section {
+                    Link(destination: AppLinks.support) { Label("Help and support", systemImage: "questionmark.circle") }
+                    Link(destination: AppLinks.privacy) { Label("Privacy policy", systemImage: "lock.shield") }
+                    Link(destination: AppLinks.terms) { Label("Terms of use", systemImage: "doc.text") }
+                } footer: {
+                    Text("Translations are made by AI and can be wrong. Don't rely on them where a mistake matters, such as medical, legal or safety information.")
                 }
                 Section {
                     LabeledContent("Version", value: Self.version)
