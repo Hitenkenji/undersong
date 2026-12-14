@@ -164,10 +164,18 @@ def summarize_profile(path, name):
             bins.append(b.get("name") if b is not None else "?")
         weight = int(w.text) / 1e6 if w is not None and w.text else 1.0
         samples.append((int(t.text) / 1e9, weight, th.get("fmt") or "", frames, bins))
-    main = [s for s in samples if s[2].startswith("Main Thread") and f"({name}," in s[2]]
+    # The app's process goes by its display name ("Capiche Live"): the busiest one here.
     others = Counter(s[2].split("(")[-1].split(",")[0] for s in samples)
     print(f"  busiest processes: {others.most_common(6)}")
-    print(f"  {name}: {len(samples)} samples, {len(main)} on the main thread", flush=True)
+    app_process = others.most_common(1)[0][0] if others else name
+    threads = Counter(s[2] for s in samples if f"({app_process}," in s[2])
+    print(f"  its threads: {[(t[:60], n) for t, n in threads.most_common(5)]}")
+    main = [s for s in samples if f"({app_process}," in s[2] and ("Main Thread" in s[2] or s[2].startswith("main"))]
+    if not main and threads:
+        # Thread names vary by Xcode: the one with the most samples is the main thread at launch.
+        top = threads.most_common(1)[0][0]
+        main = [s for s in samples if s[2] == top]
+    print(f"  {name}: {len(samples)} samples, {len(main)} on its main thread", flush=True)
     if not main:
         return
     start = min(s[0] for s in main)
