@@ -110,6 +110,40 @@ def reinstall(udid, app, bundle):
 
 # MARK: - Time Profiler
 
+def film_launch(udid, app, bundle, name):
+    """A screen recording of a fresh launch, as frames every 0.25 s in the log: what the
+    launch looks like from the tap to the home screen."""
+    import base64
+    import glob
+    import signal
+    reinstall(udid, app, bundle)
+    video = os.path.join(OUT, f"{name}-launch.mp4")
+    rec = subprocess.Popen(["xcrun", "simctl", "io", udid, "recordVideo", "--codec=h264", "--force", video],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(3)
+    t0 = time.monotonic()
+    run("xcrun", "simctl", "launch", udid, bundle)
+    print(f"  {name}: simctl launch returned after {time.monotonic() - t0:.2f} s", flush=True)
+    time.sleep(5)
+    rec.send_signal(signal.SIGINT)
+    try:
+        rec.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        rec.kill()
+    if not os.path.exists(video):
+        print(f"  no video: {rec.stdout.read()[-400:] if rec.stdout else ''}")
+        return
+    frames = os.path.join(OUT, f"{name}-frames")
+    os.makedirs(frames, exist_ok=True)
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = run("swift", os.path.join(here, "frames.swift"), video, "2.5", "0.25", "28", frames, check=False, timeout=300)
+    if r.returncode != 0:
+        print(f"  frames failed: {r.stderr[-600:]}")
+    for path in sorted(glob.glob(os.path.join(frames, "*.jpg"))):
+        with open(path, "rb") as f:
+            print(f"    FRAME {name}-{os.path.basename(path)[:-4]} {base64.b64encode(f.read()).decode()}")
+
+
 def trace_first_launch(udid, app, bundle, name):
     """A Time Profiler trace of a fresh launch, recorded by xctrace on the Simulator."""
     reinstall(udid, app, bundle)
@@ -249,6 +283,11 @@ def main():
             launch_once(udid, bundle, f"watch-{label}-{i + 1}", wait=9,
                         args=("-UndersongTestOpenWatchAfter", "5", *extra))
     terminate(udid, bundle)
+    try:
+        film_launch(udid, os.path.join(PRODUCTS, "Capiche.app"), "com.capiche.app", "Capiche")
+    except Exception as e:
+        print(f"  film: {e}", flush=True)
+    terminate(udid, "com.capiche.app")
     for name, bundle in APPS:
         try:
             trace_first_launch(udid, os.path.join(PRODUCTS, f"{name}.app"), bundle, name)
