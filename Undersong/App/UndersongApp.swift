@@ -18,6 +18,7 @@ struct UndersongApp: App {
         // Before anything prints, so every line reaches the test log (see TestLog).
         TestLog.shared.start()
         #endif
+        LaunchClock.mark("app code starts")
     }
 
     var body: some Scene {
@@ -28,6 +29,7 @@ struct UndersongApp: App {
                         .environment(session)
                 } else {
                     GlowBackground()
+                        .onAppear { LaunchClock.mark("waiting screen shown") }
                 }
             }
             .environment(settings)
@@ -54,6 +56,7 @@ struct UndersongApp: App {
                 }
             }
             .task {
+                LaunchClock.mark("setup starts")
                 #if DEBUG
                 if SimulatedPlay.watchID != nil { settings.hasOnboarded = true }
                 if SimulatedPlay.isOn {
@@ -76,6 +79,7 @@ struct UndersongApp: App {
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)
+                    LaunchClock.mark("listening engine ready")
                 }
                 #if DEBUG
                 // On the Mac's Simulator: play a test video into the app (see SimulatedPlay).
@@ -116,7 +120,10 @@ struct RootView: View {
         }
         // Onboarding done: the app fades in behind the closing trial sheet.
         .animation(.easeInOut(duration: 0.45), value: settings.hasOnboarded)
-        .onAppear { session.attach(modelContext: modelContext) }
+        .onAppear {
+            LaunchClock.mark(settings.hasOnboarded ? "home shown" : "onboarding shown")
+            session.attach(modelContext: modelContext)
+        }
     }
 }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Launch timing for the Release builds, on a fresh Simulator (see launch-profile.yml).
 
-For each app: how long the screen stays on the plain launch color after a tap on the icon,
-the first launch after install and launches after it, read from screenshots; then a Time
-Profiler trace of a first launch, and what the main thread was doing while nothing showed.
+For each app: when each step of a launch came (the app logs them, see LaunchClock), the
+first launch after install and launches after it, with a picture of the screen; then a
+Time Profiler trace of a first launch, and what the main thread was doing meanwhile.
 
 Usage: measure.py <products dir>   (Release-iphonesimulator, with Capiche.app and Undersong.app)
 """
@@ -21,8 +21,6 @@ from PIL import Image
 
 PRODUCTS = sys.argv[1]
 APPS = [("Capiche", "com.capiche.app"), ("Undersong", "com.undersong.app")]
-# LaunchBackground in both apps' asset catalogs (0.07, 0.06, 0.16).
-LAUNCH = (18, 15, 41)
 OUT = os.environ.get("LAUNCH_OUT", "launch-out")
 os.makedirs(OUT, exist_ok=True)
 
@@ -46,16 +44,6 @@ def pick_device():
     return best[1]
 
 
-def shows_launch_color(path):
-    """Whether the screen (below the status bar) is still the plain launch color."""
-    img = Image.open(path).convert("RGB")
-    w, h = img.size
-    img = img.crop((0, int(h * 0.08), w, h)).resize((90, 180))
-    px = list(img.getdata())
-    off = sum(1 for p in px if max(abs(p[i] - LAUNCH[i]) for i in range(3)) > 14)
-    return off / len(px) < 0.01
-
-
 def thumbnail(path, width=150):
     """A small JPEG of the screen, in the log as base64 (the run's artifacts can't be read
     from everywhere its log can)."""
@@ -68,9 +56,9 @@ def thumbnail(path, width=150):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def time_to_content(udid, bundle, label, limit=25.0):
-    """Seconds from launch until the screen shows anything but the launch color, with what
-    the app printed meanwhile (host time of each line)."""
+def launch_once(udid, bundle, label, wait=12.0):
+    """Launches the app and logs when each launch step came (the app's own "launch:" lines,
+    timed from its process start), what it printed first, and a picture of the screen."""
     import threading
     shot = os.path.join(OUT, "shot.png")
     t0 = time.monotonic()
@@ -83,31 +71,27 @@ def time_to_content(udid, bundle, label, limit=25.0):
             lines.append((time.monotonic() - t0, line.rstrip()))
 
     threading.Thread(target=read, daemon=True).start()
-    first = None
-    seen = []
-    while time.monotonic() - t0 < limit:
-        taken = time.monotonic() - t0
-        r = run("xcrun", "simctl", "io", udid, "screenshot", "--type=png", shot, check=False)
-        if r.returncode != 0:
-            continue
-        plain = shows_launch_color(shot)
-        seen.append((round(taken, 2), plain))
-        if not plain:
-            first = taken
-            break
-    if first is not None:
-        print(f"    THUMB {label}-first {thumbnail(shot)}")
-        time.sleep(3)
-        run("xcrun", "simctl", "io", udid, "screenshot", "--type=png", shot)
-        print(f"    THUMB {label}-3s-later {thumbnail(shot)}")
-    else:
-        time.sleep(1)
-    shown = f"{first:.2f} s" if first is not None else f"over {limit:.0f} s"
-    print(f"  {label}: launch color for {shown} (screenshots at {seen[:12]})", flush=True)
-    for t, line in lines[:40]:
-        print(f"    {t:6.2f}s {line[:200]}")
+    time.sleep(wait)
+    s0 = time.monotonic()
+    run("xcrun", "simctl", "io", udid, "screenshot", "--type=png", shot, check=False)
+    took = time.monotonic() - s0
     proc.terminate()
-    return first
+    marks = [l for _, l in lines if "launch:" in l]
+    print(f"  {label}:", flush=True)
+    for m in marks:
+        print(f"    {m.split('launch:', 1)[1].strip()}")
+    if not marks:
+        print("    (no launch marks)")
+    ours = [(t, l) for t, l in lines if "[Undersong]" in l and "launch:" not in l]
+    for t, l in ours[:12]:
+        print(f"      {t:6.2f}s host | {l[:160]}")
+    noise = sum(1 for _, l in lines if l.startswith("CoreData:"))
+    if noise:
+        first_noise = next(t for t, l in lines if l.startswith("CoreData:"))
+        print(f"      ({noise} CoreData lines, the first {first_noise:.2f} s after the launch command)")
+    if os.path.exists(shot):
+        print(f"    THUMB {label}-{wait:.0f}s {thumbnail(shot)}  (screenshot took {took:.1f} s)")
+    return marks
 
 
 def terminate(udid, bundle):
@@ -124,27 +108,26 @@ def reinstall(udid, app, bundle):
 # MARK: - Time Profiler
 
 def trace_first_launch(udid, app, bundle, name):
-    """A Time Profiler trace of the whole Mac while the app launches fresh: a Simulator app
-    is a Mac process, so its samples are in it, symbolized from the build."""
+    """A Time Profiler trace of a fresh launch, recorded by xctrace on the Simulator."""
     reinstall(udid, app, bundle)
+    installed = run("xcrun", "simctl", "get_app_container", udid, bundle, "app").stdout.strip()
     trace = os.path.join(OUT, f"{name}-first-launch.trace")
-    rec = subprocess.Popen(["sudo", "xcrun", "xctrace", "record", "--template", "Time Profiler", "--all-processes",
-                            "--time-limit", "16s", "--output", trace],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    time.sleep(6)
-    run("xcrun", "simctl", "launch", udid, bundle)
-    out, _ = rec.communicate(timeout=240)
-    if not os.path.exists(trace):
-        print(f"  trace failed: {out[-1500:]}", flush=True)
+    try:
+        r = run("xcrun", "xctrace", "record", "--template", "Time Profiler", "--device", udid,
+                "--time-limit", "12s", "--output", trace, "--launch", "--", installed, check=False, timeout=180)
+        print(f"  xctrace record: exit {r.returncode}: {(r.stdout + r.stderr)[-600:]}", flush=True)
+    except subprocess.TimeoutExpired:
+        print("  xctrace record timed out", flush=True)
         return
-    run("sudo", "chown", "-R", os.environ.get("USER", "runner"), trace, check=False)
+    if not os.path.exists(trace):
+        return
     xml_path = os.path.join(OUT, f"{name}-time-profile.xml")
     with open(xml_path, "w") as f:
         r = subprocess.run(["xcrun", "xctrace", "export", "--input", trace, "--xpath",
                             '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'],
-                           stdout=f, stderr=subprocess.PIPE, text=True)
+                           stdout=f, stderr=subprocess.PIPE, text=True, timeout=300)
     if r.returncode != 0 or os.path.getsize(xml_path) == 0:
-        print(f"  export failed: {r.stderr[-800:]} / record said: {out[-800:]}", flush=True)
+        print(f"  export failed: {r.stderr[-600:]}", flush=True)
         return
     summarize_profile(xml_path, name)
 
@@ -237,23 +220,21 @@ def main():
         time.sleep(8)
         run("xcrun", "simctl", "terminate", udid, warm, check=False)
     time.sleep(30)
-    results = {}
     for name, bundle in APPS:
         app = os.path.join(PRODUCTS, f"{name}.app")
         print(f"{name}:", flush=True)
-        times = {"first": [], "again": []}
         for i in range(2):
             reinstall(udid, app, bundle)
-            times["first"].append(time_to_content(udid, bundle, f"{name}-first{i + 1}"))
+            launch_once(udid, bundle, f"{name}-fresh-install-{i + 1}")
             terminate(udid, bundle)
-            times["again"].append(time_to_content(udid, bundle, f"{name}-again{i + 1}"))
+            launch_once(udid, bundle, f"{name}-again-{i + 1}", wait=8)
             terminate(udid, bundle)
-        results[name] = times
-        trace_first_launch(udid, app, bundle, name)
+    for name, bundle in APPS:
+        try:
+            trace_first_launch(udid, os.path.join(PRODUCTS, f"{name}.app"), bundle, name)
+        except Exception as e:  # The timings above are the main result.
+            print(f"  {name} trace: {e}", flush=True)
         terminate(udid, bundle)
-    with open(os.path.join(OUT, "results.json"), "w") as f:
-        json.dump(results, f, indent=1)
-    print(json.dumps(results), flush=True)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@ struct CapicheRoot: View {
         // So the first switch to Watch (a search field and a paste button) doesn't stall.
         .prewarmsTextInput()
         .onAppear {
+            LaunchClock.mark("home shown")
             session.attach(modelContext: modelContext)
             // YouTube's own captions in the Watch tab's player: the captions, as they appear.
             dock.player.onCaption = { text, time in session.playerCaption(text, videoTime: time) }

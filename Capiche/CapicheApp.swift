@@ -18,6 +18,7 @@ struct CapicheApp: App {
         #if DEBUG
         TestLog.shared.start()
         #endif
+        LaunchClock.mark("app code starts")
     }
 
     var body: some Scene {
@@ -37,6 +38,7 @@ struct CapicheApp: App {
                     // Getting ready (the listening engine is set up on first launch): the orb
                     // already there, so the screen isn't blank.
                     CapicheGettingReady().transition(.opacity)
+                        .onAppear { LaunchClock.mark("waiting screen shown") }
                 }
             }
             // Ready: home fades in over the waiting orb, which sits in the same place.
@@ -53,6 +55,7 @@ struct CapicheApp: App {
                 if phase == .active, settings.recogniseSingingOnline { CloudSinging.prewarm() }
             }
             .task {
+                LaunchClock.mark("setup starts")
                 // Capiche only captions: the floating window's play button starts captions too.
                 settings.listenMode = .captions
                 settings.hasOnboarded = true
@@ -87,6 +90,7 @@ struct CapicheApp: App {
                 if session == nil {
                     session = LyricsSession(settings: settings, subscriptions: subscriptions, usage: usage,
                                             translator: translator, pip: pip)
+                    LaunchClock.mark("listening engine ready")
                 }
                 #if DEBUG
                 if SimulatedPlay.isOn, let session {
