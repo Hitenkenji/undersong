@@ -37,7 +37,7 @@ struct CapicheApp: App {
                 } else {
                     // Getting ready (the listening engine is set up): the launch screen's mark,
                     // in the same place, so the launch runs on into it without a change.
-                    CapicheGettingReady().transition(.opacity)
+                    LaunchMarkScreen().transition(.opacity)
                         .onAppear { LaunchClock.mark("waiting screen shown") }
                 }
             }

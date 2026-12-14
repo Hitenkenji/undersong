@@ -27,11 +27,16 @@ struct UndersongApp: App {
                 if let session {
                     RootView()
                         .environment(session)
+                        .transition(.opacity)
                 } else {
-                    GlowBackground()
+                    // Getting ready (the listening engine is set up): the launch screen's mark,
+                    // in the same place, so the launch runs on into it without a change.
+                    LaunchMarkScreen().transition(.opacity)
                         .onAppear { LaunchClock.mark("waiting screen shown") }
                 }
             }
+            // Ready: the first screen fades in over the mark.
+            .animation(.easeInOut(duration: 0.35), value: session == nil)
             .environment(settings)
             .environment(subscriptions)
             .environment(usage)

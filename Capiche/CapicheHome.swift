@@ -1,31 +1,6 @@
 import SwiftUI
 import UndersongCore
 
-/// While the app sets itself up on launch: the launch screen's mark (the speech bubble of the
-/// app icon) on its color, in the same place, so the launch screen runs on into it without a
-/// change, and the home screen fades in over it. A spinner only if it takes a while.
-struct CapicheGettingReady: View {
-    @State private var slow = false
-
-    var body: some View {
-        ZStack {
-            Color("LaunchBackground")
-            Image("LaunchMark")
-                .accessibilityLabel("Capiche Live")
-            ProgressView()
-                .tint(Theme.softInk)
-                .offset(y: 96)
-                .opacity(slow ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea()
-        .task {
-            try? await Task.sleep(for: .seconds(0.8))
-            withAnimation(.easeIn(duration: 0.3)) { slow = true }
-        }
-    }
-}
-
 /// Capiche's Listen tab: tap to listen, then what's said shows line by line with its
 /// translation, here and in the floating window over any app.
 struct CapicheHome: View {

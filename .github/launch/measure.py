@@ -283,11 +283,12 @@ def main():
             launch_once(udid, bundle, f"watch-{label}-{i + 1}", wait=9,
                         args=("-UndersongTestOpenWatchAfter", "5", *extra))
     terminate(udid, bundle)
-    try:
-        film_launch(udid, os.path.join(PRODUCTS, "Capiche.app"), "com.capiche.app", "Capiche")
-    except Exception as e:
-        print(f"  film: {e}", flush=True)
-    terminate(udid, "com.capiche.app")
+    for name, bundle in APPS:
+        try:
+            film_launch(udid, os.path.join(PRODUCTS, f"{name}.app"), bundle, name)
+        except Exception as e:
+            print(f"  {name} film: {e}", flush=True)
+        terminate(udid, bundle)
     for name, bundle in APPS:
         try:
             trace_first_launch(udid, os.path.join(PRODUCTS, f"{name}.app"), bundle, name)
