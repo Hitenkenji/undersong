@@ -56,13 +56,13 @@ def thumbnail(path, width=150):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def launch_once(udid, bundle, label, wait=12.0):
+def launch_once(udid, bundle, label, wait=12.0, args=()):
     """Launches the app and logs when each launch step came (the app's own "launch:" lines,
     timed from its process start), what it printed first, and a picture of the screen."""
     import threading
     shot = os.path.join(OUT, "shot.png")
     t0 = time.monotonic()
-    proc = subprocess.Popen(["xcrun", "simctl", "launch", "--console-pty", udid, bundle],
+    proc = subprocess.Popen(["xcrun", "simctl", "launch", "--console-pty", udid, bundle, *args],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
 
@@ -80,9 +80,12 @@ def launch_once(udid, bundle, label, wait=12.0):
     print(f"  {label}:", flush=True)
     for m in marks:
         print(f"    {m.split('launch:', 1)[1].strip()}")
+    for _, l in lines:
+        if "] tab:" in l:
+            print(f"    {l.split('tab:', 1)[1].strip()}")
     if not marks:
         print("    (no launch marks)")
-    ours = [(t, l) for t, l in lines if "[Undersong]" in l and "launch:" not in l]
+    ours = [(t, l) for t, l in lines if "[Undersong]" in l and "launch:" not in l and "] tab:" not in l]
     for t, l in ours[:12]:
         print(f"      {t:6.2f}s host | {l[:160]}")
     noise = sum(1 for _, l in lines if l.startswith("CoreData:"))
@@ -229,6 +232,15 @@ def main():
             terminate(udid, bundle)
             launch_once(udid, bundle, f"{name}-again-{i + 1}", wait=8)
             terminate(udid, bundle)
+    # The first switch to Watch, with text input made ahead (as shipped) and without.
+    name, bundle = APPS[0]
+    print("Capiche, first switch to Watch (5 s after the tabs appear):", flush=True)
+    for i in range(3):
+        for label, extra in (("prewarmed", ()), ("not-prewarmed", ("-UndersongTestNoPrewarm", "YES"))):
+            terminate(udid, bundle)
+            launch_once(udid, bundle, f"watch-{label}-{i + 1}", wait=9,
+                        args=("-UndersongTestOpenWatchAfter", "5", *extra))
+    terminate(udid, bundle)
     for name, bundle in APPS:
         try:
             trace_first_launch(udid, os.path.join(PRODUCTS, f"{name}.app"), bundle, name)
