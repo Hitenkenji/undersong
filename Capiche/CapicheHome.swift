@@ -1,30 +1,27 @@
 import SwiftUI
 import UndersongCore
 
-/// While the listening engine is set up on first launch: the home screen's orb, dimmed, in
-/// the same place, so the screen fades in around it instead of the orb jumping up.
+/// While the app sets itself up on launch: the launch screen's mark (the speech bubble of the
+/// app icon) on its color, in the same place, so the launch screen runs on into it without a
+/// change, and the home screen fades in over it. A spinner only if it takes a while.
 struct CapicheGettingReady: View {
+    @State private var slow = false
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                GlowBackground()
-                ScrollView {
-                    VStack(spacing: 26) {
-                        Spacer(minLength: 30)
-                        VStack(spacing: 10) {
-                            ListenOrb(level: 0, isListening: false) {}
-                                .disabled(true)
-                                .opacity(0.6)
-                            ProgressView().tint(Theme.softInk)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(20)
-                }
-                .scrollDisabled(true)
-            }
-            .navigationTitle("Capiche Live")
-            .toolbarTitleDisplayMode(.inline)
+        ZStack {
+            Color("LaunchBackground")
+            Image("LaunchMark")
+                .accessibilityLabel("Capiche Live")
+            ProgressView()
+                .tint(Theme.softInk)
+                .offset(y: 96)
+                .opacity(slow ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .task {
+            try? await Task.sleep(for: .seconds(0.8))
+            withAnimation(.easeIn(duration: 0.3)) { slow = true }
         }
     }
 }

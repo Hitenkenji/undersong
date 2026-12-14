@@ -35,13 +35,13 @@ struct CapicheApp: App {
                     CapicheRoot().environment(session).transition(.opacity)
                     #endif
                 } else {
-                    // Getting ready (the listening engine is set up on first launch): the orb
-                    // already there, so the screen isn't blank.
+                    // Getting ready (the listening engine is set up): the launch screen's mark,
+                    // in the same place, so the launch runs on into it without a change.
                     CapicheGettingReady().transition(.opacity)
                         .onAppear { LaunchClock.mark("waiting screen shown") }
                 }
             }
-            // Ready: home fades in over the waiting orb, which sits in the same place.
+            // Ready: home fades in over the mark.
             .animation(.easeInOut(duration: 0.35), value: session == nil)
             .environment(settings)
             .environment(subscriptions)
