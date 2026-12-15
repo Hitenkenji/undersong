@@ -40,3 +40,12 @@ AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 # Optional: a free Genius API token (genius.com/api-clients › New API Client › Generate
 # Access Token) lets /v1/identify search lyrics text too:  npx wrangler secret put GENIUS_TOKEN
+
+# Pro for the browser extensions (Chrome, Firefox), sold with Stripe: see src/pro.ts and
+# docs/SETUP.md, "Pro in Chrome and Firefox (Stripe)". Needs the TRANSLATIONS KV namespace
+# above (subscriptions are kept there) and two secrets:
+#   npx wrangler secret put STRIPE_SECRET_KEY       (sk_test_... first; sk_live_... to go live)
+#   npx wrangler secret put STRIPE_WEBHOOK_SECRET   (whsec_..., printed by scripts/stripe-setup.mjs)
+# Optional: PRO_TRIAL_DAYS = "3" under [vars] (the free trial on a first subscription; 0 for none).
+# Regional prices are in src/prices.json (see docs/PRICING.md). To try a country's in test mode:
+#   npx wrangler dev --var PRO_TEST_COUNTRY:PK

@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HEARD, log, start } from "./mock-server.mjs";
+import { HEARD, TOKEN, log, start } from "./mock-server.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -18,7 +18,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 execFileSync(process.execPath, [join(root, "build.mjs"), "--browser", "chrome", "--dev", "--out", "dist-test"], {
   stdio: "inherit",
-  env: { ...process.env, UNDERSONG_API_BASE: "http://localhost:8787", UNDERSONG_API_TOKEN: "test-token", UNDERSONG_LRCLIB_BASE: "http://localhost:8787" },
+  env: { ...process.env, UNDERSONG_API_BASE: "http://localhost:8787", UNDERSONG_API_TOKEN: TOKEN, UNDERSONG_LRCLIB_BASE: "http://localhost:8787" },
 });
 const server = await start(8787);
 
@@ -117,11 +117,27 @@ async function waitFor(fn, ms = 15000) {
   check((await overlay(page, "capiche", ".badge")) === "From the sound", "says it comes from the sound");
   if (shots) await page.screenshot({ path: join(shots, "capiche-sound.png") });
 
-  // Free tier: today's video used, the trial over.
+  // Capiche's free tier: 10 minutes a day of listening to the sound.
+  await worker.evaluate(async () => {
+    const { plan } = await chrome.storage.local.get("plan");
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    const now = new Date();
+    plan.listen = { day: d.getTime(), today: 600, month: `${now.getFullYear()}-${now.getMonth() + 1}`, monthTotal: 600 };
+    await chrome.storage.local.set({ plan });
+  });
+  const sent = log.transcribe.length;
+  await page.goto("http://localhost:8787/nocaptions.html");
+  const capped = await waitFor(async () => /today's 10 free minutes of listening/.test((await overlay(page, "capiche", ".status .text")) || ""));
+  check(!!capped, "past 10 minutes of listening today, it stops and says captions still work");
+  check(/Videos with captions \(CC\) still work/.test((await overlay(page, "capiche", ".status .text")) || ""), "and that captions still work");
+  await page.waitForTimeout(1500);
+  check(log.transcribe.length <= sent + 1, `and sends no more sound (${log.transcribe.length - sent} after the limit)`);
+
+  // Free tier: today's video used.
   await worker.evaluate(() => chrome.storage.local.set({ plan: { installedAt: 1, trialEndsAt: 2, uses: [{ key: "other", at: Date.now() }] } }));
   await page.goto("http://localhost:8787/talk.html");
   const paywall = await waitFor(async () => /today's free video/.test((await overlay(page, "capiche", ".status .text")) || ""));
-  check(!!paywall, "after the trial, a second new video in a day asks for Pro");
+  check(!!paywall, "a second new video in a day asks for Pro");
 
   // Popup and settings pages.
   const popup = await ctx.newPage();
@@ -168,15 +184,92 @@ async function waitFor(fn, ms = 15000) {
   check(t > 9 && t < 25 ? /Pakistan|iman|shaan/.test(shown) : true, `still in time after the check (${t.toFixed(1)} s: "${shown}")`);
 
   const popup = await ctx.newPage();
+  popup.on("pageerror", (e) => errors.push(`popup: ${e}`));
   await popup.goto(`chrome-extension://${id}/popup/popup.html`);
-  check(/Free trial/.test(await popup.textContent("#plan-kind")), "a new install is on the 3-day trial");
+  check(/Free/.test(await popup.textContent("#plan-kind")) && (await popup.textContent("#pro")) === "Try Pro free for 3 days",
+    "a new install is free, and offered Pro with a 3-day free trial");
   if (shots) {
     await popup.setViewportSize({ width: 362, height: 560 });
     await popup.screenshot({ path: join(shots, "undersong-popup.png") });
   }
+
+  // ---------- Pro: Stripe checkout (fake Stripe, real backend/src/pro.ts) ----------
+  const settings = await ctx.newPage();
+  settings.on("pageerror", (e) => errors.push(`settings: ${e}`));
+  await settings.goto(`chrome-extension://${id}/options/options.html#plan`);
+  await settings.waitForFunction(() => document.getElementById("pro").textContent.length > 0);
+  check((await settings.getAttribute('[data-plan="yearly"]', "aria-checked")) === "true" && (await settings.textContent("#pro")) === "Start 3-day free trial",
+    "settings: yearly picked first, and the button starts the 3-day free trial");
+  check(/3 days free, then \$34\.99 a year/.test(await settings.textContent("#fine-print")), "says what it costs after the trial");
+  await settings.click('[data-plan="monthly"]');
+  check(/then \$4\.99 a month/.test(await settings.textContent("#fine-print")), "and for monthly");
+  await settings.click('[data-plan="yearly"]');
+  if (shots) { await settings.setViewportSize({ width: 900, height: 1500 }); await settings.screenshot({ path: join(shots, "undersong-plans.png"), fullPage: true }); }
+
+  const opened = ctx.waitForEvent("page");
+  await settings.click("#pro");
+  const checkout = await opened;
+  await checkout.waitForLoadState();
+  check(checkout.url().startsWith("http://localhost:8787/stripe/pay/cs_") && /3 days free/.test(await checkout.textContent("#trial")) && /34\.99\/year/.test(await checkout.textContent("h1")),
+    "opens Stripe's checkout for the yearly plan with the trial");
+  check(log.pro.some((r) => r.path === "/v1/pro/checkout" && r.token === TOKEN), "asks the API for the checkout with the app token");
+  await Promise.all([checkout.waitForURL(/\/v1\/pro\/done/), checkout.click("#pay")]);
+  check(/Your trial has started/.test(await checkout.textContent("h1")), "after paying, Stripe sends them to the trial-started page");
+  const code = (await checkout.textContent("#code")).trim();
+  check(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code), `which shows their Pro code (${code})`);
+  if (shots) await checkout.screenshot({ path: join(shots, "undersong-pro-done.png") });
+
+  await settings.bringToFront();
+  const unlocked = await waitFor(async () => (await settings.textContent("#plan-kind")) === "Free trial" && (await settings.textContent("#pro-key")) === code, 15000);
+  check(!!unlocked, "the settings page unlocks by itself: trial, with the Pro code");
+  check(/free until .*Then \$34\.99 a year/.test(await settings.textContent("#plan-text")), `and says when it's charged ("${await settings.textContent("#plan-text")}")`);
+  check(await settings.isHidden("#buy") && await settings.isVisible("#portal"), "buy buttons give way to Manage subscription");
+  if (shots) await settings.screenshot({ path: join(shots, "undersong-pro-settings.png"), fullPage: true });
+  await popup.reload();
+  check((await popup.textContent("#plan-kind")) === "Free trial" && await popup.isHidden("#pro"), "the popup shows the trial, with nothing to buy");
+  const gate = await worker.evaluate(async () => (await Plan.decide("song:new|one")).allowed);
+  check(gate === true, "and new songs are unlimited");
+
+  const portal = ctx.waitForEvent("page");
+  await settings.click("#portal");
+  const portalPage = await portal;
+  await portalPage.waitForLoadState();
+  check(/\/stripe\/portal\/cus_/.test(portalPage.url()), "Manage subscription opens Stripe's customer portal");
+
+  // Stripe ends the trial and charges the year: the webhook makes it Pro.
+  const sub = [...server.stripe.state.subscriptions.values()][0];
+  await server.stripe.update(sub.id, { status: "active", trial_end: null, current_period_end: Math.floor(Date.now() / 1000) + 365 * 86400 });
+  await settings.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  check(!!(await waitFor(async () => (await settings.textContent("#plan-kind")) === "Pro")), "when the trial turns into the plan, it's Pro");
+
+  // The Pro code in a second browser.
+  const second = await launch("undersong");
+  const other = await second.ctx.newPage();
+  other.on("pageerror", (e) => errors.push(`second browser: ${e}`));
+  server.options.country = "IN"; // this one is in India
+  await other.goto(`chrome-extension://${second.id}/options/options.html#plan`);
+  await other.waitForFunction(() => document.getElementById("plan-kind").textContent.length > 0);
+  check((await other.textContent("#plan-kind")) === "Free", "a second browser starts free");
+  const local = await waitFor(async () => (await other.textContent("#monthly")) === "₹149" && (await other.textContent("#yearly")) === "₹999");
+  check(!!local, `in India it shows India's prices (${await other.textContent("#monthly")}, ${await other.textContent("#yearly")})`);
+  check(/about ₹83 a month/.test(await other.textContent("#yearly-sub")) && /then ₹999 a year/.test(await other.textContent("#fine-print")), "in rupees everywhere on the page");
+  if (shots) { await other.setViewportSize({ width: 900, height: 1500 }); await other.screenshot({ path: join(shots, "undersong-plans-india.png"), fullPage: true }); }
+  server.options.country = null;
+  await other.click("#code-entry summary");
+  await other.fill("#code", code.toLowerCase());
+  await other.click("#code-use");
+  check(!!(await waitFor(async () => (await other.textContent("#plan-kind")) === "Pro")), "the Pro code unlocks it");
+  check((await other.textContent("#plan-state")) === "Pro is unlocked in this browser.", "and says so");
+  await second.ctx.close();
+
+  // Cancelled: back to free once Stripe says it's over.
+  await server.stripe.update(sub.id, { status: "canceled" }, "customer.subscription.deleted");
+  await settings.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  check(!!(await waitFor(async () => (await settings.textContent("#plan-kind")) === "Free")), "a cancelled subscription goes back to free");
+  check((await settings.textContent("#pro")).startsWith("Subscribe"), "with no second free trial");
+
   check(errors.length === 0, `no script errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
   await ctx.close();
-  void worker;
 }
 
 server.close();

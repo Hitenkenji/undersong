@@ -266,8 +266,11 @@
             : `Free: today's ${unit.many} are used. More at midnight.`)
         : st.freeLeft > 0 ? `Free: 1 new ${unit.one} a day. Today's is still yours.`
         : `Free: today's ${unit.one} is used. A new one at midnight.`;
-      $(".plan .text").textContent = text;
-      $(".pro").hidden = st.kind === "pro";
+      const listen = st.kind === "free" && st.listen?.limit ? ` Listening: ${Math.ceil(st.listen.left / 60)} of ${Math.round(st.listen.limit / 60)} min left today.` : "";
+      $(".plan .text").textContent = text + listen;
+      // A Stripe trial turns into the plan by itself: nothing to buy.
+      $(".pro").hidden = st.kind === "pro" || !!st.subscribed;
+      if (st.kind === "free" && st.trialOffer > 0 && APP.browser !== "safari") $(".pro").textContent = "Try Pro free";
     }
 
     return {

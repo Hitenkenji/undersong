@@ -53,6 +53,7 @@
   $("karaoke").addEventListener("change", (e) => saveSettings({ karaoke: e.target.checked }));
 
   // ---------- Plan ----------
+  send({ type: "pro.prices" }); // this country's prices, for next time
   const words = planWords(await send({ type: "plan.status" }));
   $("plan-kind").textContent = words.kind;
   $("plan-text").textContent = words.text;

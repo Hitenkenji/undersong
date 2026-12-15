@@ -52,15 +52,27 @@
       <label class="field"><span>Hear the sound when there are no captions<span class="hint">Short clips go to our server to be written out, then they're discarded. Nothing is kept.</span></span><span class="switch"><input type="checkbox" id="listen"><i></i></span></label>
     </section>
 
-    <h2>Your plan</h2>
+    <h2 id="plan">Your plan</h2>
     <section class="card">
       <div><span class="pill" id="plan-kind"></span> <span class="muted" id="plan-text"></span></div>
-      <div class="plans" id="plans">
-        <div class="plan-card"><b>Monthly</b><span class="price" id="monthly"></span><span class="tiny">a month, cancel any time</span></div>
-        <div class="plan-card best"><span class="tag" id="save"></span><b>Yearly</b><span class="price" id="yearly"></span><span class="tiny" id="yearly-sub"></span></div>
+      <div id="buy">
+        <div class="plans" id="plans" role="radiogroup" aria-label="Plan">
+          <button class="plan-card" data-plan="monthly" role="radio"><b>Monthly</b><span class="price" id="monthly"></span><span class="tiny">a month, cancel any time</span></button>
+          <button class="plan-card" data-plan="yearly" role="radio"><span class="tag" id="save"></span><b>Yearly</b><span class="price" id="yearly"></span><span class="tiny" id="yearly-sub"></span></button>
+        </div>
+        <p class="tiny" id="plan-rules"></p>
+        <button class="btn" id="pro"></button>
+        <p class="tiny" id="fine-print"></p>
       </div>
-      <p class="tiny" id="plan-rules"></p>
-      <button class="btn" id="pro"></button>
+      <div id="manage" hidden>
+        <div class="field"><span>Your Pro code<span class="hint" id="key-hint"></span></span><code class="code" id="pro-key"></code><button class="btn small quiet" id="copy-key">Copy</button></div>
+        <div class="field" id="portal-row"><span>Subscription<span class="hint">Cancel, switch between monthly and yearly, change your card or get invoices, on Stripe's secure page.</span></span><button class="btn small quiet" id="portal">Manage subscription</button></div>
+      </div>
+      <details id="code-entry">
+        <summary>Have a Pro code from another browser?</summary>
+        <div class="field"><input type="text" id="code" placeholder="XXXX-XXXX-XXXX" maxlength="16" autocomplete="off" spellcheck="false" style="flex:1"><button class="btn small" id="code-use">Unlock</button></div>
+      </details>
+      <p class="tiny" id="plan-state" role="status"></p>
     </section>
 
     <h2>Server</h2>

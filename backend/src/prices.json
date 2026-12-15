@@ -1,0 +1,16 @@
+{
+  "_about": "Pro's prices for the browser extensions (Stripe), in each currency's minor units (cents, paise...). base is everywhere not listed. The regions pay a local price, about a third of the US one, near what similar apps charge there. scripts/stripe-setup.mjs puts these on the Stripe prices; /v1/pro/prices shows a browser its own. docs/PRICING.md has the same table for the App Store and Google Play.",
+  "base": { "currency": "usd", "monthly": 499, "yearly": 3499 },
+  "regions": [
+    { "name": "India", "countries": ["IN"], "currency": "inr", "monthly": 14900, "yearly": 99900 },
+    { "name": "Pakistan", "countries": ["PK"], "currency": "pkr", "monthly": 44900, "yearly": 299900 },
+    { "name": "Bangladesh", "countries": ["BD"], "currency": "bdt", "monthly": 19900, "yearly": 129900 },
+    { "name": "Nepal", "countries": ["NP"], "currency": "npr", "monthly": 24900, "yearly": 169900 },
+    { "name": "Sri Lanka", "countries": ["LK"], "currency": "lkr", "monthly": 49900, "yearly": 349900 },
+    { "name": "Egypt", "countries": ["EG"], "currency": "egp", "monthly": 9900, "yearly": 69900 },
+    { "name": "Morocco", "countries": ["MA"], "currency": "mad", "monthly": 1900, "yearly": 12900 },
+    { "name": "Türkiye", "countries": ["TR"], "currency": "try", "monthly": 9999, "yearly": 69999 },
+    { "name": "Indonesia", "countries": ["ID"], "currency": "idr", "monthly": 2900000, "yearly": 19900000 },
+    { "name": "Malaysia", "countries": ["MY"], "currency": "myr", "monthly": 990, "yearly": 6990 }
+  ]
+}

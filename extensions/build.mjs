@@ -98,7 +98,6 @@ function config(app, browser) {
     mode: app.mode,
     tagline: app.tagline,
     shortcut: app.shortcut,
-    proUrl: app.proUrl,
     privacyUrl: app.privacyUrl,
     pricing: app.pricing,
     unit: app.unit,
