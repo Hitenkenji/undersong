@@ -57,8 +57,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: UnderSong
         LSApplicationCategoryType: public.app-category.music
+        # The app's mark from the first moment, not a blank dark screen; LaunchMarkScreen
+        # shows the same mark in the same place until the first screen fades in.
         UILaunchScreen:
           UIColorName: LaunchBackground
+          UIImageName: LaunchMark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad turns every way (and so can share the screen with other apps).
         UISupportedInterfaceOrientations~ipad:
@@ -123,8 +126,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Capiche Live
         LSApplicationCategoryType: public.app-category.productivity
+        # The app's mark from the first moment, not a blank dark screen; LaunchMarkScreen
+        # shows the same mark in the same place until the home screen fades in.
         UILaunchScreen:
           UIColorName: LaunchBackground
+          UIImageName: LaunchMark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad turns every way (and so can share the screen with other apps).
         UISupportedInterfaceOrientations~ipad:

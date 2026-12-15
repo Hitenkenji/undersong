@@ -51,7 +51,10 @@ struct CapicheWatchView: View {
                 ToolbarItem(placement: .topBarTrailing) { CapicheSettingsButton() }
             }
         }
-        .onAppear { takeLink() }
+        .onAppear {
+            LaunchClock.shown("watch")
+            takeLink()
+        }
         .onChange(of: link) { _, _ in takeLink() }
         #if DEBUG
         // Its own task, so a redrawn tab can't cancel the test halfway.

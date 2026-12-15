@@ -17,3 +17,4 @@ extensions/dist/
 extensions/dist-test/
 extensions/safari/
 extensions/config.local.json
+__pycache__/

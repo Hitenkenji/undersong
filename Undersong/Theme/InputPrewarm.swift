@@ -24,6 +24,7 @@ struct InputPrewarm: ViewModifier {
                 }
             }
             .task {
+                guard !LaunchClock.testNoPrewarm else { return }
                 // After the first screen has drawn and settled.
                 try? await Task.sleep(for: .seconds(1.2))
                 warming = true
